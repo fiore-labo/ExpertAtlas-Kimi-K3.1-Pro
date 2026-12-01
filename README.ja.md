@@ -1,4 +1,4 @@
-# Expert Atlas K3.1-Pro
+# Expert Atlas Kimi-K3.1-Pro
 
 [English](README.md) | **日本語** | [简体中文](README.zh-CN.md)
 
@@ -101,7 +101,7 @@ Model-as-a-Service の事業は Moonshot AI との契約が要り、月間 1 億
 （そのフォルダの `LICENSE`）。
 
 Kimi は Moonshot AI の商標です。NVIDIA、CUDA、DGX Spark、ConnectX は NVIDIA Corporation の商標です。Expert Atlas
-K3.1-Pro は Fiore-lab の独立したプロジェクトで、Moonshot AI、NVIDIA、Inferact、Red Hat との提携・後援・推奨の関係は
+Kimi-K3.1-Pro は Fiore-lab の独立したプロジェクトで、Moonshot AI、NVIDIA、Inferact、Red Hat との提携・後援・推奨の関係は
 ありません。
 
 ## 謝辞

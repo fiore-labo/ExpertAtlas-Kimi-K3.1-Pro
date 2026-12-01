@@ -1,4 +1,4 @@
-# Expert Atlas K3.1-Pro
+# Expert Atlas Kimi-K3.1-Pro
 
 **English** | [日本語](README.ja.md) | [简体中文](README.zh-CN.md)
 
@@ -103,8 +103,8 @@ over 100 million monthly users or 20 million US dollars a month must display "Ki
 The DSpark model (Inferact) is under the same license (`LICENSE` in its folder).
 
 Kimi is a trademark of Moonshot AI. NVIDIA, CUDA, DGX Spark and ConnectX are trademarks of NVIDIA Corporation. Expert
-Atlas K3.1-Pro is an independent project of Fiore-lab: it is not affiliated with, sponsored or endorsed by Moonshot AI,
-NVIDIA, Inferact or Red Hat.
+Atlas Kimi-K3.1-Pro is an independent project of Fiore-lab: it is not affiliated with, sponsored or endorsed by
+Moonshot AI, NVIDIA, Inferact or Red Hat.
 
 ## Acknowledgments
 
