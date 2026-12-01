@@ -2,7 +2,7 @@
 
 This guide is translated from the Japanese guide (K31_GUIDE_ja.md); if they differ, the Japanese one is authoritative. The panel shows English with `?lang=en` (e.g. `http://<head>:8141/panel?lang=en`).
 
-This is the package for running Kimi K3.1 Pro on 16 DGX Spark nodes. It is written so that someone who has just received it can go
+This is the package for running Kimi K3.1-Pro on 16 DGX Spark nodes. It is written so that someone who has just received it can go
 through it in this order: prepare, install, get the weights ready, start, and use it through the API. Follow it from the top.
 
 | Section | Contents | Rough time |
@@ -29,7 +29,7 @@ Estimated figures are marked [est.].
 
 ## 1. What this is
 
-This runs Kimi K3.1 Pro (Moonshot AI; an MoE with 92 layers and 896 experts per layer; 1.56 TB as the original checkpoint)
+This runs Kimi K3.1-Pro (Moonshot AI; an MoE with 92 layers and 896 experts per layer; 1.56 TB as the original checkpoint)
 on 16 DGX Spark nodes (NVIDIA GB10, 128 GB of unified memory per node).
 
 - **The 8 TP nodes**: the core of the engine. They hold the non-expert part (attention, KDA, and so on) split 8 ways, and also hold some of the experts.

@@ -2,7 +2,7 @@
 
 > 本指南译自日文版指南（K31_GUIDE_ja.md），两者如有出入，以日文版为准。面板没有中文显示，请使用英文显示：在地址后加 `?lang=en`（例如 `http://<head>:8141/panel?lang=en`）。
 
-这是在 16 台 DGX Spark 上运行 Kimi K3.1 Pro 的一整套软件包。本指南面向初次拿到软件包的用户，按照准备、安装、准备权重、启动、
+这是在 16 台 DGX Spark 上运行 Kimi K3.1-Pro 的一整套软件包。本指南面向初次拿到软件包的用户，按照准备、安装、准备权重、启动、
 通过 API 使用的顺序编写。请从上往下依次操作。
 
 | 节 | 内容 | 所需时间（参考） |
@@ -29,7 +29,7 @@
 
 ## 1. 这是什么
 
-本软件包把 Kimi K3.1 Pro（Moonshot AI 出品。92 层、每层 896 个 expert 的 MoE。原始检查点共 1.56 TB），
+本软件包把 Kimi K3.1-Pro（Moonshot AI 出品。92 层、每层 896 个 expert 的 MoE。原始检查点共 1.56 TB），
 运行在 16 台 DGX Spark（NVIDIA GB10，1 台有 128 GB 统一内存）上。
 
 - **8 台 TP 节点**：引擎的主体。它们把 non-expert（attention、KDA 等）分成 8 份各持一份，同时也持有一部分 expert。

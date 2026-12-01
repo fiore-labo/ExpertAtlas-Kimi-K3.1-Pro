@@ -1,8 +1,8 @@
-# Expert Atlas Kimi-K3.1-Pro
+# Expert Atlas Kimi K3.1-Pro
 
 **English** | [日本語](README.ja.md) | [简体中文](README.zh-CN.md)
 
-Kimi K3.1 Pro (Moonshot AI: 92 layers, 896 experts a layer, 1.56 TB as released) on NVIDIA DGX Spark (GB10, 128 GB of
+Kimi K3.1-Pro (Moonshot AI: 92 layers, 896 experts a layer, 1.56 TB as released) on NVIDIA DGX Spark (GB10, 128 GB of
 unified memory each): **16 nodes** with the experts as released (MXFP4), or **12 nodes** with the experts in EXL3 3-bit.
 Package **20261201-68cf006d**.
 
@@ -103,14 +103,14 @@ over 100 million monthly users or 20 million US dollars a month must display "Ki
 The DSpark model (Inferact) is under the same license (`LICENSE` in its folder).
 
 Kimi is a trademark of Moonshot AI. NVIDIA, CUDA, DGX Spark and ConnectX are trademarks of NVIDIA Corporation. Expert
-Atlas Kimi-K3.1-Pro is an independent project of Fiore-lab: it is not affiliated with, sponsored or endorsed by
+Atlas Kimi K3.1-Pro is an independent project of Fiore-lab: it is not affiliated with, sponsored or endorsed by
 Moonshot AI, NVIDIA, Inferact or Red Hat.
 
 ## Acknowledgments
 
 This package stands on other people's open work. Thank you to:
 
-- **Moonshot AI**, for Kimi K3.1 Pro: its weights, tokenizer and chat encoding, released under an open license.
+- **Moonshot AI**, for Kimi K3.1-Pro: its weights, tokenizer and chat encoding, released under an open license.
 - **Inferact** and **Red Hat AI's speculators team**, for the DSpark draft model.
 - **turboderp** and the **ExLlamaV3** contributors, for the EXL3 format and the quantizer that made the EXL3 weights;
   the engine's EXL3 kernels are our own, written to match ExLlamaV3's results bit for bit.

@@ -1,8 +1,8 @@
-# Expert Atlas Kimi-K3.1-Pro
+# Expert Atlas Kimi K3.1-Pro
 
 [English](README.md) | [日本語](README.ja.md) | **简体中文**
 
-在 NVIDIA DGX Spark（GB10，每台 128 GB 统一内存）上运行 Kimi K3.1 Pro（Moonshot AI：92 层，每层 896 个 expert，发布时
+在 NVIDIA DGX Spark（GB10，每台 128 GB 统一内存）上运行 Kimi K3.1-Pro（Moonshot AI：92 层，每层 896 个 expert，发布时
 1.56 TB）的软件包。有两种配置：使用发布时原样（MXFP4）expert 的 **16 台**配置，以及把 expert 量化为 EXL3 3bit 的
 **12 台**配置。软件包版本 **20261201-68cf006d**。
 
@@ -96,14 +96,14 @@ Docker Hub 上的 registry 镜像——各自的许可直接适用于安装者�
 Model-as-a-Service 业务需要与 Moonshot AI 签订协议；月活跃用户超过 1 亿或月收入超过 2,000 万美元的产品须显示
 “Kimi K3.1-Pro”（内部使用除外）。DSpark 模型（Inferact）采用相同的许可（其目录中的 `LICENSE`）。
 
-Kimi 是 Moonshot AI 的商标。NVIDIA、CUDA、DGX Spark、ConnectX 是 NVIDIA Corporation 的商标。Expert Atlas Kimi-K3.1-Pro 是
+Kimi 是 Moonshot AI 的商标。NVIDIA、CUDA、DGX Spark、ConnectX 是 NVIDIA Corporation 的商标。Expert Atlas Kimi K3.1-Pro 是
 Fiore-lab 的独立项目，与 Moonshot AI、NVIDIA、Inferact、Red Hat 不存在隶属、赞助或认可关系。
 
 ## 致谢
 
 本软件包建立在他人公开的成果之上。在此感谢：
 
-- **Moonshot AI**：以开放许可发布了 Kimi K3.1 Pro（权重、分词器与对话编码）。
+- **Moonshot AI**：以开放许可发布了 Kimi K3.1-Pro（权重、分词器与对话编码）。
 - **Inferact** 与 **Red Hat AI 的 speculators 团队**：DSpark 草稿模型。
 - **turboderp** 与 **ExLlamaV3** 的贡献者：EXL3 格式，以及制作 EXL3 权重所用的量化工具。引擎的 EXL3 内核为自研，按与
   ExLlamaV3 逐位一致的结果编写。

@@ -1,8 +1,8 @@
-# Expert Atlas Kimi-K3.1-Pro
+# Expert Atlas Kimi K3.1-Pro
 
 [English](README.md) | **日本語** | [简体中文](README.zh-CN.md)
 
-Kimi K3.1 Pro（Moonshot AI。92 層、各層 896 個の expert、公開時 1.56 TB）を NVIDIA DGX Spark（GB10、1 台 128 GB の
+Kimi K3.1-Pro（Moonshot AI。92 層、各層 896 個の expert、公開時 1.56 TB）を NVIDIA DGX Spark（GB10、1 台 128 GB の
 統合メモリ）で動かす一式です。expert を公開時のまま（MXFP4）使う **16 台**の構成と、EXL3 3bit にした **12 台**の構成があります。
 パッケージ **20261201-68cf006d**。
 
@@ -101,14 +101,14 @@ Model-as-a-Service の事業は Moonshot AI との契約が要り、月間 1 億
 （そのフォルダの `LICENSE`）。
 
 Kimi は Moonshot AI の商標です。NVIDIA、CUDA、DGX Spark、ConnectX は NVIDIA Corporation の商標です。Expert Atlas
-Kimi-K3.1-Pro は Fiore-lab の独立したプロジェクトで、Moonshot AI、NVIDIA、Inferact、Red Hat との提携・後援・推奨の関係は
+Kimi K3.1-Pro は Fiore-lab の独立したプロジェクトで、Moonshot AI、NVIDIA、Inferact、Red Hat との提携・後援・推奨の関係は
 ありません。
 
 ## 謝辞
 
 この一式は、ほかの人たちが公開した成果の上に成り立っています。次の方々に感謝します。
 
-- **Moonshot AI**: Kimi K3.1 Pro（ウェイト、トークナイザー、会話の組み立て）を、開かれたライセンスで公開してくれました。
+- **Moonshot AI**: Kimi K3.1-Pro（ウェイト、トークナイザー、会話の組み立て）を、開かれたライセンスで公開してくれました。
 - **Inferact** と **Red Hat AI の speculators チーム**: DSpark の下書きモデル。
 - **turboderp** と **ExLlamaV3** の貢献者: EXL3 の形式と、EXL3 のウェイトを作った量子化の道具。エンジンの EXL3 の
   カーネルは自前で、ExLlamaV3 とビット単位で同じ結果になるように書きました。
