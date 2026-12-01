@@ -125,4 +125,4 @@ K3.1-Pro は Fiore-lab の独立したプロジェクトで、Moonshot AI、NVID
 
 ## 質問と不具合
 
-このリポジトリの Issues へ（https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/issues）。
+このリポジトリの [Issues](https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/issues) へ。
