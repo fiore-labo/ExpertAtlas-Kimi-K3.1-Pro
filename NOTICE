@@ -1,9 +1,9 @@
-Expert Atlas Kimi-K3.1-Pro (the K3.1 package)
+Expert Atlas Kimi K3.1-Pro (the K3.1 package)
 Copyright 2026 Fiore-lab
 
 Licensed under the Apache License, Version 2.0 (LICENSE).
 
-Fiore-lab wrote the files of this package for Kimi K3.1 Pro on DGX Spark: the engine (bin/k31) and the Pendant daemon
+Fiore-lab wrote the files of this package for Kimi K3.1-Pro on DGX Spark: the engine (bin/k31) and the Pendant daemon
 (bin/pexd), the OpenAI-compatible front, the control panel, the launcher, the start and install scripts, the weights
 tool and the experts' placement maps (standard-map.bin, pendant4-map.bin: measured from the model's routing on
 Fiore-lab's fleet).
@@ -13,7 +13,7 @@ The runtime under the engine (NVIDIA's CUDA base image, the CUDA runtime and cuB
 Python packages) and the registry's image are not in the package: the install fetches them from their publishers, under
 their own licenses. THIRD_PARTY_NOTICES.md lists both.
 
-The model Kimi K3.1 Pro and every weight made from it are not part of this package and are under the Kimi K3.1-Pro
+The model Kimi K3.1-Pro and every weight made from it are not part of this package and are under the Kimi K3.1-Pro
 License (Moonshot AI).
 
 Kimi is a trademark of Moonshot AI. NVIDIA, CUDA, DGX Spark and ConnectX are trademarks of NVIDIA Corporation. This
