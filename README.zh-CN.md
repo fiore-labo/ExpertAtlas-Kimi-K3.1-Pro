@@ -120,4 +120,4 @@ Fiore-lab 的独立项目，与 Moonshot AI、NVIDIA、Inferact、Red Hat 不存
 
 ## 问题与故障
 
-请提交到本仓库的 Issues（https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/issues）。
+请提交到本仓库的 [Issues](https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/issues)。
