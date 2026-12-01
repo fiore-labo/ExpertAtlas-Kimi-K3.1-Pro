@@ -1,4 +1,4 @@
-# Expert Atlas K3.1-Pro
+# Expert Atlas Kimi-K3.1-Pro
 
 [English](README.md) | [日本語](README.ja.md) | **简体中文**
 
@@ -96,7 +96,7 @@ Docker Hub 上的 registry 镜像——各自的许可直接适用于安装者�
 Model-as-a-Service 业务需要与 Moonshot AI 签订协议；月活跃用户超过 1 亿或月收入超过 2,000 万美元的产品须显示
 “Kimi K3.1-Pro”（内部使用除外）。DSpark 模型（Inferact）采用相同的许可（其目录中的 `LICENSE`）。
 
-Kimi 是 Moonshot AI 的商标。NVIDIA、CUDA、DGX Spark、ConnectX 是 NVIDIA Corporation 的商标。Expert Atlas K3.1-Pro 是
+Kimi 是 Moonshot AI 的商标。NVIDIA、CUDA、DGX Spark、ConnectX 是 NVIDIA Corporation 的商标。Expert Atlas Kimi-K3.1-Pro 是
 Fiore-lab 的独立项目，与 Moonshot AI、NVIDIA、Inferact、Red Hat 不存在隶属、赞助或认可关系。
 
 ## 致谢
