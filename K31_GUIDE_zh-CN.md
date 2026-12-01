@@ -1,0 +1,635 @@
+# K3.1 软件包使用指南
+
+> 本指南译自日文版指南（K31_GUIDE_ja.md），两者如有出入，以日文版为准。面板没有中文显示，请使用英文显示：在地址后加 `?lang=en`（例如 `http://<head>:8141/panel?lang=en`）。
+
+这是在 16 台 DGX Spark 上运行 Kimi K3.1 Pro 的一整套软件包。本指南面向初次拿到软件包的用户，按照准备、安装、准备权重、启动、
+通过 API 使用的顺序编写。请从上往下依次操作。
+
+| 节 | 内容 | 所需时间（参考） |
+|---|---|---|
+| 1 | 这是什么 | |
+| 2 | 需要准备的东西（机器、布线、软件、磁盘） | |
+| 3 | 事先准备（所有节点） | 1〜2 小时 [估计] |
+| 4 | 编写拓扑 | 30 分钟 [估计] |
+| 5 | 安装（bootstrap） | 几分钟到十几分钟 [估计] |
+| 6 | 获取权重（各配置所需的权重） | 下载 1.56 TB（1 Gbps 下约 3.5 小时） |
+| 7 | 什么是切分、为什么需要切分、切分之后 | |
+| 8 | 切分权重（“Weights”页面；也可以用命令；存储空间不足时按顺序进行） | 约 20 分钟 |
+| 9 | 启动（“Inference”页面，或命令 `k31-launch`） | 约 3.5 分钟 |
+| 10 | 使用（API） | |
+| 11 | 日常操作 | |
+| 12 | 故障排除 | |
+| 13 | 命令一览 | |
+| 14 | 术语 | |
+| 15 | 许可证 | |
+
+估计的数字标注了 [估计]。
+
+---
+
+## 1. 这是什么
+
+本软件包把 Kimi K3.1 Pro（Moonshot AI 出品。92 层、每层 896 个 expert 的 MoE。原始检查点共 1.56 TB），
+运行在 16 台 DGX Spark（NVIDIA GB10，1 台有 128 GB 统一内存）上。
+
+- **8 台 TP 节点**：引擎的主体。它们把 non-expert（attention、KDA 等）分成 8 份各持一份，同时也持有一部分 expert。
+  rank 0 的节点称为 **head**。head 还运行 API 的前端（front，API 入口）、操作面板（panel；即启动器，launcher），以及分发镜像的 registry。
+- **8 台 Pendant 节点**：持有其余的 expert，只负责这些 expert 的计算。每台 Pendant 用线缆与其中 1 台 TP 节点直连
+  （1 台 TP 连 1 台 Pendant）。
+
+**运行起来的流程分 3 步。**
+
+1. 把源权重（下载得到的权重）下载到 head 上（§6）。
+2. **启动之前，把源权重切分（cut：把权重切分成各节点的部件）成各节点的份额，放到各节点上**（§7、§8）。直接使用源权重无法启动。
+   这一步只在第一次、以及更改配置（Pendant 的台数、节点或线缆）时才需要。
+3. 启动（§9）。每次启动时，各节点只读取放在自己上面的那一份。
+
+如果把 expert 换成 EXL3 3bit，用 4 台 Pendant（与 TP 合计 12 台）也能运行（§7“把 expert 换成 EXL3”）。
+
+软件包的内容：
+
+| 文件 | 内容 |
+|---|---|
+| `k31-<Version>.files.tar.zst` | Fiore-lab 编写的内容：引擎、Pendant 的守护进程（pexd）、前端、面板、启动器、启动脚本、权重工具。bootstrap 在 head 上用它和运行时组装 docker 镜像 `k31:<Version>`（§5） |
+| `k31-bootstrap.sh` | 最初在 head 上只运行 1 次的脚本 |
+| `k31-install.sh` | 用于安装、更换 Version、回退等的脚本（与 files 中的相同。运行前可以先阅读） |
+| `topology.example.yaml` | 拓扑的示例（节点名称和地址是虚构的）。请改写成自己集群的内容（§4） |
+| `K31_GUIDE_ja.md` | 日文版指南（本指南的原文） |
+| `K31_GUIDE_en.md`、`K31_GUIDE_zh-CN.md` | 本指南的英文和简体中文翻译 |
+| `README.md`、`README.ja.md`、`README.zh-CN.md` | 入口页面（英文、日文、中文）。在 GitHub 上首先显示 |
+| `MANIFEST.json` | files 中的全部文件及其 sha256、配置格式的 Version、runtime |
+| `standard-map.bin` | expert 的放置方案（映射（map），83 KB）。用于 8 台 Pendant。在 §6 中放到 `source/maps/` |
+| `pendant4-map.bin` | expert 的放置方案（映射，83 KB）。用于 4 台 Pendant（expert 为 EXL3 3bit）。在 §6 中放到 `source/maps/` |
+| `LICENSE`、`NOTICE`、`THIRD_PARTY_NOTICES.md` | 许可证（§15） |
+| `SHA256SUMS` | 以上各文件的 sha256 |
+
+软件包中不含权重。原模型（Moonshot AI）、DSpark（Inferact 与 Red Hat AI 的 speculators 团队合作制作的草稿模型（draft））、
+non-expert 的 EXL3 5bit（作者（Fiore-lab）为本软件包量化的权重）都从 Hugging Face 下载（§6）。
+
+**下载软件包**：作者是 Fiore-lab，软件包放在 GitHub 上 `fiore-labo/ExpertAtlas-Kimi-K3.1-Pro` 的发布页
+（Releases）中。问题和缺陷请提交到该仓库的 Issues。在 head 上，把发布页的所有文件下载到同 1 个文件夹中：
+
+    v=<Version>; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
+    mkdir k31-$v && cd k31-$v && curl -fLO $u/SHA256SUMS
+    awk '{print $2}' SHA256SUMS | while read -r f; do curl -fLO "$u/$f"; done
+    sha256sum -c SHA256SUMS                       # 应全部为 OK
+
+## 2. 需要准备的东西
+
+### 机器与布线
+
+- 16 台 DGX Spark（GB10）。其中 1 台作为 head。head 需要约 1.71 TB 的空闲空间，所以请选用 SSD 为 4 TB 的型号（见下文“磁盘”）。
+- **8 台 TP 节点**：把 CX7 的其中一个端口接到 200G 交换机上（用于 TP 之间的通信，NCCL）。
+- **8 台 Pendant 节点**：用 CX7 的另一个端口与其中 1 台 TP 节点直连。8 台 TP 节点各连 1 台 Pendant。
+  TP 一侧也使用它的另一个端口。
+- **12 台的配置**（expert 使用 EXL3 3bit，4 台 Pendant）：Pendant 与 4 台 TP 节点各直连 1 台。
+  `pendant4-map.bin` 的前提是 Pendant 连接在 **TP 的 rank 2、5、6、7** 的节点上。
+  哪台节点对应哪个 rank 由拓扑决定（§4），所以布线可以自由安排。把连了 Pendant 的 4 台 TP 节点，
+  写在 `roles.tp_nodes` 的第 3、6、7、8 个位置（第 1 个是 head，即 rank 0。head 上不连 Pendant）。
+- 所有节点都能通过**管理网络**（ssh）访问到。
+
+在示例集群（`topology.example.yaml`）中，NCCL 使用 `enp1s0f1np1`（RDMA 设备 `rocep1s0f1`），Pendant 链路使用
+`enp1s0f0np0` 和 `enP2p1s0f0np0`（`rocep1s0f0` 和 `roceP2p1s0f0`。在 DGX Spark 上，1 个端口会显示为 2 个半边）。
+
+### 软件（所有节点）
+
+- DGX OS（含驱动）。
+- docker 和 NVIDIA Container Toolkit。使用 GPU 的容器必须能**不加 sudo** 运行（把用户加入 docker 组）。
+- python3。head 上还需要 PyYAML（`python3 -c 'import yaml'` 能执行成功）和 zstd。
+- head 能访问互联网（安装时构建运行时：Docker Hub、NVIDIA 的 CUDA 软件源、Ubuntu、PyPI；权重来自 Hugging Face）。软件包中
+  不含第三方软件，运行时直接从各发布方获取。
+- 所有节点上有同名、同 uid 的用户。以该用户执行 `sudo -n true` 能成功（免密码 sudo。用于丢弃页缓存、
+  创建 `/run/k31`）。
+- 可选（有了更方便）：`ib_write_bw`（perftest。用来测量线缆的速度。没有也能运行）。
+
+### 磁盘
+
+| 节点 | 用量 | 明细 |
+|---|---|---|
+| head | 约 1.71 TB | 源权重 1.6 TB（原模型 1.56 TB、DSpark 5 GB、non-expert 的 EXL3 5bit 34 GB）＋ head 自己的部件（part）约 110 GB |
+| 其他 TP 节点 | 约 110 GB | 部件（§7） |
+| Pendant 节点 | 约 103 GB | 部件 |
+
+- head 需要约 1.71 TB（= 1.56 TiB）。`df -h` 中的 T 指 TiB（1 TB = 0.91 TiB）。head 的 `df -h` 中的 Avail 请以
+  **1.7T 以上**（留有少许余量的值）为准。
+- 源权重只放在 head 上。其他节点在第一次制作部件之前什么都不需要。
+- 切分之后，可以删除源权重（§7“切分之后”）。但更改配置后重新切分时还会用到。
+- 在 expert 使用 EXL3 3bit 的配置（4 台 Pendant）中，EXL3 expert 的源权重（1.02 TB）也要放在 head 上。与原模型同时
+  放置约需 2.7 TB；每次只放 1 个、按顺序切分，则约 1.71 TB 即可（§8“存储空间不足时”）。
+
+## 3. 事先准备（所有节点）
+
+bootstrap 只检查这些项目，不会替你修复。如有不满足的项目，它会输出该节点的名称和 `NG:` 后的原因，然后停止。
+
+1. **在所有节点上创建根目录（root）**。所有节点使用相同的绝对路径（默认是 `/home/<user>/kimi31`）。
+
+       mkdir -p ~/kimi31          # 在全部 16 台上执行
+
+2. **让 docker 无需 sudo**：执行 `sudo usermod -aG docker <user>` 后，重新登录。
+3. **免密码 sudo**：`sudo -n true` 必须能成功（例如在 `/etc/sudoers.d/` 中写入 `<user> ALL=(ALL) NOPASSWD: ALL`）。
+4. **ssh**：从 head 能用该用户的密钥免密码登录所有节点（包括 head 自身）。此外，请用 §4 拓扑中要填写的
+   **管理地址（IP）逐台登录 1 次**，确认主机指纹（这样会以 IP 的形式记录到 head 的 `~/.ssh/known_hosts` 中）。
+   用主机名登录留下的记录不算数。
+
+       for a in <16 management addresses>; do ssh $a hostname; done  # 在 head 上执行。首次登录的节点请确认后回答 yes
+
+5. **CX7 的地址**：事先用 netplan 等工具设置好 NCCL 的地址（8 台 TP 节点）和 Pendant 线缆两端的地址。
+   每条线缆使用不同的网段（示例中为 10.2.<TP 的 rank>.1 和 .2）。部件的分发也经由这些地址。
+6. **端口**：在 head 上空出 8131（API）、8141（面板）、127.0.0.1:5000（registry）。
+
+## 4. 编写拓扑
+
+拓扑（`topology.yaml`）描述集群中不会变化的事实（节点、地址、设备）。复制软件包中的 `topology.example.yaml`，然后改写。
+
+    cp topology.example.yaml my-topology.yaml
+
+各项的含义（带注释的示例。名称和地址是虚构的）：
+
+```yaml
+schema: 1                         # 必须为 1
+user: k31                         # 所有节点的用户名
+host_root: /home/k31/kimi31       # 根目录。不要用 ~，写绝对路径（与 bootstrap 的 --root 相同）
+tz: UTC                           # 日志时间所用的时区（IANA 名称。见下文）
+head: 0                           # head 节点的 id（TP 中的 1 台，即 rank 0）
+nccl: {hca: rocep1s0f1, socket_ifname: enp1s0f1np1}      # TP 之间的 RDMA 设备和网络接口的名称
+pendant_link: {devs: [rocep1s0f0, roceP2p1s0f0], ifnames: [enp1s0f0np0, enP2p1s0f0np0]}   # Pendant 链路（两边列出相同的数量）
+registry_port: 5000               # head 上的 registry（仅限 127.0.0.1）
+roles: {tp_nodes: "0 1 2 3 4 5 6 7"}    # 按 rank 顺序写出 8 台 TP 的 id。用引号括起、以空格分隔的字符串（第 1 个是 head）
+nodes:                            # 全部 16 台
+  - {id: 0, name: node-0, addr: 10.0.0.10, tp: {addr: 10.0.1.10, gid: 3}, link: {addr: 10.2.0.1}}   # TP：NCCL 的地址和 GID 的编号
+  - {id: 8, name: node-8, addr: 10.0.0.18, link: {addr: 10.2.0.2, peer: 0}}     # Pendant：线缆上的地址、所连 TP 节点的 id
+  # ……（其余节点）
+```
+
+- `id` 是 0〜999 的整数，`name` 是用于显示的名称，`addr` 是管理地址（即 §3 第 4 步中记入 known_hosts 的地址）。
+- `tz` 是 IANA 时区名称（如 `Asia/Tokyo`、`UTC`、`America/New_York`。完整列表见 `timedatectl list-timezones`）。
+  用于引擎和启动器日志中的时间。请不要写 `JST` 这样的缩写（会被当作 UTC 处理）。
+  省略时为 `Asia/Tokyo`。
+- CX7 的端口分为 2 个半边，每个半边可能各有一个地址（例如 NCCL 端口的 2 个
+  半边分别带有不同网段的地址）。`tp.addr` 填 `nccl.socket_ifname` 的地址，`link.addr` 填 `pendant_link.ifnames` 中
+  第 1 个接口的地址。
+- TP 节点写 `tp: {addr, gid}`。`gid` 是 NCCL 设备的 RoCE v2 GID 中、映射了 IPv4 地址的那一项的编号。各节点可能不同
+  （作者的集群中，有的节点是 3，有的是 5。示例中全部是 3），因此要在 8 台 TP 节点上分别查询：
+
+      d=/sys/class/infiniband/rocep1s0f1/ports/1
+      for i in $(ls $d/gids); do t=$(cat $d/gid_attrs/types/$i 2>/dev/null); g=$(cat $d/gids/$i); \
+        case "$t $g" in "RoCE v2 0000:0000:0000:0000:0000:ffff:"*) echo "gid $i $g";; esac; done
+
+- 有 Pendant 线缆的节点写 `link`。Pendant 一侧写 `peer`（所连 TP 节点的 id），TP 一侧不写。
+- **TP 的 rank** 就是在 `roles.tp_nodes` 中书写的顺序（第 1 个为 rank 0 = head）。映射决定了 Pendant 连在哪个 rank 的 TP 上
+  （standard-map 为每个 rank 各 1 台，`pendant4-map.bin` 为 rank 2、5、6、7）。
+  在 12 台的配置中，把连了 Pendant 的 4 台 TP 节点写在第 3、6、7、8 个位置。例如 TP 的 id 为 0〜7，
+  Pendant 连在 id 为 1、2、3、4 的 TP 上，则写 `tp_nodes: "0 5 1 6 7 2 3 4"`。
+  即使是 16 台的集群，用 `pendant4-map.bin` 启动时，也只使用 rank 2、5、6、7 上的 Pendant（其余 4 台闲置）。
+- 如果示例中有 `roles.pendant_links`，那是旧格式的遗留，现在不再使用（可以删除）。
+  使用哪些 Pendant，由启动时选择的 expert 部件决定（§9）。
+
+## 5. 安装（bootstrap）
+
+在 head 上，以 §3 中的用户身份（不加 sudo）运行。
+
+    sha256sum -c SHA256SUMS                       # 应全部为 OK（缺少任何 1 个文件都会失败）
+    bash k31-bootstrap.sh k31-<Version>.files.tar.zst --topology my-topology.yaml      # 更改了根目录时，加上 --root <root>
+    ~/kimi31/bin/k31-install.sh topology-check    # 把拓扑与实际节点进行核对
+
+如果把根目录从 `~/kimi31` 改到了其他位置，请把本指南中的 `~/kimi31` 全部换成该根目录（`<root>/bin/` 下的命令
+作用于它自己所在的根目录）。
+
+bootstrap 做的事情：
+
+1. 在 head 上组装镜像：从各发布方获取并构建运行时（`k31-runtime:r3`，几分钟，需要互联网），再把 files 的内容放在其上，成为
+   `k31:<Version>`。每个文件都与 `MANIFEST.json` 中的 sha256 核对（`ASSEMBLED k31:<Version>`）。运行时只构建一次，之后的
+   Version 会沿用。
+2. 检查所有节点：docker、NVIDIA Container Toolkit、sudo、python3、根目录、uid。每台都显示 `ok` 即为通过。
+   同时用 sudo 在所有节点上放置 `/etc/tmpfiles.d/k31.conf`（每次 OS 启动时创建 `/run/k31` 的配置）。
+3. 创建启动器专用的 ssh 密钥，并在所有节点的 `~/.ssh/authorized_keys` 中添加 1 行（显示 `key added`，第 2 次起显示 `key kept`。
+   添加之前的文件保留为 `authorized_keys.bak-<date>-pre-k31launcher`）。
+4. 创建 `<root>/conf/k31.conf`（启动配置）。`MIGRATED {"commented": {}, "set": {}, "already": 4}` 表示配置格式
+   已经是当前的 Version（4）（全新安装时会这样显示）。
+5. 在 head 上运行 registry（其镜像来自 Docker Hub），把镜像分发到所有节点并校验（`VERIFIED <Version> on every node (16)`）。分发的几分钟内
+   输出会停住，结束后各节点的行会一起显示。
+   如果镜像已经在所有节点上（如第 2 次运行），则不再分发，也不会显示这一行。
+6. 运行启动器（`LAUNCHER k31:<Version> on 8141: stopped`）。最后的 `stopped` 是引擎的状态（启动器本身在运行）。
+
+**全新安装时，最后会以下面 2 行 ERROR 结束（退出码 1）。这是正常的**（因为还没有部件）：
+
+    ERROR EXPERTS: expert の部品を選ぶ（起動画面）
+    ERROR installed. Before the first start (normal on a new install): put the weights under …
+
+（第 1 行中 `expert の部品を選ぶ（起動画面）` 的意思是：选择 expert 的部件（启动页面）。）
+
+如果 ERROR 只有这 2 行，就是成功。若有其他 ERROR，请按其中写明的原因修正，然后再次运行 bootstrap。
+重新运行不会删除密钥、配置和权重。
+
+**topology-check** 检查各节点的用户、根目录、NCCL 地址、GID、线缆地址，并对 Pendant 线缆执行 ping。
+最后显示 `TOPOLOGY OK` 即为通过。`NG:` 的含义：
+
+| 输出 | 含义 |
+|---|---|
+| `NG:user` | 拓扑中的 `user` 与该节点的用户不一致 |
+| `NG:no-<root>` | 该节点上没有根目录（§3 第 1 步） |
+| `NG:tp-addr-not-<address>` | NCCL 的网络接口上没有拓扑中写的地址 |
+| `NG:gid-<number>-not-RoCEv2-IPv4` | 该 GID 编号对应的不是 RoCE v2 的 IPv4（按 §4 的查询方法修正编号） |
+| `NG:link-<address>-not-here` | 该节点上没有线缆的地址 |
+| `cable … NG:no-answer` | ping 不到线缆的另一端（检查布线、地址、`peer`） |
+| `NG:ssh`、`NG:no-answer` | 无法通过 ssh 登录该节点 |
+
+安装后如需修改拓扑，请直接修改 `~/kimi31/conf/topology.yaml`，然后重新运行 topology-check
+（如果给 bootstrap 传入另一个 my-topology.yaml，它会显示“is there and differs”并停止）。
+
+打开面板：在浏览器中打开 `http://<head management address>:8141/panel`。用顶部的切换按钮选择“Inference”（推理）、“Links”（连接）、“Weights”（权重）、
+“Engine settings”（引擎设置）页面。英文显示的地址是 `http://<head>:8141/panel?lang=en`。
+
+**面板和 API 没有身份验证**。请只在可信的局域网（LAN）内使用，不要暴露到互联网上。
+
+## 6. 获取权重
+
+**各配置所需的权重**
+
+| 权重 | 16 台（TP 8 + Pendant 8，expert 为 MXFP4） | 12 台（TP 8 + Pendant 4，expert 为 EXL3 3bit） |
+|---|---|---|
+| 原模型（1.56 TB） | 需要（non-expert、输出层、路由器（router）、DSA、expert 全部从这里切分） | 需要（non-expert、输出层、路由器、DSA 从这里切分。不使用其中的 expert） |
+| DSpark（5 GB） | 需要（不使用 DSpark 运行时不需要） | 同左 |
+| non-expert 的 EXL3 5bit（34 GB） | 可选（decode 约快 20 %。见下文“non-expert 用 BF16 还是 EXL3 5bit”） | 同左 |
+| EXL3 3bit 的 expert（1.02 TB） | 不需要 | 需要（Hugging Face [`fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit`](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit)） |
+| 映射 | `standard-map.bin`（本软件包） | `pendant4-map.bin`（本软件包） |
+
+- 即使是 12 台的配置，也需要完整的原模型。原模型的文件按层把 expert 和 non-expert 放在同 1 个文件中
+  （96 个 safetensors 中的 92 个。1 个文件中含 expert 约 15.7 GB、non-expert 约 1.3 GB），无法只挑出 non-expert
+  下载。
+- 如果 head 上无法同时放下原模型和 EXL3 的 expert，就每次放 1 个、按顺序切分（§8“存储空间不足时”）。
+
+以下是 16 台配置的放置方法。12 台配置还请参阅后面的“12 台配置需要追加的内容”。
+
+在 §5 通过之后再开始下载，就不会在下载完之后才发现集群有问题（下载耗时较长，可以与其他工作
+并行进行）。在 head 的 `<root>/source/` 下，按以下路径放置（3 个文件夹和 1 个文件）。
+
+| 放置位置 | 内容 | 获取来源 |
+|---|---|---|
+| `source/original/Kimi-K3.1-Pro/` | 原模型（1.56 TB，111 个文件。non-expert 为 BF16，expert 为 MXFP4） | Hugging Face [`moonshotai/Kimi-K3.1-Pro`](https://huggingface.co/moonshotai/Kimi-K3.1-Pro/tree/d9e99b0792a5e93b78ea9bea62a68167e36ddd9e)，revision（commit）`d9e99b0792a5e93b78ea9bea62a68167e36ddd9e` |
+| `source/dspark/Kimi-K3.1-Pro-DSpark/` | DSpark（小型的草稿模型。由 Inferact 与 Red Hat AI 的 speculators 团队合作制作。5 GB，5 个文件。下载后连同 `.gitattributes` 共 6 个文件） | Hugging Face [`Inferact/Kimi-K3.1-Pro-DSpark`](https://huggingface.co/Inferact/Kimi-K3.1-Pro-DSpark/tree/e4e6e6261e9f8b6d5f249f9627eb6b109d762d5f)，revision（commit）`e4e6e6261e9f8b6d5f249f9627eb6b109d762d5f`（之前的 `-preview` 是另一个模型。比这个更新的 revision 只改动了 README，与列表不符） |
+| `source/ne-exl3-v3/` | non-expert 的 EXL3 5bit 和输出层的 EXL3 6bit（34 GB，188 个文件）。为本软件包量化而成。如果 non-expert 和输出层都用 BF16，则不需要（见下文“non-expert 用 BF16 还是 EXL3 5bit”） | Hugging Face [`fiore-lab/Kimi-K3.1-Pro-non-expert-EXL3-5bit`](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-non-expert-EXL3-5bit) |
+| `source/maps/standard-map.bin` | expert 的放置方案（映射）。决定哪些 expert 放在 TP 上、哪些放在哪台 Pendant 上 | 本软件包中的 `standard-map.bin` |
+
+**从 Hugging Face 下载**（示例。使用 huggingface_hub 的 CLI `hf`）：
+
+    sudo apt install pipx && pipx install huggingface_hub && pipx ensurepath   # DGX OS 上不能直接使用 pip install。如果找不到 hf，请重新登录
+    hf download moonshotai/Kimi-K3.1-Pro --revision d9e99b0792a5e93b78ea9bea62a68167e36ddd9e \
+      --local-dir ~/kimi31/source/original/Kimi-K3.1-Pro
+    hf download Inferact/Kimi-K3.1-Pro-DSpark --revision e4e6e6261e9f8b6d5f249f9627eb6b109d762d5f \
+      --local-dir ~/kimi31/source/dspark/Kimi-K3.1-Pro-DSpark
+    # non-expert 的 EXL3 5bit（仅在使用时）：先下载到别处并校验，再把 ne-exl3-v3 移到根目录下
+    hf download fiore-lab/Kimi-K3.1-Pro-non-expert-EXL3-5bit --local-dir ~/k31-ne5
+    (cd ~/k31-ne5 && sha256sum -c SHA256SUMS) && mv ~/k31-ne5/ne-exl3-v3 ~/kimi31/source/
+
+- 如果模型页面要求登录（`hf auth login`）或同意使用条款，请照做。
+- 在之前已装有其他 `hf` 的节点上，pipx 可能不会创建 `hf` 的链接（会显示“symlink missing or pointing to
+  unexpected location”）。请用 `hf version` 确认是否为 2.x 版本，如果不是，请使用 pipx 安装的
+  `~/.local/share/pipx/venvs/huggingface-hub/bin/hf`。
+- 对 EXL3 5bit 执行 `mv` 之后，`~/k31-ne5` 中剩下的 LICENSE、README.md、SHA256SUMS、`.cache/` 都不再需要（可以删除。
+  该 LICENSE 与原模型文件夹中的 LICENSE 内容相同）。
+- 上述文件数不含 `.gitattributes` 等以“.”开头的文件（原模型下载后为 112 个文件，DSpark 为
+  6 个文件）。以“.”开头的文件不参与校验，留着也没关系。
+- `--local-dir` 中生成的 `.cache/` 也不计入（留着也没关系）。
+- 如果 head 无法连接互联网，请在另一台机器上下载，然后把整个文件夹（不改变文件名和大小）
+  用 rsync 等方式传到 head 上的相同路径。
+
+**放置映射**（在软件包所在的文件夹中执行。2 个都放也可以）：
+
+    mkdir -p ~/kimi31/source/maps && cp standard-map.bin pendant4-map.bin ~/kimi31/source/maps/
+
+**12 台配置需要追加的内容**（expert 使用 EXL3 3bit，用 4 台 Pendant 运行）：
+
+    # EXL3 3bit 的 expert（1.02 TB）：先下载到别处并校验，再把 exl3-3-v3 移到根目录下
+    hf download fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit --local-dir ~/k31-x3
+    (cd ~/k31-x3 && sha256sum -c SHA256SUMS) && mv ~/k31-x3/exl3-3-v3 ~/kimi31/source/
+
+- 放置位置为 `source/exl3-3-v3/`（1,472 个文件）。软件包内置了文件名和大小的列表，放好后就会被登记。
+- 映射使用 `pendant4-map.bin`（见上文“放置映射”）。
+- 如果 head 上无法与原模型同时放置，请按 §8“存储空间不足时”的顺序进行。
+
+如果从作者处收到了追加权重包（`k31-weights-extra-<date>/`），执行 `sha256sum -c SHA256SUMS` 之后，
+把其中的 `ne-exl3-v3/` 和 `maps/standard-map.bin` 放到相同路径，就不需要再从 Hugging Face 下载 EXL3 5bit。
+
+**non-expert 用 BF16 还是 EXL3 5bit**：
+
+- non-expert 可以用 BF16 运行（即原模型本身，无需额外下载）。
+- 如果下载 Hugging Face 上的 `fiore-lab/Kimi-K3.1-Pro-non-expert-EXL3-5bit`（34 GB）并使用 EXL3 5bit，
+  精度几乎不变，输出速度（decode）约提高 20 %。由于占用的内存更少，可以容纳更多 KV（记住上下文的内存）。
+  读入速度（prefill）两者几乎相同。
+- 两者都能以全新安装时的默认值（上下文上限 1M、DCP 4）启动。KV 的默认值：BF16 为 1,048,576 个位置，EXL3 5bit 为
+  1,310,720 个位置。
+
+| | non-expert BF16 | non-expert EXL3 5bit |
+|---|---|---|
+| 获取方式 | 包含在原模型中 | 从 Hugging Face 下载 34 GB |
+| 精度（与 BF16 的 KL，自然文本） | 基准 | 0.0017（同样用 BF16、仅改变计算顺序时的差异为 0.0011） |
+| 第 1 位 token 的一致率 | — | 99.1 %（仅改变计算顺序时为 99.2 %） |
+| prefill（32K） | 993 tok/s | 1,005 tok/s |
+| decode（64K，使用 DSpark） | 25〜28 tok/s | 32〜34 tok/s |
+| 上下文长度（全新安装时的默认值） | 1M（KV 1,048,576，DCP 4）。启动后 TP 节点的空闲内存约 8 GB。处理 13.4 万 token 的 prompt 期间也基本相同 | 1M（KV 1,310,720，DCP 4） |
+
+以上数字是在作者的集群（TP 8 台 + Pendant 8 台，expert 为 MXFP4）上测得的。输出层（head）用 BF16 还是 EXL3 6bit，
+速度几乎没有差别。使用 EXL3 6bit 时同样需要 ne-exl3-v3。
+
+**确认方法**：软件包内置了这 4 项的文件名和大小列表。放到上述路径后，启动器会在后台比对并
+登记（即使不打开面板，放好后约 1 分钟即可）。结果可以在“Weights”页面的 ① Weights and map files（权重和映射文件）中查看，也可以用
+`~/kimi31/bin/k31-weights status` 查看（如果 1 项都还没有登记，status 不会输出任何内容）。
+
+- 与列表一致的项不需重新读取，会立即变为“Registered”（已登记）。
+- 位于上述路径但不一致的项（复制尚未完成、revision 不同）会显示“Does not match the list”（与列表不符），不会被使用。请确认复制是否已完成，
+  以及 Hugging Face 的 revision（commit）是否与上面相同（下载时是否加了 `--revision`）。
+- 放在上述路径以外的文件夹，如果 5 分钟内没有变化，会被登记为新的源权重（这种情况下不保证质量）。
+
+## 7. 什么是切分、为什么需要切分、切分之后
+
+**切分**（cut）是指：从源权重（从 Hugging Face 下载的原样文件）中，只取出各节点负责的那一部分，重新排列成引擎
+可以直接读取的形式，放到该节点的 SSD 上。head 读取源权重并切分，再经 CX7 发送到各节点。
+接收的节点逐个文件核对 sha256 之后再放置。切分得到的东西称为 **部件**（part）。
+启动之前需要做 1 次这一步（§8）。
+
+为什么需要切分：
+
+- **1 台装不下**：原模型有 1.56 TB，而 1 台的内存是 128 GB。只能由 16 台分别持有。
+- **每台需要的部分不同**：TP 的 rank r 只使用 non-expert 矩阵中的第 r 个 1/8，以及自己负责的 expert。
+  Pendant 只使用映射中分配给自己的 expert。如果直接使用源文件，每次启动时
+  所有节点都要读取 1.56 TB。
+- **加快启动**：预先只切分 1 次并放到各节点上，启动时各节点只需读取自己的那一份（100 GB 左右）
+  （启动约 3.5 分钟）。
+- **可以选择格式**：non-expert 可选 BF16（原样）或 EXL3 5bit（decode 约快 20 %，占用内存更少，省下的部分可分给 KV。§6），
+  输出层（lm_head）可选 BF16 或 EXL3 6bit，expert 为 MXFP4（原样）。使用哪种在启动时选择。
+
+切分得到的东西称为 **部件**。部件按种类分别制作，放在各节点的 `<root>/weights/parts/<part>/` 中。
+部件的记录（内容清单、各节点的状态）位于 head 的 `<root>/weights/catalog/`。
+
+| 部件 | 内容 | 放置的节点 | 1 台的大小 |
+|---|---|---|---|
+| `base` | non-expert BF16、输出层 BF16、DSA（长上下文的索引）、模型的配置文件 | 8 台 TP | 20 GB |
+| `ne5` | non-expert EXL3 5bit | 8 台 TP | 6 GB |
+| `head6` | 输出层 EXL3 6bit | 8 台 TP | 0.1 GB |
+| `dspark` | DSpark | 8 台 TP | 5 GB |
+| `experts-<format>-<assignment id>` | expert（TP 的部分和各 Pendant 的部分）及映射 | 8 台 TP，以及映射所用的 Pendant | TP 78 GB，Pendant 103 GB |
+
+- `base` 始终需要（因为 EXL3 是在 BF16 的基础上替换其中一部分来读取的）。
+- expert 部件名称中的“分配 ID”（assignment id）是映射内容（哪个 expert 放在哪里）的 sha256 的前 8 位。
+  standard-map 的分配 ID 是 `58d9739e`，部件名称为 `experts-mxfp4-58d9739e`。`pendant4-map.bin` 的分配 ID 是 `957a2cfd`，
+  部件名称为 `experts-exl3-3-957a2cfd`。
+- 部件与制作时的拓扑（TP 的 rank 顺序、哪台 Pendant 连在哪台 TP 上）绑定。
+  如果更换了节点或改接了线缆，请重新制作部件。
+- 部件由 head 从源权重切分，经 CX7 发送到各节点。接收的节点逐个文件核对 sha256 之后再放置。
+- **把 expert 换成 EXL3**（12 台配置）：expert 除了 MXFP4 之外，也可以制作成 EXL3 3bit。其源权重是作者量化的 EXL3
+  expert（Hugging Face 上的 `fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit`，§6），放到 `source/exl3-3-v3/` 即会被登记。
+  与映射 `pendant4-map.bin` 组合后，部件为 `experts-exl3-3-957a2cfd`（1 台 TP 上 expert 约 77 GB，1 台 Pendant 上
+  约 106 GB），用 4 台 Pendant 即可运行。目前只能用命令制作（§8“存储空间不足时”第 4 步，§9 的
+  “用命令启动”）。
+  - 质量参考（作者的集群，与源权重比较）：自然文本中第 1 位 token 的一致率为 98.5 %（仅改变计算顺序时的下限为
+    99.1 %），KL 为 0.0043（下限 0.0011）。如果 non-expert 也用 EXL3 5bit，则为 98.3 %、0.0046。
+  - 不要用 `pendant4-map.bin` 制作 MXFP4 的 expert。1 台 Pendant 需要约 148 GB，内存（128 GB）装不下。
+
+### 切分之后
+
+- **启动只使用部件。** 启动时不读取源权重。部件制作完成后，可以删除源权重。
+  工具只会把记录标为“源权重不存在”并移到一旁（`SOURCE_GONE`），已制作的部件照常可用。
+- **更改配置时需要重新切分。** 这时又需要源权重。
+
+  | 更改的内容 | 需要重新切分的部件 | 需要的源权重 |
+  |---|---|---|
+  | Pendant 的台数（所用映射）。如 16 台 ↔ 12 台 | 只需 expert 部件（只要 8 台 TP 不变，`base`、`ne5`、`head6`、`dspark` 可照常使用） | MXFP4 的 expert 需要原模型，EXL3 的 expert 需要 EXL3 的源权重；另外都需要映射 |
+  | 更换节点、改接线缆（TP 的 rank 顺序、哪台 Pendant 连在哪台 TP 上） | 全部 | 原模型（如有使用，还需要 DSpark、EXL3 的源权重） |
+
+- 删除源权重之后如果要重新切分，需要再下载一次（原模型 1.56 TB，1 Gbps 下约 3.5 小时）。
+  如果磁盘有余量，保留源权重会省事一些。
+- 不同配置的 expert 部件可以同时保留（例如 `experts-mxfp4-58d9739e` 和 `experts-exl3-3-<ID>`）。如果各节点的磁盘上
+  两者都有，只需在启动时选择即可切换配置，不需要重新切分（§9）。
+
+## 8. 切分权重（“Weights”页面，[ WEIGHTS ]）
+
+制作、校验、删除部件，**只能在引擎停止时进行**。只要有任何一台节点上引擎在运行、任何一台节点的 GPU 上
+有任务在运行、或者有节点没有响应，工具就会拒绝执行（`the engine (or something on a GPU) runs, or a node does
+not answer`）。这 16 台请只用于此用途，不要同时运行其他 GPU 任务。制作部件的工具在 head 上最多
+使用 96 GB 内存。不用面板而用命令制作时，请按 §9“用命令启动”操作。
+
+1. **① Weights and map files**（权重和映射文件）：确认 §6 中放置的 4 项（如果没有下载 EXL3 5bit，则为 3 项）都显示为“Registered”（已登记）。
+   如果没有 EXL3 5bit，② 中 non-expert EXL3-5 和 head EXL3-6 这两行会显示“(EXL3 not registered)”（EXL3 未登记），无法选择。
+2. **② Make weights for loading**（制作供加载的权重）：引擎读取的每一项各占一行（non-expert BF16 / EXL3-5、输出层 BF16 / EXL3-6、
+   DSA、DSpark、expert）。尚不存在的部件，其“Make（部件名）”复选框已经勾选。expert 需要选择格式（MXFP4）和
+   映射（standard-map · Pendant 8）。第一次请把能选的全部制作。
+3. **Placement estimate**（配置试算）：显示一张表，列出各节点要放置的数据量和空闲空间。如果有节点空间不足，会显示“Short of space”（空间不足），无法开始。请先在该节点上腾出空间，
+   再重新试算（已有的部件不计入）。
+4. **Start**（开始）：③ Weight distribution（权重分发）中会显示进度（阶段：Weight check（确认权重）→ non-expert → expert → Indexes（创建索引）→ Check（校验）→ Done（完成））。
+   16 台共发送约 1.6 TB，约需 20 分钟。中途点“Pause”（中断）后，之后可以用“Resume”（从中断处继续）恢复。制作期间无法启动引擎。
+   **最初约 4 分钟会一直显示“non-expert 0/8”，剩余时间也不变**。这段时间 head 正在把原模型的 non-expert（约 114 GB）1 次读完，
+   并切成 8 个 rank 的份额。并没有卡住，请耐心等待（之后会按 1/8、2/8…推进）。
+5. **④ Parts**（部件）：显示已制作的部件、其状态以及在各节点上的大小。全部显示“Checked”（已校验）并且“Selectable in the launch settings”（可在启动设置中选择）即为成功。
+   当前启动设置中选中的部件会显示“chosen”（已选中）。
+
+制作部件不会改变启动设置。使用哪些部件在 §9 中选择。
+
+### 存储空间不足时（每次只放 1 种源权重，按顺序切分）
+
+部件可以按源权重分开制作。`base` 等只从原模型制作，EXL3 的 expert 部件只从 EXL3 的源权重和映射制作。
+因此，当 head 上无法同时放下所有源权重时（12 台配置约需 2.7 TB），可以每次放 1 种、按顺序切分。
+
+1. 放置原模型、DSpark（以及 EXL3 5bit）（§6），制作 expert 以外的部件：
+   `~/kimi31/bin/k31-weights make base,ne5,head6,dspark`（如果没有下载 EXL3 5bit，则为 `base,dspark`）。
+   在面板上，则在 ② 中取消勾选 expert 那一行后制作。
+2. 用 `~/kimi31/bin/k31-launch parts` 确认制作的部件已变为 `verified`。
+3. 删除原模型的文件夹 `~/kimi31/source/original/Kimi-K3.1-Pro/`。DSpark 和 EXL3 5bit 的源权重也可以删除。
+4. 把 EXL3 expert 的源权重和映射放到 `source/` 中，登记完成后（`k31-weights status`）制作 expert 部件：
+   `~/kimi31/bin/k31-weights make experts --map pendant4-map --format exl3-3`
+5. 制作完成后，EXL3 expert 的源权重也可以删除（更换映射重新切分时还会用到）。
+
+按顺序进行时，head 所需的空闲空间在需求最大的第 1 步约为 1.71 TB。在 16 台配置中（expert 也从原模型切分），
+因为要使用完整的原模型，即使按顺序进行也需要约 1.71 TB。
+
+## 9. 启动（“Inference”页面）
+
+在“Inference”页面 [ LAUNCH ] 卡片的“Weights”栏中，决定要使用的部件组合（权重组合，weight set）。
+
+- **expert**：从已校验的 expert 部件中选择（例如“MXFP4 · Pendant 8 · 58d9739e”）。这样就决定了使用的 Pendant 台数和具体节点，
+  下方会像“Pendant 8: node-8 · …”这样显示所用节点的名称。
+- **non-expert**：BF16 或 EXL3 5bit。**head**（输出层）：BF16 或 EXL3 6bit。**DSpark**：On（使用）/ Off（不使用）。没有对应部件的选项无法选择。
+  全新安装时的默认值为 non-expert BF16、输出层 BF16、使用 DSpark。如果有 EXL3 5bit（从 Hugging Face 下载的
+  ne-exl3-v3），把 non-expert 设为 EXL3 5bit 可以加快 decode（这是作者集群的设置。差异见 §6
+  “non-expert 用 BF16 还是 EXL3 5bit”）。
+- **Set**（组合）：可以给当前的选择命名并保存（“Save as”，另存为）。选择已保存的组合后，4 项会一起恢复。
+- 如果存在无法启动的原因（缺少部件、部件损坏、与拓扑不符等），会以红字显示，并且启动按钮无法点击
+  （[ LAUNCH ] 和 [ NODE ] 中的“Start”会变灰。[ NODE ] 中的按钮，鼠标悬停时会显示原因）。
+
+其他设置（上下文长度、KV、并发推理数、DCP 等）在“Engine settings”页面中修改。设置保存在 `<root>/conf/k31.conf` 中。
+只有启动页面和“Engine settings”页面会写入该文件（权重工具不写入）。请不要手工修改。
+不使用浏览器时，请按本节最后的“用命令启动”操作。
+
+点击“Start”（[ LAUNCH ] 的“Start”与 [ NODE ] 的“Start”作用相同）。**启动、停止按钮需要按 2 次**：按 1 次后
+会变成红色的“Start (confirm)”（确认启动），请在几秒内再按一次（不按的话会恢复原状，什么也不会发生）。
+
+各阶段（Check → Caches → Pendant → Weights → DSpark → Front → Test。在日志和 HTTP 的 `phase` 中分别为 check、caches、pendant、
+engine、drafter、front、smoke。DSpark 阶段有时在 Weights 阶段中就已完成，因而不显示）依次推进，约 3.5 分钟后
+[ NODE ] 的状态标签变为“Running”（运行中）。
+变为“Running”即为成功。
+
+点击 [ NODE ] 中的“Health check”（正常性检查），会执行 1 次简短的推理。几秒内显示“Inference OK”（推理正常）即为通过（5 秒后消失。记录为
+`/run/k31/launcher.log` 中的 `inference check: ok`）。失败时会显示“Inference not OK”（推理异常）及原因，一直保留到下次点击。
+
+### 用命令启动（不使用面板）
+
+从 §8 的制作部件到启动，也可以只用 head 上的命令完成。`k31-launch` 调用与面板相同的 HTTP 接口，所以启动检查、
+锁、内存监视都与从面板启动相同（没有“按 2 次”）。以全新安装时的默认值（non-expert BF16、
+输出层 BF16、使用 DSpark）启动的示例：
+
+    ~/kimi31/bin/k31-weights status                     # ① 源权重是否已登记 4 项（没有 EXL3 5bit 时为 3 项）
+    ~/kimi31/bin/k31-weights plan base,ne5,head6,dspark,experts --map standard-map     # ② 配置试算（space OK）
+    nohup ~/kimi31/bin/k31-weights make base,ne5,head6,dspark,experts --map standard-map > ~/k31-make.log 2>&1 &
+    ~/kimi31/bin/k31-weights status                     # 进度（job 那一行）。约 20 分钟完成
+    ~/kimi31/bin/k31-launch parts                       # ④ 部件是否全部为 verified
+    ~/kimi31/bin/k31-launch choose --experts only       # 选择启动使用的 expert 部件（已校验的只有 1 个时就选它）
+    ~/kimi31/bin/k31-launch start --check               # 启动。逐个阶段跟踪，等到 RUNNING（约 3.5 分钟），接着执行正常性检查
+    ~/kimi31/bin/k31-launch status                      # running (ready)
+
+- 如果没有下载 EXL3 5bit，请从 `plan` 和 `make` 的部件列表中去掉 `ne5,head6`。
+- 12 台配置（放置并登记了 §6“12 台配置需要追加的内容”之后）：`k31-weights plan base,ne5,head6,dspark,experts --map pendant4-map --format exl3-3`，
+  再用相同的参数执行 `make`（如果有 2 个以上的源权重，加上 `--source exl3=<source name>`）。EXL3 expert 的源权重每次读取 1 个文件。
+  选择时使用 `k31-launch choose --experts experts-exl3-3-957a2cfd --non-expert exl3-5`。Pendant 的台数由该部件的映射决定。
+- 使用 EXL3 5bit 时，执行 `choose --experts only --non-expert exl3-5`（输出层也用 EXL3 6bit 时再加 `--head exl3-6`）。
+- 上下文长度、KV、DCP 等用 `k31-launch get` 查看，用 `k31-launch set CONTEXT_LENGTH=262144` 这样的方式修改
+  （与“Engine settings”页面执行相同的检查。标有“From next start”（下次启动起生效）的项，执行 `k31-launch restart` 后生效）。减小 DCP 会
+  增加 1 台上的 KV（如果在 BF16 下把 DCP 设为 2，也要调小 KV 大小。见 §12“中途全部停止”）。
+- 停止用 `k31-launch stop`，重新启动用 `k31-launch restart`。用 Ctrl-C 退出 `start` 后，启动过程仍会继续
+  （用 `k31-launch status` 查看）。
+- 如果存在无法启动的原因，`start` 会输出 `REFUSED <key>: <reason>`，不做任何操作（与面板上显示红字相同）。
+
+## 10. 使用（API）
+
+这是与 OpenAI 兼容的 API。
+
+    curl http://<head>:8131/v1/chat/completions -H 'Content-Type: application/json' \
+      -d '{"model": "kimi-k3.1-pro", "stream": true, "messages": [{"role": "user", "content": "こんにちは"}]}'
+
+- 模型名称是设置中的“Model name”（模型名称）（默认 `kimi-k3.1-pro`）。可以用 `curl http://<head>:8131/v1/models` 确认。
+- 回答之前会先输出思考（reasoning）（`reasoning_content`）。包括思考在内，到出现第一个回答可能需要几十秒，
+  因此建议使用 `"stream": true`。思考的上限等可以在“Inference”页面的 [ REASONING CONTROL ] 中修改。
+- 速度参考（作者的集群）：长 prompt 的读入约 1,000 tok/s（40K token），1 路生成约 28〜30 tok/s。
+
+## 11. 日常操作
+
+- **停止、重新启动**：[ NODE ] 中的“Stop”“Start”（都需要按 2 次。第 1 次会变为“… (confirm)”（确认），第 2 次才执行）。
+  用命令则是 `~/kimi31/bin/k31-launch stop`、`start`、`restart`。
+- **修改设置**：在“Engine settings”页面中修改。标有“From next start”（下次启动起生效）的项，重新启动后生效。
+- **更新 Version（程序）**（GitHub 的发布页上出现了新的 Version 时。按 §1 的方法下载并校验后，在 head 上执行）：
+
+      ~/kimi31/bin/k31-install.sh assemble k31-<new Version>.files.tar.zst   # 在 head 上组装
+      ~/kimi31/bin/k31-install.sh push <new Version>              # 分发到所有节点并校验
+      ~/kimi31/bin/k31-install.sh upgrade <new Version>           # 更换启动器（引擎从下次启动起生效。加 --restart 则立即重新启动）
+      ~/kimi31/bin/k31-install.sh rollback                     # 回退到前 1 个 Version（也可以加 --restart）
+
+  Version 的名称格式为“最初制作的日期 - 内容的 sha 的前 8 位”。Version 只包含程序，不包含权重（更换 Version 后部件
+  照常可用）。如果根目录不在默认位置，请使用 `<root>/bin/k31-install.sh`（它作用于该根目录。从其他路径调用时加 `-r <root>`）。
+- **删除部件**（面板上没有此功能。需先停止引擎）：`~/kimi31/bin/k31-weights remove <part> --confirm <part>`。
+  当前启动设置正在使用的部件不能删除。删除的部件只是被移到各节点的 `~/trash/<date>/` 中，要腾出空间，需要删除那里的内容。
+
+## 12. 故障排除
+
+| 现象 | 查看什么、怎么做 |
+|---|---|
+| 启动页面显示“Part … is missing”（缺少部件 …）、“… is not checked”（未校验） | 在“Weights”页面的 ④ 中查看部件的状态。如果已损坏，在 ② 中重新制作（只重新制作缺少或损坏的文件） |
+| 启动页面显示“ランク r は …”（rank r 是 …）、“ケーブルが topology.yaml と違う”（线缆与 topology.yaml 不一致） | 节点、线缆与制作部件时不同。请恢复原状，或重新制作部件 |
+| ① 中显示“Does not match the list” | 复制尚未完成，或 Hugging Face 的 revision 不同（§6） |
+| `k31-weights plan` 或 `make` 报 `ERROR no source for ne` | EXL3 5bit 的源权重（`source/ne-exl3-v3/`）尚未登记（§6）。请下载并放置，或者去掉 ne5 和 head6 后再制作 |
+| 启动日志中的 `NOTE free memory in blocks of 2 MB or more: … %` | 每次都会输出的信息。表示各节点的空闲内存中，2 MB 以上连续块所占的比例。TP 节点上低于 50 % 时，会输出下一行 |
+| 启动日志中出现 `NOTE memory in small pieces on …` | 该节点的内存碎片化严重，长 prompt 的读入会慢约 20 %。重启该节点（OS）即可恢复。做完重负载工作后，先重新启动一次再使用 |
+| 中途全部停止 | 某台节点的空闲内存（MemAvailable）低于“Min free memory”（停止前的最低空闲内存，默认 2 GB）。请调低 KV 或并发推理数 |
+| Pendant 节点坏了 | 用相同的布线（连到同一台 TP 节点）接入替换节点，修改拓扑，然后重新制作 expert 部件 |
+| 推理似乎卡住了 | 用 [ NODE ] 中的“Dump”保存状态，交给作者 |
+| 面板打不开 | 用 `~/kimi31/bin/k31-install.sh status` 查看。用 `~/kimi31/bin/k31-install.sh launcher restart` 重新运行。记录在 `/run/k31/launcher.log` 中 |
+
+**日志**：默认保存在内存上（各节点的 `/run/k31/<start time>/`，OS 重启后消失）。可以通过设置中的“Logs”（日志）改为保存到磁盘。
+
+    ~/kimi31/bin/k31ctl logs <node id>                  # 该节点最近一次启动的日志列表
+    ~/kimi31/bin/k31ctl logs <node id> engine           # engine / pexd / front / launcher 的日志
+
+## 13. 命令一览（在 head 上执行）
+
+| 命令 | 作用 |
+|---|---|
+| `~/kimi31/bin/k31-install.sh status` | Version、启动器、registry 的状态 |
+| `~/kimi31/bin/k31-install.sh topology-check` | 把拓扑与实际节点进行核对 |
+| `~/kimi31/bin/k31-install.sh push <Version>` | 把 Version 分发到所有节点并校验 |
+| `~/kimi31/bin/k31-install.sh upgrade <Version> [--restart]` | 更换 Version |
+| `~/kimi31/bin/k31-install.sh rollback [--restart]` | 回退到前 1 个 Version |
+| `~/kimi31/bin/k31-install.sh launcher restart [<Version>]` | 重新运行启动器 |
+| `~/kimi31/bin/k31-weights status` | 源权重、部件、作业的一览 |
+| `~/kimi31/bin/k31-weights plan base,ne5,head6,dspark,experts --map standard-map` | 配置试算（与页面相同） |
+| `~/kimi31/bin/k31-weights make base,ne5,head6,dspark,experts --map standard-map` | 制作部件（与页面相同） |
+| `~/kimi31/bin/k31-weights verify <part> [--quick]` | 重新读取各节点上的文件并核对 sha256（--quick 只核对文件名和大小） |
+| `~/kimi31/bin/k31-weights remove <part> --confirm <part>` | 把部件移到各节点的 trash 中 |
+| `~/kimi31/bin/k31-launch status` | 引擎的状态、Version、权重组合、无法启动的原因（与面板的 [ LAUNCH ] 和 [ NODE ] 相同） |
+| `~/kimi31/bin/k31-launch parts` | 部件（是否已校验）以及已保存的权重组合 |
+| `~/kimi31/bin/k31-launch choose --experts <part\|only> [--non-expert bf16\|exl3-5] [--head bf16\|exl3-6] [--dspark 1\|0]` | 选择启动使用的权重（与 [ LAUNCH ] 的“Weights”相同。only 表示：已校验的 expert 部件只有 1 个时就用它。`--set <name>` 表示使用已保存的组合） |
+| `~/kimi31/bin/k31-launch save <name>` | 把当前的选择保存为权重组合（与“Save as”相同） |
+| `~/kimi31/bin/k31-launch get [key …]`、`set key=value …` | 查看、修改设置（与“Engine settings”页面执行相同的检查。例 `set DCP=2`） |
+| `~/kimi31/bin/k31-launch start [--check]` | 启动，并逐个阶段跟踪，直到“Running”（不需要按 2 次。加 `--check` 会接着执行正常性检查。用 Ctrl-C 停止查看后，启动仍会继续） |
+| `~/kimi31/bin/k31-launch stop`、`restart [--check]` | 停止、重新启动 |
+| `~/kimi31/bin/k31-launch check` | 正常性检查（执行 1 次简短的推理） |
+| `~/kimi31/bin/k31ctl check` | 启动前的检查（所有节点和部件） |
+| `~/kimi31/bin/k31ctl nodes` | 各节点上容器的情况 |
+| `~/kimi31/bin/k31ctl down` | 停止引擎（与面板的“Stop”相同） |
+| `~/kimi31/bin/k31ctl logs <node id> [engine\|pexd\|front\|launcher]` | 日志 |
+
+- `k31-weights make` 约需 20 分钟，完成之前不会返回。为了避免 ssh 断开导致中止，请在 tmux 中或用 `nohup` 运行。
+  进度可以在另一个终端中用 `k31-weights status`（`job` 那一行）查看。从面板制作时，无需担心这一点。
+
+**执行与面板相同操作的 HTTP 接口**（即 `k31-launch` 调用的接口，供其他程序使用。在 head 上执行
+`curl http://127.0.0.1:8141/...`，POST 请求加上 `-H 'Content-Type: application/json' -d '<body>'`）：
+
+| HTTP | 请求体 | 作用 |
+|---|---|---|
+| `GET /v1/launch/status` | | 状态（`state`：stopped / starting / running，`phase`：启动的阶段） |
+| `POST /v1/launch/settings` | `{"values": {"EXPERTS": "experts-mxfp4-58d9739e"}}` | 修改启动设置（经过与启动页面、“Engine settings”页面相同的检查。可用的键可以通过 `GET /v1/launch/settings` 查看） |
+| `POST /v1/launch/start` | `{}` | 启动（不需要面板上的“按 2 次”） |
+| `POST /v1/launch/stop` | `{}` | 停止 |
+| `POST /v1/launch/inference-check` | `{}` | 正常性检查。结果通过同一路径的 `GET` 获取 |
+
+## 14. 术语
+
+| 术语 | 含义 |
+|---|---|
+| TP | 引擎主体的 8 台节点（张量并行，tensor parallel）。rank 0 的节点为 head |
+| head（节点） | TP 中 rank 0 的节点。还运行前端、面板、registry |
+| 输出层（lm_head） | 模型的最后一层。页面上的“head BF16 / EXL3 6bit”指的是它 |
+| Pendant | 只计算一部分 expert 的节点。与 1 台 TP 节点直连 |
+| expert / non-expert | MoE 的 expert（每层 896 个），以及其余部分（attention、KDA、共享层等） |
+| KDA | K3.1 的部分层所使用的线性 attention |
+| DSA | 在长上下文中用于选择读取位置的索引 |
+| KV | 记住上下文的内存。越多，就能容纳越长的上下文和越多的并发推理 |
+| DCP | 把长上下文的 KV 分摊到各 TP 节点上持有的方式 |
+| BF16 / MXFP4 / EXL3 | 权重的数值格式。BF16 为原样，MXFP4 为原始 expert 的 4bit 格式，EXL3 是用于缩小体积的量化（5bit、6bit） |
+| CX7 | DGX Spark 的 200G 网络（ConnectX-7） |
+| GID | RDMA（RoCE v2）地址的编号 |
+| 前端（front） | 接收 API 请求的程序（8131） |
+| 启动器（launcher） | 提供面板，并执行启动、停止、部件制作的程序（8141） |
+| 试运行（smoke，面板上显示为 Test） | 启动最后阶段的简短推理检查 |
+| 源权重 | 从 Hugging Face 等处获取的、切分之前的权重（`source/`） |
+| 切分（cut） | 从源权重中取出各节点负责的那一份，转换为引擎读取的形式并放到各节点上（§7）。启动前做 1 次，更改配置时再做一次 |
+| 部件（part） | 切分后放在各节点上的一组权重（`weights/parts/`） |
+| 权重组合（weight set） | 在启动页面中选择的部件组合。可以命名保存 |
+| 映射（map） | 规定哪些 expert 放在 TP 上、哪些放在哪台 Pendant 上的表 |
+| 分配 ID（assignment id） | 映射内容（分配）的 sha256 的前 8 位。包含在 expert 部件的名称中 |
+| Version | 程序整体（镜像 `k31:<Version>`）的名称。不包含权重 |
+| DSpark | 小型草稿模型。通过投机解码（speculative decoding）加快生成 |
+| 权重周期（weight cycle） | 把整个模型（92 层）完整计算 1 遍。主模型在 1 个周期内，把当前 token 和 DSpark 的草稿（最多 7 个）一起验证，猜对多少就一次前进多少。“Engine settings”中“Speculative decoding (DSpark)”的各项设置使用这个术语 |
+
+## 15. 许可证
+
+Fiore-lab 编写的内容（引擎 k31 与 Pendant 守护进程 pexd、前端、面板、启动器、脚本、权重工具、
+`standard-map.bin`、`pendant4-map.bin`）采用 Apache License 2.0（`LICENSE`、`NOTICE`）。面板中内嵌的字体 M PLUS 1 Code 采用
+SIL Open Font License 1.1。软件包中不含其他第三方软件：运行时（NVIDIA 的 CUDA 基础镜像、CUDA 运行时与 cuBLAS、Ubuntu
+的软件包、NCCL 与 Python 软件包）和 registry 的镜像在安装时从各发布方获取，各自的许可证直接适用于安装者（列表见
+`THIRD_PARTY_NOTICES.md`）。
+
+原模型以及由其制作的所有权重（部件、non-expert 的 EXL3 5bit、expert 的 EXL3 3bit）遵循 Kimi K3.1-Pro License（Moonshot AI，模型文件夹中的
+`LICENSE`）。所有副本都必须附带版权声明和许可声明。年收入超过 2,000 万美元的 Model-as-a-Service 业务
+需要与 Moonshot AI 达成协议；月用户超过 1 亿或月收入超过 2,000 万美元的产品须显示“Kimi K3.1-Pro”（内部使用除外）。
+DSpark（Inferact）也采用相同的许可证（DSpark 文件夹中的 `LICENSE`）。
+
+Kimi 是 Moonshot AI 的商标。NVIDIA、CUDA、DGX Spark、ConnectX 是 NVIDIA Corporation 的商标。本项目是独立项目，与 Moonshot AI、
+NVIDIA、Inferact、Red Hat 不存在隶属、赞助或认可关系。对本项目所受益的各项目的致谢见 `README.zh-CN.md`（“致谢”）。

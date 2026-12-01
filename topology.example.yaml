@@ -1,0 +1,40 @@
+# topology.example.yaml: an example of the K3.1 fleet's fixed facts (k31-install.sh topology-check checks them against
+# the nodes). The names and addresses are made up: write your own (K31_GUIDE_ja.md §4, README.md "Topology").
+#   schema: 1 (always)          user: the user on every node        host_root: the root, an absolute path (not ~)
+#   head: the head node's id (a TP node, rank 0)
+#   tz: the logs' time zone, an IANA name (Asia/Tokyo, UTC, America/New_York; timedatectl list-timezones), not JST
+#   nccl: the TP nodes' RDMA device (hca) and interface (socket_ifname) for NCCL
+#   pendant_link: the Pendant cables' RDMA devices and interfaces (as many of each: the two halves of a CX7 port)
+#   registry_port: the head's registry (127.0.0.1 only)
+#   roles.tp_nodes: the 8 TP node ids in rank order, one quoted string ("0 1 ...", the head first)
+#   nodes: every node: id (0-999), name, addr (the management address, as in the head's ~/.ssh/known_hosts);
+#     a TP node: tp: {addr: its NCCL address (on nccl.socket_ifname), gid: the RoCE v2 GID index of that IPv4 on nccl.hca}
+#     a node with a Pendant cable: link: {addr: its address on the cable (the first of pendant_link.ifnames)};
+#     on the Pendant side also peer: the TP node's id
+# The device and interface names below are a DGX Spark's (CX7: rocep1s0f0/1, roceP2p1s0f0/1).
+schema: 1
+user: k31
+host_root: /home/k31/kimi31
+tz: UTC
+head: 0
+nccl: {hca: rocep1s0f1, socket_ifname: enp1s0f1np1}
+pendant_link: {devs: [rocep1s0f0, roceP2p1s0f0], ifnames: [enp1s0f0np0, enP2p1s0f0np0]}
+registry_port: 5000
+roles: {tp_nodes: "0 1 2 3 4 5 6 7"}
+nodes:
+  - {id: 0, name: node-0, addr: 10.0.0.10, tp: {addr: 10.0.1.10, gid: 3}, link: {addr: 10.2.0.1}}
+  - {id: 1, name: node-1, addr: 10.0.0.11, tp: {addr: 10.0.1.11, gid: 3}, link: {addr: 10.2.1.1}}
+  - {id: 2, name: node-2, addr: 10.0.0.12, tp: {addr: 10.0.1.12, gid: 3}, link: {addr: 10.2.2.1}}
+  - {id: 3, name: node-3, addr: 10.0.0.13, tp: {addr: 10.0.1.13, gid: 3}, link: {addr: 10.2.3.1}}
+  - {id: 4, name: node-4, addr: 10.0.0.14, tp: {addr: 10.0.1.14, gid: 3}, link: {addr: 10.2.4.1}}
+  - {id: 5, name: node-5, addr: 10.0.0.15, tp: {addr: 10.0.1.15, gid: 3}, link: {addr: 10.2.5.1}}
+  - {id: 6, name: node-6, addr: 10.0.0.16, tp: {addr: 10.0.1.16, gid: 3}, link: {addr: 10.2.6.1}}
+  - {id: 7, name: node-7, addr: 10.0.0.17, tp: {addr: 10.0.1.17, gid: 3}, link: {addr: 10.2.7.1}}
+  - {id: 8, name: node-8, addr: 10.0.0.18, link: {addr: 10.2.0.2, peer: 0}}
+  - {id: 9, name: node-9, addr: 10.0.0.19, link: {addr: 10.2.1.2, peer: 1}}
+  - {id: 10, name: node-10, addr: 10.0.0.20, link: {addr: 10.2.2.2, peer: 2}}
+  - {id: 11, name: node-11, addr: 10.0.0.21, link: {addr: 10.2.3.2, peer: 3}}
+  - {id: 12, name: node-12, addr: 10.0.0.22, link: {addr: 10.2.4.2, peer: 4}}
+  - {id: 13, name: node-13, addr: 10.0.0.23, link: {addr: 10.2.5.2, peer: 5}}
+  - {id: 14, name: node-14, addr: 10.0.0.24, link: {addr: 10.2.6.2, peer: 6}}
+  - {id: 15, name: node-15, addr: 10.0.0.25, link: {addr: 10.2.7.2, peer: 7}}
