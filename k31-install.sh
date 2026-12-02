@@ -694,7 +694,7 @@ fiore-lab/Kimi-K3.1-Pro-non-expert-EXL3-5bit)
 
 | path | what |
 |---|---|
-| \`ne-exl3-v3/\` | the non-experts of Kimi K3.1 Pro in EXL3 5-bit (ne-exl3-K5-L00..92) and the head in 6-bit (ne-exl3-K6-head), whole matrices (calibration v3) |
+| \`ne-exl3-v3/\` | the non-experts of Kimi K3.1-Pro in EXL3 5-bit (ne-exl3-K5-L00..92) and the head in 6-bit (ne-exl3-K6-head), whole matrices (calibration v3) |
 | \`maps/standard-map.bin\` | the placement of the experts: 384 a layer on the TP ranks, 64 on each of the 8 Pendant nodes (PEXMAP1) |
 
 Put them under the head's \`<root>/source/\` with these paths (\`<root>/source/ne-exl3-v3/\`, \`<root>/source/maps/standard-map.bin\`);
@@ -703,7 +703,7 @@ K31_GUIDE_zh-CN.md) §6 says where the model and the DSpark come from.
 
     sha256sum -c SHA256SUMS
 
-They are derived from Kimi K3.1 Pro and are under the Kimi K3.1-Pro License (\`LICENSE\`, Moonshot AI): keep it with them.
+They are derived from Kimi K3.1-Pro and are under the Kimi K3.1-Pro License (\`LICENSE\`, Moonshot AI): keep it with them.
 EOF
   say "export-weights: SHA256SUMS (reading $((need >> 30)) GiB)"
   (cd "$d" && find . -type f ! -name SHA256SUMS -printf '%P\0' | sort -z | xargs -0 sha256sum > SHA256SUMS) || die "export-weights: SHA256SUMS"

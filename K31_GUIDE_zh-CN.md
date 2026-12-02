@@ -617,6 +617,7 @@ engine、drafter、front、smoke。DSpark 阶段有时在 Weights 阶段中就�
 | Version | 程序整体（镜像 `k31:<Version>`）的名称。不包含权重 |
 | DSpark | 小型草稿模型。通过投机解码（speculative decoding）加快生成 |
 | 权重周期（weight cycle） | 把整个模型（92 层）完整计算 1 遍。主模型在 1 个周期内，把当前 token 和 DSpark 的草稿（最多 7 个）一起验证，猜对多少就一次前进多少。“Engine settings”中“Speculative decoding (DSpark)”的各项设置使用这个术语 |
+| 复制草稿（copy drafts） | 当回答要把对话中已有的文本重新写出时（例如把文件或文档稍作修改后整体输出），草稿不取自 DSpark，而是取自该文本先前出现的位置，并在同一个权重周期中验证。这类请求每个 token 的时间缩短 18–33 %，其他请求不变。在 Engine settings 的“Other environment variables”（其他环境变量）中加入 `K31_SV_COPY=0` 即可关闭 |
 
 ## 15. 许可证
 

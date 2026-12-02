@@ -4,11 +4,11 @@
 
 Kimi K3.1-Pro（Moonshot AI。92 層、各層 896 個の expert、公開時 1.56 TB）を NVIDIA DGX Spark（GB10、1 台 128 GB の
 統合メモリ）で動かす一式です。expert を公開時のまま（MXFP4）使う **16 台**の構成と、EXL3 3bit にした **12 台**の構成があります。
-パッケージ **20261201-68cf006d**。
+パッケージ **20261202-dd20409f**。
 
-一式に入っているのは、Fiore-lab が書いたものだけです（`k31-20261201-68cf006d.files.tar.zst`）。エンジン、Pendant のデーモン、
+一式に入っているのは、Fiore-lab が書いたものだけです（`k31-20261202-dd20409f.files.tar.zst`）。エンジン、Pendant のデーモン、
 OpenAI 互換の API（窓口）、パネル（Expert Atlas）、ランチャー、起動スクリプト、ウェイトの道具です。インストールのときに、
-head でイメージ `k31:20261201-68cf006d` を組み立てます。その下の runtime k31-runtime:r3 は、配布元から直接取って head で作ります
+head でイメージ `k31:20261202-dd20409f` を組み立てます。その下の runtime k31-runtime:r3 は、配布元から直接取って head で作ります
 （NVIDIA の CUDA のベースイメージと CUDA のリポジトリ、Ubuntu、PyPI）。ウェイトも一式に入っていません。Hugging Face から
 落とします。
 
@@ -19,6 +19,9 @@ head でイメージ `k31:20261201-68cf006d` を組み立てます。その下�
 - **Pendant**（8 台か 4 台）は、それぞれ TP の 1 台とケーブルで直結し、受け持ちの expert の計算をします。
 - 下書き役の小さなモデル **DSpark** が次のトークンを予想し、本体が 1 回の計算（ウェイトサイクル）でまとめて確かめます。
   当たった分だけ一度に進むので、出力は同じまま decode が 1.5〜2 倍ほど速くなります。
+- **コピーの下書き**: 会話の中にある文章を書き直して出すとき（ファイルや文書を少し変えて全体を出すなど）は、その文章が
+  前に出た所から下書きを取り、同じように確かめます。そうした要求では 1 トークンの時間が 18〜33 % 短くなり、ほかの要求は
+  変わりません。エンジン設定の「そのほかの環境変数」に `K31_SV_COPY=0` を足すと切れます。
 - 初めて起動する前に、ウェイトを各台の分（**部品**）に**切り分けて**各台に置きます。起動では各台が自分の分だけを読みます
   （約 3.5 分）。
 
@@ -47,7 +50,7 @@ head でイメージ `k31:20261201-68cf006d` を組み立てます。その下�
 
 ## 始め方
 
-    v=20261201-68cf006d; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
+    v=20261202-dd20409f; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
     mkdir k31-$v && cd k31-$v && curl -fLO $u/SHA256SUMS
     awk '{print $2}' SHA256SUMS | while read -r f; do curl -fLO "$u/$f"; done
     sha256sum -c SHA256SUMS                                    # 全部 OK

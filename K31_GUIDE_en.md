@@ -619,6 +619,7 @@ It is an OpenAI-compatible API.
 | Version | The name of the program package (the image `k31:<Version>`). It contains no weights |
 | DSpark | The small draft model. It speeds up generation with speculative decoding |
 | Weight cycle | One pass of the computation through the whole model (92 layers). In one cycle, the main model checks the current token and DSpark's draft (up to 7) together, and advances at once by as many tokens as were correct. The "Speculative decoding (DSpark)" items in Engine settings are written in terms of this word |
+| Copy drafts | When the answer writes out again text that is already in the conversation (a file or a document rewritten with a few changes), the draft is taken from where that text appeared, instead of DSpark's, and checked in the same weight cycle. On such requests a token takes 18–33 % less time; other requests are unchanged. Adding `K31_SV_COPY=0` to Engine settings' "Other environment variables" turns it off |
 
 ## 15. License
 
