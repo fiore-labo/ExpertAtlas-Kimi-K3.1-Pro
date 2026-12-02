@@ -4,11 +4,11 @@
 
 Kimi K3.1-Pro (Moonshot AI: 92 layers, 896 experts a layer, 1.56 TB as released) on NVIDIA DGX Spark (GB10, 128 GB of
 unified memory each): **16 nodes** with the experts as released (MXFP4), or **12 nodes** with the experts in EXL3 3-bit.
-Package **20261201-68cf006d**.
+Package **20261202-dd20409f**.
 
-The package holds only what Fiore-lab wrote (`k31-20261201-68cf006d.files.tar.zst`): the engine, the Pendant daemon, the
+The package holds only what Fiore-lab wrote (`k31-20261202-dd20409f.files.tar.zst`): the engine, the Pendant daemon, the
 OpenAI-compatible API (the front), the panel (Expert Atlas), the launcher, the start script and the weights tool. The
-install assembles the image `k31:20261201-68cf006d` on your head over the runtime k31-runtime:r3, which it builds there from its
+install assembles the image `k31:20261202-dd20409f` on your head over the runtime k31-runtime:r3, which it builds there from its
 publishers' own sources: NVIDIA's CUDA base image and CUDA repository, Ubuntu and PyPI. The weights are not in the package
 either: they come from Hugging Face.
 
@@ -19,6 +19,10 @@ either: they come from Hugging Face.
 - **Pendant nodes** (8, or 4) each sit on their own cable to one TP node and compute their share of the experts.
 - **DSpark**, a small draft model, guesses the next tokens; the model checks them in one pass (a *weight cycle*) and
   keeps what is right, so decoding is about 1.5–2 times as fast with the same output.
+- **Copy drafts**: when the answer writes out again text that is already in the conversation (a file or a document
+  rewritten with a few changes), the draft is taken from where that text appeared and checked in the same way. On such
+  requests a token takes 18–33 % less time; other requests are unchanged. Adding `K31_SV_COPY=0` to the engine settings'
+  "Other environment variables" turns it off.
 - Before the first start, the weights are **cut** into each node's share (*parts*) and put on that node; a start then
   reads only its own share (about 3.5 minutes).
 
@@ -47,7 +51,7 @@ on the panel. The non-experts run in BF16 (as released) or EXL3 5-bit (decode ab
 
 ## Getting started
 
-    v=20261201-68cf006d; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
+    v=20261202-dd20409f; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
     mkdir k31-$v && cd k31-$v && curl -fLO $u/SHA256SUMS
     awk '{print $2}' SHA256SUMS | while read -r f; do curl -fLO "$u/$f"; done
     sha256sum -c SHA256SUMS                                    # every file OK

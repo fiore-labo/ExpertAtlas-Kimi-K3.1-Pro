@@ -4,10 +4,10 @@
 
 在 NVIDIA DGX Spark（GB10，每台 128 GB 统一内存）上运行 Kimi K3.1-Pro（Moonshot AI：92 层，每层 896 个 expert，发布时
 1.56 TB）的软件包。有两种配置：使用发布时原样（MXFP4）expert 的 **16 台**配置，以及把 expert 量化为 EXL3 3bit 的
-**12 台**配置。软件包版本 **20261201-68cf006d**。
+**12 台**配置。软件包版本 **20261202-dd20409f**。
 
-软件包只包含 Fiore-lab 编写的文件（`k31-20261201-68cf006d.files.tar.zst`）：推理引擎、Pendant 守护进程、OpenAI 兼容的 API
-（前端）、面板（Expert Atlas）、启动器（launcher）、启动脚本和权重工具。安装时在 head 上组装镜像 `k31:20261201-68cf006d`；其下的
+软件包只包含 Fiore-lab 编写的文件（`k31-20261202-dd20409f.files.tar.zst`）：推理引擎、Pendant 守护进程、OpenAI 兼容的 API
+（前端）、面板（Expert Atlas）、启动器（launcher）、启动脚本和权重工具。安装时在 head 上组装镜像 `k31:20261202-dd20409f`；其下的
 运行时 k31-runtime:r3 在 head 上直接从各发布方的来源构建（NVIDIA 的 CUDA 基础镜像与 CUDA 软件源、Ubuntu、PyPI）。软件包中也
 不含权重，权重从 Hugging Face 下载。
 
@@ -18,6 +18,9 @@
 - **Pendant 节点**（8 台或 4 台）各自通过一根专用线缆直连一台 TP 节点，负责计算分配给它的 expert。
 - 小型草稿模型 **DSpark** 预测接下来的若干 token，主模型在一次计算（一个*权重周期*，weight cycle）中一起验证，
   猜对的部分一次前进。输出不变，decode 速度约提高 1.5–2 倍。
+- **复制草稿**（copy drafts）：当回答要把对话中已有的文本重新写出时（例如把文件或文档稍作修改后整体输出），草稿直接取自
+  该文本先前出现的位置，并以同样方式验证。这类请求每个 token 的时间缩短 18–33 %，其他请求不变。在 Engine settings 的
+  “Other environment variables”（其他环境变量）中加入 `K31_SV_COPY=0` 即可关闭。
 - 首次启动前，需要把权重**切分**成各节点的份额（**部件**，part）并放到各节点上；之后每次启动，各节点只读取自己的份额
   （约 3.5 分钟）。
 
@@ -45,7 +48,7 @@ non-expert 可以用 BF16（发布时原样）或 EXL3 5bit（decode 约快 20 %
 
 ## 开始
 
-    v=20261201-68cf006d; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
+    v=20261202-dd20409f; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
     mkdir k31-$v && cd k31-$v && curl -fLO $u/SHA256SUMS
     awk '{print $2}' SHA256SUMS | while read -r f; do curl -fLO "$u/$f"; done
     sha256sum -c SHA256SUMS                                    # 全部 OK
