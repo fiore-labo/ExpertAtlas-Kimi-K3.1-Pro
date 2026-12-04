@@ -1,6 +1,6 @@
 # K3.1 パッケージの手引き
 
-Kimi K3.1-Pro を DGX Spark 16 台で動かすための一式です。初めて受け取った人が、準備・入れる・ウェイトを用意する・起動する・
+Kimi K3.1-Pro を DGX Spark 16 台（または 12 台）で動かすための一式です。初めて受け取った人が、準備・入れる・ウェイトを用意する・起動する・
 API で使う、の順に進められるように書いています。上から順に進めてください。
 
 | 節 | 中身 | かかる時間の目安 |
@@ -10,7 +10,7 @@ API で使う、の順に進められるように書いています。上から�
 | 3 | 事前の準備（全台） | 1〜2 時間 [推定] |
 | 4 | トポロジーを書く | 30 分 [推定] |
 | 5 | 入れる（bootstrap） | 数分〜十数分 [推定] |
-| 6 | ウェイトの入手（構成ごとに要るもの） | ダウンロード 1.56 TB（1 Gbps で約 3.5 時間） |
+| 6 | ウェイトの入手（構成ごとに要るもの） | ダウンロード 1.56 TB（1 Gbps で約 3.5 時間）。12 台の構成はさらに 1.02 TB |
 | 7 | 切り分けとは何か、なぜ要るのか、切り分けたあと | |
 | 8 | ウェイトを切り分ける（「ウェイト」の画面。コマンドでも。ストレージが足りないときは順番に） | 約 20 分 |
 | 9 | 起動する（「推論」の画面、またはコマンド `k31-launch`） | 約 3.5 分 |
@@ -28,11 +28,11 @@ API で使う、の順に進められるように書いています。上から�
 ## 1. これは何か
 
 Kimi K3.1-Pro（Moonshot AI。92 層、各層 896 個の expert をもつ MoE。元のチェックポイントで 1.56 TB）を、
-DGX Spark（NVIDIA GB10、1 台 128 GB の統合メモリ）16 台で動かします。
+DGX Spark（NVIDIA GB10、1 台 128 GB の統合メモリ）16 台、または 12 台で動かします。
 
 - **TP の 8 台**: エンジンの本体です。non-expert（attention、KDA など）を 8 つに分けて持ち、expert の一部も持ちます。
   ランク 0 の台を **head** と呼びます。head は、API の窓口、操作パネル（ランチャー）、イメージの配布役（registry）も動かします。
-- **Pendant の 8 台**: expert の残りを持ち、その計算だけをします。各 Pendant は、TP のどれか 1 台とケーブルで直結します
+- **Pendant の 8 台**（12 台の構成では 4 台）: expert の残りを持ち、その計算だけをします。各 Pendant は、TP のどれか 1 台とケーブルで直結します
   （TP 1 台に Pendant 1 台）。
 
 **動かすまでの流れは 3 段です。**
@@ -42,13 +42,16 @@ DGX Spark（NVIDIA GB10、1 台 128 GB の統合メモリ）16 台で動かし�
    この段は、初めてのときと、構成（Pendant の台数、台やケーブル）を変えたときだけです。
 3. 起動する（§9）。起動のたびに読むのは、各台に置いた自分の分だけです。
 
-expert を EXL3 3bit にすると、Pendant 4 台（TP と合わせて 12 台）でも動きます（§7「expert を EXL3 にする」）。
+Pendant を 4 台にした **12 台の構成**では、expert を EXL3 3bit と MXFP4（元のままの 4bit）の 2 つの形で切り分けておきます。
+よく使われる expert（全体の 21 %、17,192 個）を MXFP4 で、残りを EXL3 3bit で読みます（**3/4 bit の混成**、§7「3/4 bit の混成」）。
+全部を EXL3 3bit で読むより精度が上がります。12 台では、これを勧めます。expert を全部 EXL3 3bit にしても動きます
+（§7「expert を EXL3 にする」）。
 
 一式の中身:
 
 | ファイル | 中身 |
 |---|---|
-| `k31-<Version>.files.tar.zst` | Fiore-lab が書いたもの（エンジン、Pendant のデーモン（pexd）、窓口、パネル、ランチャー、起動スクリプト、ウェイトの道具）。bootstrap が head で、これと runtime から docker イメージ `k31:<Version>` を組み立てる（§5） |
+| `k31-<Version>.files.tar.zst` | Fiore-lab が書いたもの（エンジン、Pendant のデーモン（pexd）、窓口、パネル、ランチャー、起動スクリプト、ウェイトの道具）と、第三者のもの 2 つ（パネルのフォント、llguidance の `bin/libllguidance.so`。§15）。12 台の 3/4 bit の混成の作り手の記録（§7）も入っていて、入れるときに置き場に置かれる。bootstrap が head で、これと runtime から docker イメージ `k31:<Version>` を組み立てる（§5） |
 | `k31-bootstrap.sh` | 最初に head で 1 回だけ走らせるスクリプト |
 | `k31-install.sh` | 入れる・Version を替える・戻すなどのスクリプト（files の中のものと同じ。走らせる前に読める） |
 | `topology.example.yaml` | トポロジーの見本（台の名前とアドレスは架空のもの）。自分の艦隊用に書き直す（§4） |
@@ -57,7 +60,7 @@ expert を EXL3 3bit にすると、Pendant 4 台（TP と合わせて 12 台）
 | `README.md`、`README.ja.md`、`README.zh-CN.md` | 入口のページ（英語・日本語・中国語）。GitHub で最初に出る |
 | `MANIFEST.json` | files の中の全ファイルと sha256、設定の形式の Version、runtime |
 | `standard-map.bin` | expert の置き方（マップ、83 KB）。Pendant 8 台用。§6 で `source/maps/` に置く |
-| `pendant4-map.bin` | expert の置き方（マップ、83 KB）。Pendant 4 台用（expert は EXL3 3bit）。§6 で `source/maps/` に置く |
+| `pendant4-map.bin` | expert の置き方（マップ、83 KB）。Pendant 4 台用（expert は 3/4 bit の混成か EXL3 3bit）。§6 で `source/maps/` に置く |
 | `LICENSE`、`NOTICE`、`THIRD_PARTY_NOTICES.md` | ライセンス（§15） |
 | `SHA256SUMS` | 上のファイルの sha256 |
 
@@ -76,11 +79,11 @@ non-expert の EXL3 5bit（作り手がこのパッケージのために量子�
 
 ### 機械と配線
 
-- DGX Spark 16 台（GB10）。1 台を head にします。head には約 1.71 TB の空きが要るので、SSD が 4 TB の機種にします（下の「ディスク」）。
+- DGX Spark 16 台（12 台の構成なら 12 台。GB10）。1 台を head にします。head には約 1.71 TB（12 台の構成では約 1.75〜2.85 TB）の空きが要るので、SSD が 4 TB の機種にします（下の「ディスク」）。
 - **TP の 8 台**: CX7 の片方のポートを、200G のスイッチにつなぎます（TP 間の通信、NCCL）。
 - **Pendant の 8 台**: CX7 のもう片方のポートで、TP のどれか 1 台と直結します。TP の 8 台それぞれに Pendant を 1 台ずつ。
   TP 側も、そのもう片方のポートを使います。
-- **12 台の構成**（expert を EXL3 3bit にして、Pendant 4 台）: Pendant は TP の 4 台に 1 台ずつ直結します。
+- **12 台の構成**（expert を 3/4 bit の混成か EXL3 3bit にして、Pendant 4 台）: Pendant は TP の 4 台に 1 台ずつ直結します。
   `pendant4-map.bin` は、Pendant が **TP のランク 2・5・6・7** の台につながっていることを前提にしています。
   どの台がどのランクになるかはトポロジーで決めるので（§4）、配線は自由です。Pendant をつないだ 4 台の TP を、
   `roles.tp_nodes` の 3・6・7・8 番目に書きます（1 番目は head で、ランク 0。head には Pendant をつなぎません）。
@@ -95,25 +98,27 @@ non-expert の EXL3 5bit（作り手がこのパッケージのために量子�
 - docker と NVIDIA Container Toolkit。GPU を使うコンテナが **sudo なしで** 動くこと（ユーザーを docker グループに入れる）。
 - python3。head はさらに PyYAML（`python3 -c 'import yaml'` が通ること）と zstd。
 - head からインターネットにつながること（入れるときに runtime を作る: Docker Hub、NVIDIA の CUDA のリポジトリ、Ubuntu、PyPI。
-  ウェイトは Hugging Face）。一式には第三者のソフトウェアを入れていないので、runtime は配布元から直接取ります。
+  ウェイトは Hugging Face）。一式に入れた第三者のソフトウェアは、パネルのフォントと、構造化出力（既定でオフ）の文法エンジン
+  llguidance（MIT、`bin/libllguidance.so`）だけなので、runtime は配布元から直接取ります。
 - 全台に同じ名前・同じ uid のユーザー。そのユーザーで `sudo -n true` が通ること（パスワードなしの sudo。ページキャッシュを
   捨てる、`/run/k31` を作るのに使います）。
 - あると便利: `ib_write_bw`（perftest。ケーブルの速さを測る。なくても動く）。
 
 ### ディスク
 
-| 台 | 使う量 | 内訳 |
-|---|---|---|
-| head | 約 1.71 TB | 元ウェイト 1.6 TB（元のモデル 1.56 TB、DSpark 5 GB、non-expert の EXL3 5bit 34 GB）＋ head 自身の部品 約 110 GB |
-| ほかの TP の台 | 約 110 GB | 部品（§7） |
-| Pendant の台 | 約 103 GB | 部品 |
+| 台 | 16 台の構成 | 12 台・3/4 bit の混成 | 12 台・EXL3 3bit だけ | 内訳 |
+|---|---|---|---|---|
+| head | 約 1.71 TB | 約 2.85 TB（順番に切り分ければ約 1.75 TB） | 約 2.7 TB（順番なら約 1.71 TB） | 元ウェイト（元のモデル 1.56 TB、DSpark 5 GB、non-expert の EXL3 5bit 34 GB。12 台の構成はさらに EXL3 3bit の expert 1.02 TB）＋ head 自身の部品 |
+| ほかの TP の台 | 約 110 GB | 約 215 GB | 約 110 GB | 部品（§7） |
+| Pendant の台 | 約 103 GB | 約 255 GB | 約 106 GB | 部品 |
 
 - head に要るのは約 1.71 TB（= 1.56 TiB）です。`df -h` の T は TiB です（1 TB = 0.91 TiB）。head は `df -h` の Avail で
   **1.7T 以上**（少し余裕を見た値）を目安にしてください。
 - 元ウェイトは head にだけ置きます。ほかの台は、最初に部品を作るまで何も要りません。
 - 切り分けたあと、元ウェイトは消してもかまいません（§7「切り分けたあと」）。ただし、構成を変えて切り分け直すときに、また要ります。
-- expert を EXL3 3bit にする構成（Pendant 4 台）では、EXL3 の expert の元（1.02 TB）も head に置きます。元のモデルと同時に
-  置くと約 2.7 TB、1 つずつ置いて順番に切り分ければ約 1.71 TB で済みます（§8「ストレージが足りないとき」）。
+- 12 台の構成では、EXL3 の expert の元（1.02 TB）も head に置きます。元のモデルと同時に置くと上の値になり、1 つずつ置いて
+  順番に切り分ければ、少なく済みます（§8「ストレージが足りないとき」）。
+- 3/4 bit の混成では、各台に EXL3 3bit と MXFP4 の両方の expert の部品を置きます。起動で読むのは、割り当てで選ばれた分だけです。
 
 ## 3. 事前の準備（全台）
 
@@ -242,13 +247,13 @@ ERROR がこの 2 つだけなら成功です。ほかの ERROR は、そこに�
 
 **構成ごとに要るウェイト**
 
-| ウェイト | 16 台（TP 8 + Pendant 8、expert は MXFP4） | 12 台（TP 8 + Pendant 4、expert は EXL3 3bit） |
-|---|---|---|
-| 元のモデル（1.56 TB） | 要る（non-expert、出力層、ルーター、DSA、expert のすべてをここから切る） | 要る（non-expert、出力層、ルーター、DSA をここから切る。expert は使わない） |
-| DSpark（5 GB） | 要る（DSpark なしで動かすなら要らない） | 同じ |
-| non-expert の EXL3 5bit（34 GB） | 任意（decode が約 2 割速くなる。下の「non-expert は BF16 か EXL3 5bit か」） | 同じ |
-| EXL3 3bit の expert（1.02 TB） | 要らない | 要る（Hugging Face [`fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit`](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit)） |
-| マップ | `standard-map.bin`（この一式） | `pendant4-map.bin`（この一式） |
+| ウェイト | 16 台（TP 8 + Pendant 8、expert は MXFP4） | 12 台・3/4 bit の混成（TP 8 + Pendant 4。推奨） | 12 台・EXL3 3bit だけ |
+|---|---|---|---|
+| 元のモデル（1.56 TB） | 要る（non-expert、出力層、ルーター、DSA、expert のすべてをここから切る） | 要る（non-expert、出力層、ルーター、DSA と、MXFP4 の expert をここから切る） | 要る（non-expert、出力層、ルーター、DSA をここから切る。expert は使わない） |
+| DSpark（5 GB） | 要る（DSpark なしで動かすなら要らない） | 同じ | 同じ |
+| non-expert の EXL3 5bit（34 GB） | 任意（decode が約 2 割速くなる。下の「non-expert は BF16 か EXL3 5bit か」） | 同じ | 同じ |
+| EXL3 3bit の expert（1.02 TB） | 要らない | 要る（Hugging Face [`fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit`](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit)） | 要る（同じ） |
+| マップ | `standard-map.bin`（この一式） | `pendant4-map.bin`（この一式） | `pendant4-map.bin`（この一式） |
 
 - 12 台の構成でも、元のモデルは丸ごと要ります。元のモデルのファイルは、層ごとに expert と non-expert が 1 つのファイルに
   入っていて（96 個の safetensors のうち 92 個。1 つに expert 約 15.7 GB と non-expert 約 1.3 GB）、non-expert だけを選んで
@@ -294,7 +299,7 @@ ERROR がこの 2 つだけなら成功です。ほかの ERROR は、そこに�
 
     mkdir -p ~/kimi31/source/maps && cp standard-map.bin pendant4-map.bin ~/kimi31/source/maps/
 
-**12 台の構成で足すもの**（expert を EXL3 3bit にして、Pendant 4 台で動かす）:
+**12 台の構成で足すもの**（3/4 bit の混成、または expert を全部 EXL3 3bit にして、Pendant 4 台で動かす）:
 
     # EXL3 3bit の expert（1.02 TB）: 別の場所に落として確かめ、exl3-3-v3 を置き場へ移す
     hf download fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit --local-dir ~/k31-x3
@@ -376,11 +381,62 @@ ERROR がこの 2 つだけなら成功です。ほかの ERROR は、そこに�
 - **expert を EXL3 にする**（12 台の構成）: expert は MXFP4 のほかに EXL3 3bit でも作れます。元は作り手が量子化した EXL3 の
   expert（Hugging Face の `fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit`、§6）で、`source/exl3-3-v3/` に置くと登録されます。
   マップ `pendant4-map.bin` と組み合わせると、部品は `experts-exl3-3-957a2cfd`（TP 1 台に expert 約 77 GB、Pendant 1 台に
-  約 106 GB）で、Pendant 4 台で動きます。今はコマンドだけで作ります（§8「ストレージが足りないとき」の 4、§9 の
-  「コマンドで起動する」）。
+  約 106 GB）で、Pendant 4 台で動きます。
   - 品質の目安（作り手の艦隊。元のウェイトとの比べ）: 自然文で 1 位のトークンの一致 98.5 %（計算の順番だけを変えた下限は
     99.1 %）、KL 0.0043（下限 0.0011）。non-expert も EXL3 5bit にすると 98.3 %、0.0046 です。
-  - MXFP4 の expert は `pendant4-map.bin` では作らないでください。Pendant 1 台に約 148 GB 要り、メモリ（128 GB）に入りません。
+- **MXFP4 の expert を `pendant4-map.bin` で作る**のは、3/4 bit の混成のためです（部品 `experts-mxfp4-957a2cfd`、TP 1 台に
+  約 107 GB、Pendant 1 台に約 148 GB）。全部を MXFP4 で読むと Pendant のメモリ（128 GB）に入りません。この部品だけを
+  expert に選んで起動しないでください。
+
+### 3/4 bit の混成（12 台の推奨）
+
+12 台の構成では、expert の部品を 2 つ作ります。どちらも `pendant4-map.bin` の置き方です。
+
+- `experts-exl3-3-957a2cfd`: EXL3 3bit
+- `experts-mxfp4-957a2cfd`: MXFP4（元のモデルの expert のまま）
+
+起動のときは、**割り当て**の表に従って、expert ごとにどちらか一方を読みます。
+
+- MXFP4 で読むのは全体の 21 %（17,192 個）で、残りは EXL3 3bit で読みます。
+- MXFP4 にする expert は、よく使われるものから選びます。MXFP4 にすると、TP は 1 台 8.7 GB まで、Pendant は 1 台 3 GB まで
+  メモリが増えます。その範囲に収まるだけ選びます。
+
+使うことばは 3 つです。
+
+| ことば | 意味 |
+|---|---|
+| **組み合わせ** | 同じマップの EXL3 3bit の部品と MXFP4 の部品に、名前を付けたもの |
+| **割り当て** | どの expert を MXFP4 で読むかの表。1 つの組み合わせにいくつでも持てる |
+| **配置** | expert を TP と Pendant のどちらで計算するかを、マップから動かしたもの |
+
+一式には、作り手の記録が入っています。入れるとき（§5）と Version を替えるとき（§11）に、置き場にまだないものだけが
+置かれます（置き場にあるファイルは上書きしません）。
+
+| 記録 | 中身 |
+|---|---|
+| 組み合わせ `combo-2980f3d5`「EXL3-3/4 · Pendant 4」 | 上の 2 つの部品 |
+| 割り当て `mix-17192-5c2a2313`（coding default） | この組み合わせの最初の割り当て |
+| 割り当て `mix-17192-3805ab5f` | 配置 `place-p4-25` で使う割り当て |
+| 割り当て `mix-17192-01e21cb9`（set A） | expert ごとの誤差の大きさで選んだもの。下の KL はこれで測った |
+| 配置 `place-p4-25`（coding default） | Pendant が受け持つ計算を約 25 % にした配置。作り手の実測では、20〜25 % が最も速い |
+| 回数 `seed-ops8` | 上の割り当てを選んだ、expert ごとの使われた回数。回数だけで、文は入っていない |
+
+- 部品の名前はマップで決まります。同じマップで作れば、どの艦隊でも同じ名前になります。2 つの部品ができれば（§8）、
+  この組み合わせがそのまま使えます。
+- 起動画面では、expert に組み合わせを、配置に `place-p4-25` を選びます（§9）。配置を選ぶと、割り当てはその配置のもの
+  （`3805ab5f`）になります。
+- 稼働中に、パネルの [ BITS ] で割り当てを選び直せます（§11）。
+
+品質と速さの目安です（作り手の艦隊。TP 8 + Pendant 4、non-expert EXL3 5bit、DSpark あり、配置 place-p4-25）。
+
+| | 全部 EXL3 3bit | 3/4 bit の混成 |
+|---|---|---|
+| 元のモデルとの KL（コードと運用の文。計算の順番だけを変えた下限は約 0.011） | 0.0286 | 0.0146 |
+
+- 1 ステップの時間（文脈 16K、1 / 2 / 4 / 8 行）: 60.55 / 71.75 / 92.2 / 121.65 ms。
+- prefill（32K）: 925〜941 tok/s。
+- 長めの decode（文脈 32K、出力 4,096）: 40.3 ms/トークン（24.8 tok/s）。
+- 起動後の空き: TP 4.6〜5.1 GB、Pendant 5.1〜5.6 GB。
 
 ### 切り分けたあと
 
@@ -410,10 +466,13 @@ not answer`）。16 台はこの用途だけに使い、ほかの GPU の仕事�
 2. **② 読み込み用ウェイト作成**: エンジンが読むものごとに行があります（non-expert BF16 / EXL3-5、出力層 BF16 / EXL3-6、
    DSA、DSpark、expert）。まだない部品には「作る（部品名）」のチェックが入っています。expert は、形式（MXFP4）と
    マップ（standard-map · Pendant 8）を選びます。初めては、選べるものを全部作ってください。
+   12 台の 3/4 bit の混成では、形式「EXL3-3 + MXFP4」とマップ pendant4-map を選びます。2 つの expert の部品を順に作ります。
+   その組み合わせが一式の記録（§7）にあれば、それをそのまま使います。記録にない組み合わせは、「expert の組み合わせ」の
+   カードの「組み合わせを作る」で作れます。
 3. **配置試算**: 各台に置く量と空きの表が出ます。足りない台があると「空き不足」と出て、開始できません。その台の空きを作ってから
    試算し直します（すでにある部品は数えません）。
 4. **開始**: ③ ウェイト配布に進み具合が出ます（段: ウェイト確認 → non-expert → expert → インデックス作成 → チェック → 完了）。
-   16 台で約 1.6 TB を送り、約 20 分です。途中で「中断」しても、あとから「続きから」で再開できます。作成中はエンジンを起動できません。
+   16 台で約 1.6 TB を送り、約 20 分です（12 台の 3/4 bit の混成は約 2.7 TB を送る）。途中で「中断」しても、あとから「続きから」で再開できます。作成中はエンジンを起動できません。
    **最初の約 4 分は「non-expert 0/8」のままで、残り時間も変わりません**。head が元のモデルの non-expert（約 114 GB）を 1 回で
    読み、8 ランク分に切っている間です。止まってはいないので、そのまま待ってください（そのあとは 1/8、2/8…と進みます）。
 5. **④ 部品**: 作った部品と状態、各台の大きさが出ます。全部が「チェック済み」で「起動設定で選択可能」になれば成功です。
@@ -429,13 +488,16 @@ not answer`）。16 台はこの用途だけに使い、ほかの GPU の仕事�
 1. 元のモデル、DSpark（と EXL3 5bit）を置き（§6）、expert 以外の部品を作ります。
    `~/kimi31/bin/k31-weights make base,ne5,head6,dspark`（EXL3 5bit を落としていなければ `base,dspark`）。
    パネルでは、② で expert の行のチェックを外して作ります。
+   3/4 bit の混成にするときは、ここで MXFP4 の expert の部品も作ります
+   （`~/kimi31/bin/k31-weights make experts --map pendant4-map --format mxfp4`）。
 2. `~/kimi31/bin/k31-launch parts` で、作った部品が `verified` になったことを確かめます。
 3. 元のモデルのフォルダ `~/kimi31/source/original/Kimi-K3.1-Pro/` を消します。DSpark と EXL3 5bit の元も消してかまいません。
 4. EXL3 の expert の元とマップを `source/` に置き、登録されたら（`k31-weights status`）expert の部品を作ります。
    `~/kimi31/bin/k31-weights make experts --map pendant4-map --format exl3-3`
 5. 作り終えたら、EXL3 の expert の元も消してかまいません（マップを変えて切り分け直すときに、また要ります）。
+   3/4 bit の混成の組み合わせは一式の記録にあるので、2 つの部品ができればそのまま使えます（`k31-launch parts` で見る）。
 
-順番にすると、head に要る空きは、いちばん多い 1 の段で約 1.71 TB です。16 台の構成（expert も元のモデルから切る）では、
+順番にすると、head に要る空きは、いちばん多い 1 の段で約 1.71 TB です（3/4 bit の混成は MXFP4 の部品のぶん多く、約 1.75 TB）。16 台の構成（expert も元のモデルから切る）では、
 元のモデルを丸ごと使うので、順番にしても約 1.71 TB は要ります。
 
 ## 9. 起動する（「推論」の画面）
@@ -444,6 +506,9 @@ not answer`）。16 台はこの用途だけに使い、ほかの GPU の仕事�
 
 - **expert**: チェック済みの expert の部品から選びます（例「MXFP4 · Pendant 8 · 58d9739e」）。これで使う Pendant の台数と台が
   決まり、下に「Pendant 8: node-8 · …」のように、使う台の名前が出ます。
+- **12 台の 3/4 bit の混成**: expert の欄で組み合わせ（「EXL3-3/4 · Pendant 4」）を選びます。その下の **配置** で
+  `place-p4-25`（coding default）を選ぶと、**割り当て** はその配置のものになります。配置を選ばないと、割り当ては組み合わせの
+  最初のもの（coding default）で、expert はマップのとおりに置かれます。
 - **non-expert**: BF16 か EXL3 5bit。**head**（出力層）: BF16 か EXL3 6bit。**DSpark**: あり / なし。部品がないものは選べません。
   新しく入れたときの既定は、non-expert BF16、出力層 BF16、DSpark ありです。EXL3 5bit（Hugging Face から落とした
   ne-exl3-v3）があれば、non-expert を EXL3 5bit にすると decode が速くなります（作り手の艦隊の設定。違いは §6
@@ -483,7 +548,11 @@ engine、drafter、front、smoke。DSpark の段は、ウェイトの段の中�
     ~/kimi31/bin/k31-launch status                      # running (ready)
 
 - EXL3 5bit を落としていないときは、`plan` と `make` の部品から `ne5,head6` を外します。
-- 12 台の構成（§6「12 台の構成で足すもの」を置いて登録したあと）: `k31-weights plan base,ne5,head6,dspark,experts --map pendant4-map --format exl3-3`、
+- 12 台の 3/4 bit の混成（§6「12 台の構成で足すもの」を置いて登録したあと）: `k31-weights plan base,ne5,head6,dspark,experts --map pendant4-map --format exl3-3+mxfp4`、
+  同じ引数で `make`（EXL3 3bit と MXFP4 の 2 つの expert の部品を順に作る）。選ぶのは
+  `k31-launch choose --combo combo-2980f3d5 --placement place-p4-25 --non-expert exl3-5`。`k31-launch parts` に組み合わせと配置が、
+  `k31-launch status` に選んだ割り当てと配置が出ます。
+- 12 台で expert を全部 EXL3 3bit にするとき: `k31-weights plan base,ne5,head6,dspark,experts --map pendant4-map --format exl3-3`、
   同じ引数で `make`（元が 2 つ以上あるときは `--source exl3=<元の名前>`）。EXL3 の expert の元は 1 ファイルずつ読みます。
   選ぶのは `k31-launch choose --experts experts-exl3-3-957a2cfd --non-expert exl3-5`。Pendant の台数はその部品のマップで決まります。
 - EXL3 5bit を使うときは、`choose --experts only --non-expert exl3-5`（出力層も EXL3 6bit なら `--head exl3-6`）。
@@ -519,7 +588,13 @@ OpenAI 互換の API です。
       ~/kimi31/bin/k31-install.sh rollback                     # 1 つ前の Versionに戻す（--restart も付けられる）
 
   Version の名前は「最初に作った日付 - 中身の sha の先頭 8 桁」です。プログラムだけで、ウェイトは入っていません（Version を替えても部品は
-  そのまま使えます）。置き場を既定から変えたときは、`<置き場>/bin/k31-install.sh` を使います（その置き場に効きます。ほかのパスから呼ぶときは `-r <置き場>`）。
+  そのまま使えます）。upgrade は、その Version の 3/4 bit の混成の記録（§7）のうち、置き場にないものを置きます。置き場を既定から変えたときは、`<置き場>/bin/k31-install.sh` を使います（その置き場に効きます。ほかのパスから呼ぶときは `-r <置き場>`）。
+- **3/4 bit の割り当てを選び直す**（12 台の混成）: パネルの [ BITS ] は、起動してからの expert の使われた回数を数えています。
+  「エキスパート最適化」を押すと、その回数でよく使われる expert を MXFP4 にした割り当てを作り、稼働中に入れ替えます
+  （同じ台の中で 3bit と 4bit を入れ替えるだけで、起動し直しは要りません。推論中は押せません）。気に入ったら「保存」で
+  名前を付けて残すと、次の起動から選べます。回数は止めるときに `<置き場>/panel/usage/` に保存されます。
+- **構造化出力**（`response_format` の JSON スキーマ、強制のツール呼び出し）は既定で切です。使うときは、エンジン設定の
+  「構造化出力」（`STRUCTURED`）をオンにして起動し直します（コマンドでは `k31-launch set STRUCTURED=1` のあと `restart`）。
 - **部品を消す**（パネルにはない。エンジンを止めて）: `~/kimi31/bin/k31-weights remove <部品> --confirm <部品>`。
   今の起動設定で使っている部品は消せません。消したものは各台の `~/trash/<日付>/` に移るだけなので、空きを作るにはそこを消します。
 
@@ -556,11 +631,15 @@ OpenAI 互換の API です。
 | `~/kimi31/bin/k31-weights status` | 元ウェイト、部品、作業の一覧 |
 | `~/kimi31/bin/k31-weights plan base,ne5,head6,dspark,experts --map standard-map` | 配置試算（画面と同じ） |
 | `~/kimi31/bin/k31-weights make base,ne5,head6,dspark,experts --map standard-map` | 部品を作る（画面と同じ） |
+| `~/kimi31/bin/k31-weights make base,ne5,head6,dspark,experts --map pendant4-map --format exl3-3+mxfp4` | 12 台の 3/4 bit の混成の部品を作る（EXL3 3bit と MXFP4 の expert の部品。組み合わせが記録になければ作る） |
+| `~/kimi31/bin/k31-weights combo list` | expert の組み合わせの一覧 |
+| `~/kimi31/bin/k31-weights place build <配置>`、`place check <配置>` | 配置のファイルを各台に作る・確かめる（起動のときに自動でもする） |
 | `~/kimi31/bin/k31-weights verify <部品> [--quick]` | 各台のファイルを読み直して sha256 を照らす（--quick は名前と大きさだけ） |
 | `~/kimi31/bin/k31-weights remove <部品> --confirm <部品>` | 部品を各台の trash に移す |
 | `~/kimi31/bin/k31-launch status` | エンジンの状態、Version、ウェイトセット、起動できない理由（パネルの [ LAUNCH ] と [ NODE ] と同じ） |
 | `~/kimi31/bin/k31-launch parts` | 部品（確認済みか）と、保存したウェイトセット |
 | `~/kimi31/bin/k31-launch choose --experts <部品\|only> [--non-expert bf16\|exl3-5] [--head bf16\|exl3-6] [--dspark 1\|0]` | 起動に使うウェイトを選ぶ（[ LAUNCH ] の「ウェイト」と同じ。only は確認済みの expert の部品が 1 つのときそれ。`--set <名前>` で保存したセット） |
+| `~/kimi31/bin/k31-launch choose --combo <組み合わせ> [--placement <配置>\|none] [--mix <割り当て>]` | 3/4 bit の混成を選ぶ（起動画面の組み合わせ・配置・割り当てと同じ。配置を付けるとその配置の割り当て） |
 | `~/kimi31/bin/k31-launch save <名前>` | 今の選び方をウェイトセットとして保存（「名前を付けて保存」と同じ） |
 | `~/kimi31/bin/k31-launch get [キー …]`、`set キー=値 …` | 設定を見る・変える（エンジン設定の画面と同じ確かめ。例 `set DCP=2`） |
 | `~/kimi31/bin/k31-launch start [--check]` | 起動して、段を追って「稼働中」まで待つ（2 段押しは要らない。`--check` で続けて正常性確認。Ctrl-C で見るのをやめても起動は続く） |
@@ -609,7 +688,11 @@ OpenAI 互換の API です。
 | 部品 | 切り分けて各台に置いたウェイトのまとまり（`weights/parts/`） |
 | ウェイトセット | 起動画面で選ぶ部品の組み合わせ。名前を付けて保存できる |
 | マップ | どの expert を TP と、どの Pendant に置くかの表 |
-| 割り当て ID | マップの中身（割り当て）の sha256 の先頭 8 桁。expert の部品の名前に入る |
+| 割り当て ID | マップの中身（どの expert をどこに置くか）の sha256 の先頭 8 桁。expert の部品の名前に入る |
+| 3/4 bit の混成 | 12 台の構成で、expert ごとに EXL3 3bit か MXFP4（4bit）かを選んで読むこと（§7） |
+| 組み合わせ | 同じマップの EXL3 3bit と MXFP4 の expert の部品に名前を付けたもの（`weights/combos/`） |
+| 割り当て | 3/4 bit の混成で、どの expert を MXFP4 で読むかの表（`weights/mixes/`）。起動画面の「割り当て」の行（マップの「割り当て ID」とは別のもの） |
+| 配置 | expert を TP と Pendant のどちらで計算するかを、マップから動かしたもの（`weights/placements/`）。起動画面の「配置」の行 |
 | Version | プログラム一式（イメージ `k31:<Version>`）の名前。ウェイトは入っていない |
 | DSpark | 下書き役の小さなモデル。投機デコードで生成を速くする |
 | ウェイトサイクル | モデル全体（92 層）を 1 回通す計算。本体は 1 サイクルで、今のトークンと DSpark の下書き（最大 7）をまとめて確かめ、当たった分だけ一度に進む。エンジン設定の「Speculative decoding (DSpark)」の項目はこの言葉で書いている |
@@ -619,7 +702,8 @@ OpenAI 互換の API です。
 
 Fiore-lab が書いたもの（エンジン k31 と Pendant のデーモン pexd、窓口、パネル、ランチャー、スクリプト、ウェイトの道具、
 `standard-map.bin`、`pendant4-map.bin`）は Apache License 2.0 です（`LICENSE`、`NOTICE`）。パネルに埋め込んだフォント M PLUS 1 Code は
-SIL Open Font License 1.1 です。ほかの第三者のソフトウェアは一式に入れていません。runtime（NVIDIA の CUDA のベースイメージ、
+SIL Open Font License 1.1、構造化出力（既定でオフ）の文法エンジン llguidance（`bin/libllguidance.so`）は MIT License です。
+この 2 つのほかに第三者のソフトウェアは一式に入れていません。runtime（NVIDIA の CUDA のベースイメージ、
 CUDA の runtime と cuBLAS、Ubuntu のパッケージ、NCCL と Python のパッケージ）と registry のイメージは、入れるときに配布元から
 取り、それぞれのライセンスが入れる人に直接かかります（一覧は `THIRD_PARTY_NOTICES.md`）。
 

@@ -2,7 +2,7 @@
 
 This guide is translated from the Japanese guide (K31_GUIDE_ja.md); if they differ, the Japanese one is authoritative. The panel shows English with `?lang=en` (e.g. `http://<head>:8141/panel?lang=en`).
 
-This is the package for running Kimi K3.1-Pro on 16 DGX Spark nodes. It is written so that someone who has just received it can go
+This is the package for running Kimi K3.1-Pro on 16 DGX Spark nodes (or 12). It is written so that someone who has just received it can go
 through it in this order: prepare, install, get the weights ready, start, and use it through the API. Follow it from the top.
 
 | Section | Contents | Rough time |
@@ -12,7 +12,7 @@ through it in this order: prepare, install, get the weights ready, start, and us
 | 3 | Preparation (all nodes) | 1–2 hours [est.] |
 | 4 | Write the topology | 30 minutes [est.] |
 | 5 | Install (bootstrap) | a few minutes to over 10 minutes [est.] |
-| 6 | Getting the weights (what each configuration needs) | Download 1.56 TB (about 3.5 hours at 1 Gbps) |
+| 6 | Getting the weights (what each configuration needs) | Download 1.56 TB (about 3.5 hours at 1 Gbps). 1.02 TB more for the 12-node configuration |
 | 7 | What cutting is, why it is needed, and after cutting | |
 | 8 | Cut the weights (the "Weights" screen; also by command; in order when storage is short) | about 20 minutes |
 | 9 | Start (the "Inference" screen, or the command `k31-launch`) | about 3.5 minutes |
@@ -30,11 +30,11 @@ Estimated figures are marked [est.].
 ## 1. What this is
 
 This runs Kimi K3.1-Pro (Moonshot AI; an MoE with 92 layers and 896 experts per layer; 1.56 TB as the original checkpoint)
-on 16 DGX Spark nodes (NVIDIA GB10, 128 GB of unified memory per node).
+on 16 DGX Spark nodes (NVIDIA GB10, 128 GB of unified memory per node), or on 12.
 
 - **The 8 TP nodes**: the core of the engine. They hold the non-expert part (attention, KDA, and so on) split 8 ways, and also hold some of the experts.
   The rank-0 node is called the **head**. The head also runs the API front, the control panel (the launcher), and the image distributor (registry).
-- **The 8 Pendant nodes**: they hold the rest of the experts and do only that computation. Each Pendant is connected by cable directly to one of the TP nodes
+- **The 8 Pendant nodes** (4 in the 12-node configuration): they hold the rest of the experts and do only that computation. Each Pendant is connected by cable directly to one of the TP nodes
   (one Pendant per TP node).
 
 **Getting it running takes 3 stages.**
@@ -44,13 +44,16 @@ on 16 DGX Spark nodes (NVIDIA GB10, 128 GB of unified memory per node).
    You do this stage only the first time and when you change the configuration (the number of Pendants, the nodes or the cables).
 3. Start (§9). At each start, each node reads only its own share that you put on it.
 
-With the experts in EXL3 3bit, it also runs with 4 Pendants (12 nodes together with TP) (§7 "Using EXL3 for the experts").
+In the **12-node configuration**, with 4 Pendants, the experts are cut in two forms: EXL3 3bit and MXFP4 (the original 4bit).
+The most used experts (21 % of all, 17,192) are read in MXFP4, and the rest in EXL3 3bit (**3/4-bit mixing**, §7 "3/4-bit mixing").
+This is more accurate than reading them all in EXL3 3bit. For 12 nodes, this is what is recommended. It also runs with all the experts in EXL3 3bit
+(§7 "Using EXL3 for the experts").
 
 Package contents:
 
 | File | Contents |
 |---|---|
-| `k31-<Version>.files.tar.zst` | What Fiore-lab wrote: the engine, the Pendant daemon (pexd), the front, the panel, the launcher, the start scripts, and the weight tools. The bootstrap assembles the docker image `k31:<Version>` on the head from these and the runtime (§5) |
+| `k31-<Version>.files.tar.zst` | What Fiore-lab wrote: the engine, the Pendant daemon (pexd), the front, the panel, the launcher, the start scripts, and the weight tools; with them, the only two third-party parts, the panel's font and llguidance (`bin/libllguidance.so`, §15). It also holds the maker's records for 3/4-bit mixing on 12 nodes (§7), which are put in the root when you install. The bootstrap assembles the docker image `k31:<Version>` on the head from these and the runtime (§5) |
 | `k31-bootstrap.sh` | The script you run once, first, on the head |
 | `k31-install.sh` | The script to install, change the Version, roll back, and so on (the same as the one in the files; you can read it before running it) |
 | `topology.example.yaml` | A sample topology (the node names and addresses are fictional). Rewrite it for your own fleet (§4) |
@@ -59,7 +62,7 @@ Package contents:
 | `README.md`, `README.ja.md`, `README.zh-CN.md` | The front page (English, Japanese, Chinese), shown first on GitHub |
 | `MANIFEST.json` | Every file in the files with its sha256, the Version of the settings format, and the runtime |
 | `standard-map.bin` | The expert placement (map, 83 KB). For 8 Pendants. Put it in `source/maps/` in §6 |
-| `pendant4-map.bin` | The expert placement (map, 83 KB). For 4 Pendants (experts in EXL3 3bit). Put it in `source/maps/` in §6 |
+| `pendant4-map.bin` | The expert placement (map, 83 KB). For 4 Pendants (experts in 3/4-bit mixing or EXL3 3bit). Put it in `source/maps/` in §6 |
 | `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md` | Licenses (§15) |
 | `SHA256SUMS` | The sha256 of the files above |
 
@@ -78,11 +81,11 @@ on GitHub. Send questions and bug reports to the Issues of that repository. On t
 
 ### Machines and cabling
 
-- 16 DGX Spark nodes (GB10). Make one of them the head. The head needs about 1.71 TB free, so use a model with a 4 TB SSD ("Disk" below).
+- 16 DGX Spark nodes (12 for the 12-node configuration; GB10). Make one of them the head. The head needs about 1.71 TB free (about 1.75–2.85 TB in the 12-node configuration), so use a model with a 4 TB SSD ("Disk" below).
 - **The 8 TP nodes**: connect one port of the CX7 to a 200G switch (communication between the TP nodes, NCCL).
 - **The 8 Pendant nodes**: connect the other CX7 port directly to one of the TP nodes. One Pendant for each of the 8 TP nodes.
   The TP side also uses its other port for this.
-- **The 12-node configuration** (experts in EXL3 3bit, 4 Pendants): connect one Pendant directly to each of 4 TP nodes.
+- **The 12-node configuration** (experts in 3/4-bit mixing or EXL3 3bit, 4 Pendants): connect one Pendant directly to each of 4 TP nodes.
   `pendant4-map.bin` assumes that the Pendants are connected to the nodes of **TP ranks 2, 5, 6, 7**.
   Which node gets which rank is decided in the topology (§4), so the cabling is up to you. Write the 4 TP nodes that have Pendants
   as the 3rd, 6th, 7th and 8th entries of `roles.tp_nodes` (the 1st is the head, rank 0. Do not connect a Pendant to the head).
@@ -97,25 +100,28 @@ In the sample fleet (`topology.example.yaml`), NCCL uses `enp1s0f1np1` (RDMA dev
 - docker and the NVIDIA Container Toolkit. Containers that use the GPU must run **without sudo** (add the user to the docker group).
 - python3. The head also needs PyYAML (`python3 -c 'import yaml'` must work) and zstd.
 - The internet on the head (the install builds the runtime: Docker Hub, NVIDIA's CUDA repository, Ubuntu, PyPI; the
-  weights come from Hugging Face). The package holds no third-party software, so the runtime comes from its publishers.
+  weights come from Hugging Face). The package's only third-party parts are the panel's font and llguidance (MIT,
+  `bin/libllguidance.so`, the grammar engine of the structured output, which is off by default), so the runtime comes
+  from its publishers.
 - A user with the same name and the same uid on every node. `sudo -n true` must work as that user (passwordless sudo. It is used to
   drop the page cache and to create `/run/k31`).
 - Useful to have: `ib_write_bw` (perftest. Measures cable speed. Everything works without it).
 
 ### Disk
 
-| Node | Space used | Breakdown |
-|---|---|---|
-| head | about 1.71 TB | Source weights 1.6 TB (original model 1.56 TB, DSpark 5 GB, non-expert EXL3 5bit 34 GB) + the head's own parts, about 110 GB |
-| Other TP nodes | about 110 GB | Parts (§7) |
-| Pendant nodes | about 103 GB | Parts |
+| Node | 16-node configuration | 12 nodes, 3/4-bit mixing | 12 nodes, EXL3 3bit only | Breakdown |
+|---|---|---|---|---|
+| head | about 1.71 TB | about 2.85 TB (about 1.75 TB if you cut in order) | about 2.7 TB (about 1.71 TB in order) | Source weights (original model 1.56 TB, DSpark 5 GB, non-expert EXL3 5bit 34 GB; the 12-node configuration adds the EXL3 3bit experts, 1.02 TB) + the head's own parts |
+| Other TP nodes | about 110 GB | about 215 GB | about 110 GB | Parts (§7) |
+| Pendant nodes | about 103 GB | about 255 GB | about 106 GB | Parts |
 
 - The head needs about 1.71 TB (= 1.56 TiB). The T in `df -h` means TiB (1 TB = 0.91 TiB). For the head, aim for
   **1.7T or more** in the Avail column of `df -h` (a value with a little margin).
 - The source weights go on the head only. The other nodes need nothing until you first make the parts.
 - After cutting, you may delete the source weights (§7 "After cutting"). But you need them again when you change the configuration and cut again.
-- In the configuration with the experts in EXL3 3bit (4 Pendants), you also put the EXL3 expert source (1.02 TB) on the head. Placed together with
-  the original model, this takes about 2.7 TB; if you place them one at a time and cut in order, about 1.71 TB is enough (§8 "When storage is short").
+- In the 12-node configuration, you also put the EXL3 expert source (1.02 TB) on the head. Placed together with the original model, this gives
+  the values above; if you place them one at a time and cut in order, it takes less (§8 "When storage is short").
+- With 3/4-bit mixing, each node holds the expert parts in both EXL3 3bit and MXFP4. A start reads only the ones the table chooses.
 
 ## 3. Preparation (all nodes)
 
@@ -246,13 +252,13 @@ and "Engine settings" screens. For English, use `http://<head>:8141/panel?lang=e
 
 **Weights each configuration needs**
 
-| Weights | 16 nodes (TP 8 + Pendant 8, experts in MXFP4) | 12 nodes (TP 8 + Pendant 4, experts in EXL3 3bit) |
-|---|---|---|
-| Original model (1.56 TB) | Needed (the non-expert part, output layer, router, DSA and all the experts are cut from it) | Needed (the non-expert part, output layer, router and DSA are cut from it; its experts are not used) |
-| DSpark (5 GB) | Needed (not needed if you run without DSpark) | Same |
-| Non-expert EXL3 5bit (34 GB) | Optional (decode about 20 % faster; see "Non-expert: BF16 or EXL3 5bit" below) | Same |
-| EXL3 3bit experts (1.02 TB) | Not needed | Needed (Hugging Face [`fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit`](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit)) |
-| Map | `standard-map.bin` (this package) | `pendant4-map.bin` (this package) |
+| Weights | 16 nodes (TP 8 + Pendant 8, experts in MXFP4) | 12 nodes, 3/4-bit mixing (TP 8 + Pendant 4; recommended) | 12 nodes, EXL3 3bit only |
+|---|---|---|---|
+| Original model (1.56 TB) | Needed (the non-expert part, output layer, router, DSA and all the experts are cut from it) | Needed (the non-expert part, output layer, router, DSA and the MXFP4 experts are cut from it) | Needed (the non-expert part, output layer, router and DSA are cut from it; its experts are not used) |
+| DSpark (5 GB) | Needed (not needed if you run without DSpark) | Same | Same |
+| Non-expert EXL3 5bit (34 GB) | Optional (decode about 20 % faster; see "Non-expert: BF16 or EXL3 5bit" below) | Same | Same |
+| EXL3 3bit experts (1.02 TB) | Not needed | Needed (Hugging Face [`fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit`](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit)) | Needed (the same) |
+| Map | `standard-map.bin` (this package) | `pendant4-map.bin` (this package) | `pendant4-map.bin` (this package) |
 
 - Even the 12-node configuration needs the whole original model. In the original model, each layer's experts and non-expert part are in one
   file (92 of the 96 safetensors; each holds about 15.7 GB of experts and about 1.3 GB of non-expert), so you cannot choose to download only
@@ -298,7 +304,7 @@ alongside other work). On the head, put the following under `<root>/source/` at 
 
     mkdir -p ~/kimi31/source/maps && cp standard-map.bin pendant4-map.bin ~/kimi31/source/maps/
 
-**Additions for the 12-node configuration** (experts in EXL3 3bit, running with 4 Pendants):
+**Additions for the 12-node configuration** (3/4-bit mixing, or all the experts in EXL3 3bit, running with 4 Pendants):
 
     # EXL3 3bit experts (1.02 TB): download to a separate place, verify, then move exl3-3-v3 into the root
     hf download fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit --local-dir ~/k31-x3
@@ -380,11 +386,62 @@ The parts' records (the content lists and the state on each node) are in `<root>
 - **Using EXL3 for the experts** (the 12-node configuration): besides MXFP4, the experts can also be made in EXL3 3bit. The source is the EXL3
   experts quantized by the maker (`fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit` on Hugging Face, §6); put it in `source/exl3-3-v3/` and it is registered.
   Combined with the map `pendant4-map.bin`, the part is `experts-exl3-3-957a2cfd` (about 77 GB of experts per TP node, about
-  106 GB per Pendant), and it runs with 4 Pendants. For now it can only be made by command (§8 "When storage is short", item 4; §9
-  "Starting by command").
+  106 GB per Pendant), and it runs with 4 Pendants.
   - Quality guide (the maker's fleet, compared with the source weights): on natural text, top-1 token match 98.5 % (the floor from changing only the order of
     computation is 99.1 %), KL 0.0043 (floor 0.0011). With the non-expert part also in EXL3 5bit: 98.3 %, 0.0046.
-  - Do not make MXFP4 experts with `pendant4-map.bin`. They need about 148 GB per Pendant, which does not fit in memory (128 GB).
+- **Making MXFP4 experts with `pendant4-map.bin`** is for 3/4-bit mixing (the part `experts-mxfp4-957a2cfd`, about 107 GB per TP node,
+  about 148 GB per Pendant). Read all in MXFP4, they do not fit in a Pendant's memory (128 GB). Do not choose this part alone as the
+  expert and start.
+
+### 3/4-bit mixing (recommended for 12 nodes)
+
+In the 12-node configuration, you make two expert parts. Both are laid out by `pendant4-map.bin`.
+
+- `experts-exl3-3-957a2cfd`: EXL3 3bit
+- `experts-mxfp4-957a2cfd`: MXFP4 (the original model's experts as they are)
+
+At start, each expert is read in one of the two, following the **table**.
+
+- 21 % of all the experts (17,192) are read in MXFP4, and the rest in EXL3 3bit.
+- The experts to put in MXFP4 are chosen from the most used. MXFP4 raises the memory used by up to 8.7 GB per TP node and up to 3 GB
+  per Pendant; as many are chosen as fit in that range.
+
+Three terms are used:
+
+| Term | Meaning |
+|---|---|
+| **Combination** | An EXL3 3bit part and an MXFP4 part of the same map, given a name |
+| **Table** | The table of which experts are read in MXFP4. One combination can have any number of them |
+| **Placement** | Which experts are computed on TP and which on a Pendant, moved from the map |
+
+The package holds the maker's records. When you install (§5) and when you change the Version (§11), only the ones not yet in the root
+are put there (files already in the root are not overwritten).
+
+| Record | Contents |
+|---|---|
+| Combination `combo-2980f3d5` "EXL3-3/4 · Pendant 4" | The two parts above |
+| Table `mix-17192-5c2a2313` (coding default) | This combination's first table |
+| Table `mix-17192-3805ab5f` | The table used with the placement `place-p4-25` |
+| Table `mix-17192-01e21cb9` (set A) | Chosen by the size of each expert's error. The KL below was measured with it |
+| Placement `place-p4-25` (coding default) | A placement that gives the Pendants about 25 % of the computation. In the maker's measurements, 20–25 % is the fastest |
+| Counts `seed-ops8` | How many times each expert was used, from which the tables above were chosen. Counts only; it holds no text |
+
+- The part names are decided by the map. Made with the same map, they have the same names on any fleet. Once the two parts exist (§8),
+  this combination can be used as it is.
+- On the launch screen, choose the combination for expert, and `place-p4-25` for Placement (§9). When you choose the placement, the table
+  becomes that placement's (`3805ab5f`).
+- While it runs, you can choose the table again with [ BITS ] in the panel (§11).
+
+A guide to quality and speed (the maker's fleet: TP 8 + Pendant 4, non-expert EXL3 5bit, DSpark on, placement place-p4-25):
+
+| | All EXL3 3bit | 3/4-bit mixing |
+|---|---|---|
+| KL against the original model (code and operations text; the floor from changing only the order of computation is about 0.011) | 0.0286 | 0.0146 |
+
+- Time per step (context 16K, 1 / 2 / 4 / 8 rows): 60.55 / 71.75 / 92.2 / 121.65 ms.
+- prefill (32K): 925–941 tok/s.
+- Longer decode (context 32K, output 4,096): 40.3 ms/token (24.8 tok/s).
+- Free memory after start: TP 4.6–5.1 GB, Pendant 5.1–5.6 GB.
 
 ### After cutting
 
@@ -414,10 +471,13 @@ not answer`). Use the 16 nodes for this purpose only, and do not run other GPU w
 2. **② Make weights for loading**: there is a row for each thing the engine reads (non-expert BF16 / EXL3-5, output layer BF16 / EXL3-6,
    DSA, DSpark, expert). Parts that do not exist yet have the "Make (part name)" (作る（部品名）) box checked. For the experts, choose the format (MXFP4) and
    the map (standard-map · Pendant 8). The first time, make everything you can choose.
+   For 3/4-bit mixing on 12 nodes, choose the format "EXL3-3 + MXFP4" and the map pendant4-map. The two expert parts are made one after the other.
+   If that combination is in the package's records (§7), it is used as it is. A combination that is not in the records can be made with
+   "Make the combination" (組み合わせを作る) on the "Expert combinations" (expert の組み合わせ) card.
 3. **Placement estimate**: a table shows the amount to place and the free space on each node. If a node does not have enough, it shows "Short of space" and you cannot start. Free up space on that node,
    then run the estimate again (parts that already exist are not counted).
 4. **Start**: ③ Weight distribution shows the progress (stages: Weight check → non-expert → expert → Indexes → Check → Done (ウェイト確認 → non-expert → expert → インデックス作成 → チェック → 完了)).
-   It sends about 1.6 TB to the 16 nodes and takes about 20 minutes. If you "Pause" midway, you can continue later with "Resume". While parts are being made, the engine cannot be started.
+   It sends about 1.6 TB to the 16 nodes and takes about 20 minutes (3/4-bit mixing on 12 nodes sends about 2.7 TB). If you "Pause" midway, you can continue later with "Resume". While parts are being made, the engine cannot be started.
    **For about the first 4 minutes, it stays at "non-expert 0/8", and the remaining time does not change**. During this time the head reads the original model's non-expert part (about 114 GB) in
    one pass and cuts it into the 8 ranks' shares. It has not stopped, so just wait (after that it moves on: 1/8, 2/8, …).
 5. **④ Parts**: shows the parts you made, their state, and their size on each node. It has succeeded when all of them are "Checked" and "Selectable in the launch settings".
@@ -433,13 +493,16 @@ So when you cannot place the sources on the head at the same time (about 2.7 TB 
 1. Place the original model and DSpark (and EXL3 5bit) (§6), and make the parts other than the experts.
    `~/kimi31/bin/k31-weights make base,ne5,head6,dspark` (`base,dspark` if you did not download EXL3 5bit).
    In the panel, uncheck the expert row in ② and make them.
+   For 3/4-bit mixing, also make the MXFP4 expert part here
+   (`~/kimi31/bin/k31-weights make experts --map pendant4-map --format mxfp4`).
 2. With `~/kimi31/bin/k31-launch parts`, check that the parts you made are `verified`.
 3. Delete the original model's folder `~/kimi31/source/original/Kimi-K3.1-Pro/`. You may also delete the DSpark and EXL3 5bit sources.
 4. Place the EXL3 expert source and the map in `source/`, and once they are registered (`k31-weights status`), make the expert part.
    `~/kimi31/bin/k31-weights make experts --map pendant4-map --format exl3-3`
 5. When it is done, you may also delete the EXL3 expert source (you need it again to cut again with a different map).
+   The combination for 3/4-bit mixing is in the package's records, so once the two parts exist it can be used as it is (see `k31-launch parts`).
 
-In this order, the free space the head needs is about 1.71 TB, at step 1, which needs the most. In the 16-node configuration (the experts are also cut from the original model),
+In this order, the free space the head needs is about 1.71 TB, at step 1, which needs the most (3/4-bit mixing needs more by the MXFP4 part: about 1.75 TB). In the 16-node configuration (the experts are also cut from the original model),
 the whole original model is used, so about 1.71 TB is needed even in this order.
 
 ## 9. Start (the "Inference" screen)
@@ -448,6 +511,9 @@ On the "Inference" screen, in the "Weights" field of the [ LAUNCH ] card, decide
 
 - **expert**: choose one of the checked expert parts (for example "MXFP4 · Pendant 8 · 58d9739e"). This decides how many Pendants are used and which nodes;
   the names of the nodes used appear below, like "Pendant 8: node-8 · …".
+- **3/4-bit mixing on 12 nodes**: in the expert field, choose the combination ("EXL3-3/4 · Pendant 4"). If you choose `place-p4-25`
+  (coding default) under it in **Placement** (配置), **Allocation** (割り当て) becomes that placement's table. If you choose no placement, the table is the
+  combination's first one (coding default), and the experts are placed as the map says.
 - **non-expert**: BF16 or EXL3 5bit. **head** (output layer): BF16 or EXL3 6bit. **DSpark**: on / off. Options without parts cannot be chosen.
   The new-install default is non-expert BF16, output layer BF16, DSpark on. If you have EXL3 5bit (ne-exl3-v3 downloaded from Hugging Face),
   setting non-expert to EXL3 5bit makes decode faster (the setting on the maker's fleet; for the difference, see §6
@@ -487,7 +553,11 @@ output layer BF16, DSpark on):
     ~/kimi31/bin/k31-launch status                      # running (ready)
 
 - If you did not download EXL3 5bit, remove `ne5,head6` from the parts in `plan` and `make`.
-- 12-node configuration (after you have placed and registered what §6 "Additions for the 12-node configuration" lists): `k31-weights plan base,ne5,head6,dspark,experts --map pendant4-map --format exl3-3`,
+- 3/4-bit mixing on 12 nodes (after you have placed and registered what §6 "Additions for the 12-node configuration" lists): `k31-weights plan base,ne5,head6,dspark,experts --map pendant4-map --format exl3-3+mxfp4`,
+  then `make` with the same arguments (it makes the two expert parts, EXL3 3bit and MXFP4, one after the other). Choose with
+  `k31-launch choose --combo combo-2980f3d5 --placement place-p4-25 --non-expert exl3-5`. `k31-launch parts` shows the combinations and placements,
+  and `k31-launch status` the chosen table and placement.
+- With all the experts in EXL3 3bit on 12 nodes: `k31-weights plan base,ne5,head6,dspark,experts --map pendant4-map --format exl3-3`,
   then `make` with the same arguments (with `--source exl3=<source name>` when there are 2 or more sources). The EXL3 expert source is read one file at a time.
   Choose with `k31-launch choose --experts experts-exl3-3-957a2cfd --non-expert exl3-5`. The number of Pendants is decided by that part's map.
 - To use EXL3 5bit: `choose --experts only --non-expert exl3-5` (add `--head exl3-6` if the output layer is also EXL3 6bit).
@@ -525,7 +595,13 @@ It is an OpenAI-compatible API.
       ~/kimi31/bin/k31-install.sh rollback                     # go back to the previous Version (--restart can be added too)
 
   A Version name is "the date it was first built - the first 8 digits of the content's sha". It is the program only and contains no weights (the parts stay
-  usable when you change the Version). If you changed the root from the default, use `<root>/bin/k31-install.sh` (it acts on that root; to call it from another path, use `-r <root>`).
+  usable when you change the Version). upgrade puts in place the records of that Version for 3/4-bit mixing (§7) that are not in the root yet. If you changed the root from the default, use `<root>/bin/k31-install.sh` (it acts on that root; to call it from another path, use `-r <root>`).
+- **Choose the 3/4-bit table again** (12-node mixing): [ BITS ] in the panel counts how many times each expert has been used since the start.
+  Pressing "Expert optimization" (エキスパート最適化) makes a table that puts the experts most used by those counts in MXFP4, and swaps it in while running
+  (it only swaps 3bit and 4bit within the same node, so no restart is needed; it cannot be pressed during inference). If you like the result, keep it under
+  a name with "Save" (保存), and you can choose it from the next start. The counts are saved in `<root>/panel/usage/` when you stop.
+- **Structured output** (JSON schemas in `response_format`, forced tool calls) is off by default. To use it, turn on "Structured output"
+  (構造化出力; `STRUCTURED`) in Engine settings and restart (by command, `k31-launch set STRUCTURED=1`, then `restart`).
 - **Remove a part** (not in the panel; stop the engine first): `~/kimi31/bin/k31-weights remove <part> --confirm <part>`.
   A part used in the current launch settings cannot be removed. Removed parts are only moved to `~/trash/<date>/` on each node, so delete that to free space.
 
@@ -562,11 +638,15 @@ It is an OpenAI-compatible API.
 | `~/kimi31/bin/k31-weights status` | List of source weights, parts and jobs |
 | `~/kimi31/bin/k31-weights plan base,ne5,head6,dspark,experts --map standard-map` | Placement estimate (same as the screen) |
 | `~/kimi31/bin/k31-weights make base,ne5,head6,dspark,experts --map standard-map` | Make parts (same as the screen) |
+| `~/kimi31/bin/k31-weights make base,ne5,head6,dspark,experts --map pendant4-map --format exl3-3+mxfp4` | Make the parts for 3/4-bit mixing on 12 nodes (the EXL3 3bit and MXFP4 expert parts; makes the combination if it is not in the records) |
+| `~/kimi31/bin/k31-weights combo list` | List of the expert combinations |
+| `~/kimi31/bin/k31-weights place build <placement>`, `place check <placement>` | Make / check the placement's files on each node (also done automatically at start) |
 | `~/kimi31/bin/k31-weights verify <part> [--quick]` | Re-read the files on each node and check their sha256 (--quick checks only names and sizes) |
 | `~/kimi31/bin/k31-weights remove <part> --confirm <part>` | Move a part to the trash on each node |
 | `~/kimi31/bin/k31-launch status` | Engine state, Version, weight set, and the reasons it cannot start (same as [ LAUNCH ] and [ NODE ] in the panel) |
 | `~/kimi31/bin/k31-launch parts` | Parts (verified or not) and saved weight sets |
 | `~/kimi31/bin/k31-launch choose --experts <part\|only> [--non-expert bf16\|exl3-5] [--head bf16\|exl3-6] [--dspark 1\|0]` | Choose the weights to use for start (same as "Weights" in [ LAUNCH ]. only means the verified expert part when there is exactly one. `--set <name>` chooses a saved set) |
+| `~/kimi31/bin/k31-launch choose --combo <combination> [--placement <placement>\|none] [--mix <table>]` | Choose 3/4-bit mixing (same as the combination, Placement and Allocation on the launch screen; with a placement, that placement's table) |
 | `~/kimi31/bin/k31-launch save <name>` | Save the current choice as a weight set (same as "Save as") |
 | `~/kimi31/bin/k31-launch get [key …]`, `set key=value …` | View or change settings (the same checks as the Engine settings screen. Example: `set DCP=2`) |
 | `~/kimi31/bin/k31-launch start [--check]` | Start, follow the stages, and wait until "Running" (no two-press step. `--check` runs the health check right after. If you stop watching with Ctrl-C, the start continues) |
@@ -615,7 +695,11 @@ It is an OpenAI-compatible API.
 | Part | A set of weights cut and placed on each node (`weights/parts/`) |
 | Weight set | The combination of parts chosen on the launch screen. It can be saved under a name |
 | Map | The table of which experts go on TP and on which Pendant |
-| Assignment id | The first 8 digits of the sha256 of the map's content (the assignment). It is part of an expert part's name |
+| Assignment id | The first 8 digits of the sha256 of the map's content (which expert goes where). It is part of an expert part's name |
+| 3/4-bit mixing | In the 12-node configuration, reading each expert in either EXL3 3bit or MXFP4 (4bit), chosen per expert (§7) |
+| Combination | The EXL3 3bit and MXFP4 expert parts of the same map, given a name (`weights/combos/`) |
+| Table | In 3/4-bit mixing, the table of which experts are read in MXFP4 (`weights/mixes/`). The "Allocation" (割り当て) row on the launch screen (a different thing from the map's "assignment id") |
+| Placement | Which experts are computed on TP and which on a Pendant, moved from the map (`weights/placements/`). The "Placement" (配置) row on the launch screen |
 | Version | The name of the program package (the image `k31:<Version>`). It contains no weights |
 | DSpark | The small draft model. It speeds up generation with speculative decoding |
 | Weight cycle | One pass of the computation through the whole model (92 layers). In one cycle, the main model checks the current token and DSpark's draft (up to 7) together, and advances at once by as many tokens as were correct. The "Speculative decoding (DSpark)" items in Engine settings are written in terms of this word |
@@ -625,9 +709,10 @@ It is an OpenAI-compatible API.
 
 What Fiore-lab wrote (the engine k31 and the Pendant daemon pexd, the front, the panel, the launcher, the scripts, the weight tools,
 `standard-map.bin`, `pendant4-map.bin`) is under the Apache License 2.0 (`LICENSE`, `NOTICE`). The font M PLUS 1 Code embedded in the panel is under the
-SIL Open Font License 1.1. The package holds no other third-party software: the runtime (NVIDIA's CUDA base image, the
-CUDA runtime and cuBLAS, Ubuntu's packages, NCCL and the Python packages) and the registry image are fetched from their
-publishers when you install, and their own licenses apply to you (`THIRD_PARTY_NOTICES.md` lists them).
+SIL Open Font License 1.1, and llguidance (`bin/libllguidance.so`, the grammar engine of the structured output, which is
+off by default) under the MIT License. The package holds no other third-party software: the runtime (NVIDIA's CUDA base
+image, the CUDA runtime and cuBLAS, Ubuntu's packages, NCCL and the Python packages) and the registry image are fetched
+from their publishers when you install, and their own licenses apply to you (`THIRD_PARTY_NOTICES.md` lists them).
 
 The original model and all weights made from it (the parts, the non-expert EXL3 5bit, the expert EXL3 3bit) follow the Kimi K3.1-Pro License (Moonshot AI; `LICENSE` in the model's
 folder). Copies must carry the copyright and license notices. A Model-as-a-Service business over US$20 million a year

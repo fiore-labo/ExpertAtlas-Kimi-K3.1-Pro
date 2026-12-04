@@ -8,10 +8,11 @@ Fiore-lab wrote the files of this package for Kimi K3.1-Pro on DGX Spark: the en
 tool and the experts' placement maps (standard-map.bin, pendant4-map.bin: measured from the model's routing on
 Fiore-lab's fleet).
 
-The only third-party part in the package is the font embedded in the panel (M PLUS 1 Code, SIL Open Font License 1.1).
-The runtime under the engine (NVIDIA's CUDA base image, the CUDA runtime and cuBLAS, Ubuntu's packages, NCCL and the
-Python packages) and the registry's image are not in the package: the install fetches them from their publishers, under
-their own licenses. THIRD_PARTY_NOTICES.md lists both.
+The only third-party parts in the package are the font embedded in the panel (M PLUS 1 Code, SIL Open Font License
+1.1) and llguidance (bin/libllguidance.so, the grammar engine of the structured output, MIT License, Copyright (c)
+Microsoft Corporation; see THIRD_PARTY_NOTICES.md). The runtime under the engine (NVIDIA's CUDA base image, the CUDA
+runtime and cuBLAS, Ubuntu's packages, NCCL and the Python packages) and the registry's image are not in the package:
+the install fetches them from their publishers, under their own licenses. THIRD_PARTY_NOTICES.md lists both.
 
 The model Kimi K3.1-Pro and every weight made from it are not part of this package and are under the Kimi K3.1-Pro
 License (Moonshot AI).
