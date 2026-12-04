@@ -2,7 +2,7 @@
 
 > 本指南译自日文版指南（K31_GUIDE_ja.md），两者如有出入，以日文版为准。面板没有中文显示，请使用英文显示：在地址后加 `?lang=en`（例如 `http://<head>:8141/panel?lang=en`）。
 
-这是在 16 台 DGX Spark 上运行 Kimi K3.1-Pro 的一整套软件包。本指南面向初次拿到软件包的用户，按照准备、安装、准备权重、启动、
+这是在 16 台（或 12 台）DGX Spark 上运行 Kimi K3.1-Pro 的一整套软件包。本指南面向初次拿到软件包的用户，按照准备、安装、准备权重、启动、
 通过 API 使用的顺序编写。请从上往下依次操作。
 
 | 节 | 内容 | 所需时间（参考） |
@@ -12,7 +12,7 @@
 | 3 | 事先准备（所有节点） | 1〜2 小时 [估计] |
 | 4 | 编写拓扑 | 30 分钟 [估计] |
 | 5 | 安装（bootstrap） | 几分钟到十几分钟 [估计] |
-| 6 | 获取权重（各配置所需的权重） | 下载 1.56 TB（1 Gbps 下约 3.5 小时） |
+| 6 | 获取权重（各配置所需的权重） | 下载 1.56 TB（1 Gbps 下约 3.5 小时）。12 台的配置还需另外 1.02 TB |
 | 7 | 什么是切分、为什么需要切分、切分之后 | |
 | 8 | 切分权重（“Weights”页面；也可以用命令；存储空间不足时按顺序进行） | 约 20 分钟 |
 | 9 | 启动（“Inference”页面，或命令 `k31-launch`） | 约 3.5 分钟 |
@@ -30,11 +30,11 @@
 ## 1. 这是什么
 
 本软件包把 Kimi K3.1-Pro（Moonshot AI 出品。92 层、每层 896 个 expert 的 MoE。原始检查点共 1.56 TB），
-运行在 16 台 DGX Spark（NVIDIA GB10，1 台有 128 GB 统一内存）上。
+运行在 16 台或 12 台 DGX Spark（NVIDIA GB10，1 台有 128 GB 统一内存）上。
 
 - **8 台 TP 节点**：引擎的主体。它们把 non-expert（attention、KDA 等）分成 8 份各持一份，同时也持有一部分 expert。
   rank 0 的节点称为 **head**。head 还运行 API 的前端（front，API 入口）、操作面板（panel；即启动器，launcher），以及分发镜像的 registry。
-- **8 台 Pendant 节点**：持有其余的 expert，只负责这些 expert 的计算。每台 Pendant 用线缆与其中 1 台 TP 节点直连
+- **8 台 Pendant 节点**（12 台的配置中为 4 台）：持有其余的 expert，只负责这些 expert 的计算。每台 Pendant 用线缆与其中 1 台 TP 节点直连
   （1 台 TP 连 1 台 Pendant）。
 
 **运行起来的流程分 3 步。**
@@ -44,13 +44,16 @@
    这一步只在第一次、以及更改配置（Pendant 的台数、节点或线缆）时才需要。
 3. 启动（§9）。每次启动时，各节点只读取放在自己上面的那一份。
 
-如果把 expert 换成 EXL3 3bit，用 4 台 Pendant（与 TP 合计 12 台）也能运行（§7“把 expert 换成 EXL3”）。
+在使用 4 台 Pendant 的 **12 台的配置**中，要事先把 expert 切分成 EXL3 3bit 和 MXFP4（原样的 4bit）2 种形式。
+常用的 expert（全部的 21 %，17,192 个）以 MXFP4 读取，其余以 EXL3 3bit 读取（**3/4 bit 混合**，§7“3/4 bit 混合”）。
+精度比全部以 EXL3 3bit 读取更高。12 台时推荐这种方式。把 expert 全部换成 EXL3 3bit 也能运行
+（§7“把 expert 换成 EXL3”）。
 
 软件包的内容：
 
 | 文件 | 内容 |
 |---|---|
-| `k31-<Version>.files.tar.zst` | Fiore-lab 编写的内容：引擎、Pendant 的守护进程（pexd）、前端、面板、启动器、启动脚本、权重工具。bootstrap 在 head 上用它和运行时组装 docker 镜像 `k31:<Version>`（§5） |
+| `k31-<Version>.files.tar.zst` | Fiore-lab 编写的内容：引擎、Pendant 的守护进程（pexd）、前端、面板、启动器、启动脚本、权重工具；此外只有 2 个第三方部分：面板的字体、llguidance 的 `bin/libllguidance.so`（§15）。其中还包含 12 台 3/4 bit 混合的作者记录（§7），安装时会放入根目录。bootstrap 在 head 上用它和运行时组装 docker 镜像 `k31:<Version>`（§5） |
 | `k31-bootstrap.sh` | 最初在 head 上只运行 1 次的脚本 |
 | `k31-install.sh` | 用于安装、更换 Version、回退等的脚本（与 files 中的相同。运行前可以先阅读） |
 | `topology.example.yaml` | 拓扑的示例（节点名称和地址是虚构的）。请改写成自己集群的内容（§4） |
@@ -59,7 +62,7 @@
 | `README.md`、`README.ja.md`、`README.zh-CN.md` | 入口页面（英文、日文、中文）。在 GitHub 上首先显示 |
 | `MANIFEST.json` | files 中的全部文件及其 sha256、配置格式的 Version、runtime |
 | `standard-map.bin` | expert 的放置方案（映射（map），83 KB）。用于 8 台 Pendant。在 §6 中放到 `source/maps/` |
-| `pendant4-map.bin` | expert 的放置方案（映射，83 KB）。用于 4 台 Pendant（expert 为 EXL3 3bit）。在 §6 中放到 `source/maps/` |
+| `pendant4-map.bin` | expert 的放置方案（映射，83 KB）。用于 4 台 Pendant（expert 为 3/4 bit 混合或 EXL3 3bit）。在 §6 中放到 `source/maps/` |
 | `LICENSE`、`NOTICE`、`THIRD_PARTY_NOTICES.md` | 许可证（§15） |
 | `SHA256SUMS` | 以上各文件的 sha256 |
 
@@ -78,11 +81,11 @@ non-expert 的 EXL3 5bit（作者（Fiore-lab）为本软件包量化的权重�
 
 ### 机器与布线
 
-- 16 台 DGX Spark（GB10）。其中 1 台作为 head。head 需要约 1.71 TB 的空闲空间，所以请选用 SSD 为 4 TB 的型号（见下文“磁盘”）。
+- 16 台 DGX Spark（12 台的配置则为 12 台。GB10）。其中 1 台作为 head。head 需要约 1.71 TB（12 台的配置约 1.75〜2.85 TB）的空闲空间，所以请选用 SSD 为 4 TB 的型号（见下文“磁盘”）。
 - **8 台 TP 节点**：把 CX7 的其中一个端口接到 200G 交换机上（用于 TP 之间的通信，NCCL）。
 - **8 台 Pendant 节点**：用 CX7 的另一个端口与其中 1 台 TP 节点直连。8 台 TP 节点各连 1 台 Pendant。
   TP 一侧也使用它的另一个端口。
-- **12 台的配置**（expert 使用 EXL3 3bit，4 台 Pendant）：Pendant 与 4 台 TP 节点各直连 1 台。
+- **12 台的配置**（expert 使用 3/4 bit 混合或 EXL3 3bit，4 台 Pendant）：Pendant 与 4 台 TP 节点各直连 1 台。
   `pendant4-map.bin` 的前提是 Pendant 连接在 **TP 的 rank 2、5、6、7** 的节点上。
   哪台节点对应哪个 rank 由拓扑决定（§4），所以布线可以自由安排。把连了 Pendant 的 4 台 TP 节点，
   写在 `roles.tp_nodes` 的第 3、6、7、8 个位置（第 1 个是 head，即 rank 0。head 上不连 Pendant）。
@@ -96,26 +99,28 @@ non-expert 的 EXL3 5bit（作者（Fiore-lab）为本软件包量化的权重�
 - DGX OS（含驱动）。
 - docker 和 NVIDIA Container Toolkit。使用 GPU 的容器必须能**不加 sudo** 运行（把用户加入 docker 组）。
 - python3。head 上还需要 PyYAML（`python3 -c 'import yaml'` 能执行成功）和 zstd。
-- head 能访问互联网（安装时构建运行时：Docker Hub、NVIDIA 的 CUDA 软件源、Ubuntu、PyPI；权重来自 Hugging Face）。软件包中
-  不含第三方软件，运行时直接从各发布方获取。
+- head 能访问互联网（安装时构建运行时：Docker Hub、NVIDIA 的 CUDA 软件源、Ubuntu、PyPI；权重来自 Hugging Face）。
+  软件包中的第三方软件只有面板的字体和结构化输出（默认关闭）的语法引擎 llguidance（MIT，`bin/libllguidance.so`），
+  运行时则直接从各发布方获取。
 - 所有节点上有同名、同 uid 的用户。以该用户执行 `sudo -n true` 能成功（免密码 sudo。用于丢弃页缓存、
   创建 `/run/k31`）。
 - 可选（有了更方便）：`ib_write_bw`（perftest。用来测量线缆的速度。没有也能运行）。
 
 ### 磁盘
 
-| 节点 | 用量 | 明细 |
-|---|---|---|
-| head | 约 1.71 TB | 源权重 1.6 TB（原模型 1.56 TB、DSpark 5 GB、non-expert 的 EXL3 5bit 34 GB）＋ head 自己的部件（part）约 110 GB |
-| 其他 TP 节点 | 约 110 GB | 部件（§7） |
-| Pendant 节点 | 约 103 GB | 部件 |
+| 节点 | 16 台的配置 | 12 台 · 3/4 bit 混合 | 12 台 · 仅 EXL3 3bit | 明细 |
+|---|---|---|---|---|
+| head | 约 1.71 TB | 约 2.85 TB（按顺序切分则约 1.75 TB） | 约 2.7 TB（按顺序则约 1.71 TB） | 源权重（原模型 1.56 TB、DSpark 5 GB、non-expert 的 EXL3 5bit 34 GB。12 台的配置还有 EXL3 3bit 的 expert 1.02 TB）＋ head 自己的部件（part） |
+| 其他 TP 节点 | 约 110 GB | 约 215 GB | 约 110 GB | 部件（§7） |
+| Pendant 节点 | 约 103 GB | 约 255 GB | 约 106 GB | 部件 |
 
 - head 需要约 1.71 TB（= 1.56 TiB）。`df -h` 中的 T 指 TiB（1 TB = 0.91 TiB）。head 的 `df -h` 中的 Avail 请以
   **1.7T 以上**（留有少许余量的值）为准。
 - 源权重只放在 head 上。其他节点在第一次制作部件之前什么都不需要。
 - 切分之后，可以删除源权重（§7“切分之后”）。但更改配置后重新切分时还会用到。
-- 在 expert 使用 EXL3 3bit 的配置（4 台 Pendant）中，EXL3 expert 的源权重（1.02 TB）也要放在 head 上。与原模型同时
-  放置约需 2.7 TB；每次只放 1 个、按顺序切分，则约 1.71 TB 即可（§8“存储空间不足时”）。
+- 在 12 台的配置中，EXL3 expert 的源权重（1.02 TB）也要放在 head 上。与原模型同时放置时为上表中的值；每次只放 1 个、
+  按顺序切分，则需要的空间更少（§8“存储空间不足时”）。
+- 在 3/4 bit 混合中，各节点上同时放置 EXL3 3bit 和 MXFP4 两种 expert 部件。启动时只读取分配表选中的那部分。
 
 ## 3. 事先准备（所有节点）
 
@@ -246,13 +251,13 @@ bootstrap 做的事情：
 
 **各配置所需的权重**
 
-| 权重 | 16 台（TP 8 + Pendant 8，expert 为 MXFP4） | 12 台（TP 8 + Pendant 4，expert 为 EXL3 3bit） |
-|---|---|---|
-| 原模型（1.56 TB） | 需要（non-expert、输出层、路由器（router）、DSA、expert 全部从这里切分） | 需要（non-expert、输出层、路由器、DSA 从这里切分。不使用其中的 expert） |
-| DSpark（5 GB） | 需要（不使用 DSpark 运行时不需要） | 同左 |
-| non-expert 的 EXL3 5bit（34 GB） | 可选（decode 约快 20 %。见下文“non-expert 用 BF16 还是 EXL3 5bit”） | 同左 |
-| EXL3 3bit 的 expert（1.02 TB） | 不需要 | 需要（Hugging Face [`fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit`](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit)） |
-| 映射 | `standard-map.bin`（本软件包） | `pendant4-map.bin`（本软件包） |
+| 权重 | 16 台（TP 8 + Pendant 8，expert 为 MXFP4） | 12 台 · 3/4 bit 混合（TP 8 + Pendant 4。推荐） | 12 台 · 仅 EXL3 3bit |
+|---|---|---|---|
+| 原模型（1.56 TB） | 需要（non-expert、输出层、路由器（router）、DSA、expert 全部从这里切分） | 需要（non-expert、输出层、路由器、DSA 以及 MXFP4 的 expert 从这里切分） | 需要（non-expert、输出层、路由器、DSA 从这里切分。不使用其中的 expert） |
+| DSpark（5 GB） | 需要（不使用 DSpark 运行时不需要） | 同左 | 同左 |
+| non-expert 的 EXL3 5bit（34 GB） | 可选（decode 约快 20 %。见下文“non-expert 用 BF16 还是 EXL3 5bit”） | 同左 | 同左 |
+| EXL3 3bit 的 expert（1.02 TB） | 不需要 | 需要（Hugging Face [`fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit`](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit)） | 需要（同左） |
+| 映射 | `standard-map.bin`（本软件包） | `pendant4-map.bin`（本软件包） | `pendant4-map.bin`（本软件包） |
 
 - 即使是 12 台的配置，也需要完整的原模型。原模型的文件按层把 expert 和 non-expert 放在同 1 个文件中
   （96 个 safetensors 中的 92 个。1 个文件中含 expert 约 15.7 GB、non-expert 约 1.3 GB），无法只挑出 non-expert
@@ -298,7 +303,7 @@ bootstrap 做的事情：
 
     mkdir -p ~/kimi31/source/maps && cp standard-map.bin pendant4-map.bin ~/kimi31/source/maps/
 
-**12 台配置需要追加的内容**（expert 使用 EXL3 3bit，用 4 台 Pendant 运行）：
+**12 台配置需要追加的内容**（3/4 bit 混合，或 expert 全部使用 EXL3 3bit，用 4 台 Pendant 运行）：
 
     # EXL3 3bit 的 expert（1.02 TB）：先下载到别处并校验，再把 exl3-3-v3 移到根目录下
     hf download fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit --local-dir ~/k31-x3
@@ -380,11 +385,62 @@ bootstrap 做的事情：
 - **把 expert 换成 EXL3**（12 台配置）：expert 除了 MXFP4 之外，也可以制作成 EXL3 3bit。其源权重是作者量化的 EXL3
   expert（Hugging Face 上的 `fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit`，§6），放到 `source/exl3-3-v3/` 即会被登记。
   与映射 `pendant4-map.bin` 组合后，部件为 `experts-exl3-3-957a2cfd`（1 台 TP 上 expert 约 77 GB，1 台 Pendant 上
-  约 106 GB），用 4 台 Pendant 即可运行。目前只能用命令制作（§8“存储空间不足时”第 4 步，§9 的
-  “用命令启动”）。
+  约 106 GB），用 4 台 Pendant 即可运行。
   - 质量参考（作者的集群，与源权重比较）：自然文本中第 1 位 token 的一致率为 98.5 %（仅改变计算顺序时的下限为
     99.1 %），KL 为 0.0043（下限 0.0011）。如果 non-expert 也用 EXL3 5bit，则为 98.3 %、0.0046。
-  - 不要用 `pendant4-map.bin` 制作 MXFP4 的 expert。1 台 Pendant 需要约 148 GB，内存（128 GB）装不下。
+- **用 `pendant4-map.bin` 制作 MXFP4 的 expert**，是为了 3/4 bit 混合（部件 `experts-mxfp4-957a2cfd`，1 台 TP 上
+  约 107 GB，1 台 Pendant 上约 148 GB）。如果全部以 MXFP4 读取，Pendant 的内存（128 GB）装不下。请不要只把这个部件
+  选作 expert 来启动。
+
+### 3/4 bit 混合（12 台时推荐）
+
+在 12 台的配置中，要制作 2 个 expert 部件。两者都采用 `pendant4-map.bin` 的放置方案。
+
+- `experts-exl3-3-957a2cfd`：EXL3 3bit
+- `experts-mxfp4-957a2cfd`：MXFP4（原模型的 expert 原样）
+
+启动时，按照**分配表**，每个 expert 只读取其中一种。
+
+- 以 MXFP4 读取的占全部的 21 %（17,192 个），其余以 EXL3 3bit 读取。
+- 改为 MXFP4 的 expert 从常用的开始选。改为 MXFP4 会增加内存占用：TP 每台最多增加 8.7 GB，Pendant 每台最多增加 3 GB。
+  在这个范围内能容纳多少就选多少。
+
+这里用到 3 个术语。
+
+| 术语 | 含义 |
+|---|---|
+| **搭配**（combination） | 把同一映射的 EXL3 3bit 部件和 MXFP4 部件放在一起并命名 |
+| **分配表**（allocation） | 规定哪些 expert 以 MXFP4 读取的表。1 个搭配可以有任意多个 |
+| **放置**（placement） | 在映射的基础上，改动各 expert 在 TP 还是 Pendant 上计算的方案 |
+
+软件包中包含作者的记录。在安装时（§5）和更换 Version 时（§11），只放入根目录中还没有的部分
+（不会覆盖根目录中已有的文件）。
+
+| 记录 | 内容 |
+|---|---|
+| 搭配 `combo-2980f3d5`“EXL3-3/4 · Pendant 4” | 上面的 2 个部件 |
+| 分配表 `mix-17192-5c2a2313`（coding default） | 该搭配的第一个分配表 |
+| 分配表 `mix-17192-3805ab5f` | 放置 `place-p4-25` 所用的分配表 |
+| 分配表 `mix-17192-01e21cb9`（set A） | 按各 expert 误差的大小选出的分配表。下面的 KL 是用它测得的 |
+| 放置 `place-p4-25`（coding default） | 让 Pendant 承担约 25 % 计算的放置。在作者的实测中，20〜25 % 最快 |
+| 次数 `seed-ops8` | 选出上述分配表所用的、各 expert 的使用次数。只有次数，不含文本 |
+
+- 部件的名称由映射决定。只要用同一映射制作，在任何集群上名称都相同。2 个部件制作完成后（§8），
+  即可直接使用这个搭配。
+- 在启动页面中，expert 选择该搭配，“Placement”（放置）选择 `place-p4-25`（§9）。选择放置后，分配表就会变为该放置的
+  分配表（`3805ab5f`）。
+- 运行期间，可以在面板的 [ BITS ] 中重新选择分配表（§11）。
+
+质量和速度的参考（作者的集群。TP 8 + Pendant 4，non-expert EXL3 5bit，使用 DSpark，放置 place-p4-25）。
+
+| | 全部 EXL3 3bit | 3/4 bit 混合 |
+|---|---|---|
+| 与原模型的 KL（代码与运维类文本。仅改变计算顺序时的下限约为 0.011） | 0.0286 | 0.0146 |
+
+- 1 步的时间（上下文 16K，1 / 2 / 4 / 8 行）：60.55 / 71.75 / 92.2 / 121.65 ms。
+- prefill（32K）：925〜941 tok/s。
+- 较长的 decode（上下文 32K，输出 4,096）：40.3 ms/token（24.8 tok/s）。
+- 启动后的空闲内存：TP 4.6〜5.1 GB，Pendant 5.1〜5.6 GB。
 
 ### 切分之后
 
@@ -414,10 +470,13 @@ not answer`）。这 16 台请只用于此用途，不要同时运行其他 GPU 
 2. **② Make weights for loading**（制作供加载的权重）：引擎读取的每一项各占一行（non-expert BF16 / EXL3-5、输出层 BF16 / EXL3-6、
    DSA、DSpark、expert）。尚不存在的部件，其“Make（部件名）”复选框已经勾选。expert 需要选择格式（MXFP4）和
    映射（standard-map · Pendant 8）。第一次请把能选的全部制作。
+   在 12 台的 3/4 bit 混合中，选择格式“EXL3-3 + MXFP4”和映射 pendant4-map。会依次制作 2 个 expert 部件。
+   如果该搭配在软件包的记录（§7）中，就直接使用它。记录中没有的搭配，可以用“Expert combinations”（expert 搭配）
+   卡片中的“Make the combination”（制作搭配）来制作。
 3. **Placement estimate**（配置试算）：显示一张表，列出各节点要放置的数据量和空闲空间。如果有节点空间不足，会显示“Short of space”（空间不足），无法开始。请先在该节点上腾出空间，
    再重新试算（已有的部件不计入）。
 4. **Start**（开始）：③ Weight distribution（权重分发）中会显示进度（阶段：Weight check（确认权重）→ non-expert → expert → Indexes（创建索引）→ Check（校验）→ Done（完成））。
-   16 台共发送约 1.6 TB，约需 20 分钟。中途点“Pause”（中断）后，之后可以用“Resume”（从中断处继续）恢复。制作期间无法启动引擎。
+   16 台共发送约 1.6 TB，约需 20 分钟（12 台的 3/4 bit 混合约发送 2.7 TB）。中途点“Pause”（中断）后，之后可以用“Resume”（从中断处继续）恢复。制作期间无法启动引擎。
    **最初约 4 分钟会一直显示“non-expert 0/8”，剩余时间也不变**。这段时间 head 正在把原模型的 non-expert（约 114 GB）1 次读完，
    并切成 8 个 rank 的份额。并没有卡住，请耐心等待（之后会按 1/8、2/8…推进）。
 5. **④ Parts**（部件）：显示已制作的部件、其状态以及在各节点上的大小。全部显示“Checked”（已校验）并且“Selectable in the launch settings”（可在启动设置中选择）即为成功。
@@ -433,13 +492,16 @@ not answer`）。这 16 台请只用于此用途，不要同时运行其他 GPU 
 1. 放置原模型、DSpark（以及 EXL3 5bit）（§6），制作 expert 以外的部件：
    `~/kimi31/bin/k31-weights make base,ne5,head6,dspark`（如果没有下载 EXL3 5bit，则为 `base,dspark`）。
    在面板上，则在 ② 中取消勾选 expert 那一行后制作。
+   如果采用 3/4 bit 混合，此时也制作 MXFP4 的 expert 部件
+   （`~/kimi31/bin/k31-weights make experts --map pendant4-map --format mxfp4`）。
 2. 用 `~/kimi31/bin/k31-launch parts` 确认制作的部件已变为 `verified`。
 3. 删除原模型的文件夹 `~/kimi31/source/original/Kimi-K3.1-Pro/`。DSpark 和 EXL3 5bit 的源权重也可以删除。
 4. 把 EXL3 expert 的源权重和映射放到 `source/` 中，登记完成后（`k31-weights status`）制作 expert 部件：
    `~/kimi31/bin/k31-weights make experts --map pendant4-map --format exl3-3`
 5. 制作完成后，EXL3 expert 的源权重也可以删除（更换映射重新切分时还会用到）。
+   3/4 bit 混合的搭配在软件包的记录中，所以 2 个部件制作完成后即可直接使用（用 `k31-launch parts` 查看）。
 
-按顺序进行时，head 所需的空闲空间在需求最大的第 1 步约为 1.71 TB。在 16 台配置中（expert 也从原模型切分），
+按顺序进行时，head 所需的空闲空间在需求最大的第 1 步约为 1.71 TB（3/4 bit 混合因多了 MXFP4 部件，约为 1.75 TB）。在 16 台配置中（expert 也从原模型切分），
 因为要使用完整的原模型，即使按顺序进行也需要约 1.71 TB。
 
 ## 9. 启动（“Inference”页面）
@@ -448,6 +510,9 @@ not answer`）。这 16 台请只用于此用途，不要同时运行其他 GPU 
 
 - **expert**：从已校验的 expert 部件中选择（例如“MXFP4 · Pendant 8 · 58d9739e”）。这样就决定了使用的 Pendant 台数和具体节点，
   下方会像“Pendant 8: node-8 · …”这样显示所用节点的名称。
+- **12 台的 3/4 bit 混合**：在 expert 栏中选择搭配（“EXL3-3/4 · Pendant 4”）。在其下方的 **Placement**（放置）中选择
+  `place-p4-25`（coding default）后，**Allocation**（分配表）就会变为该放置的分配表。如果不选择放置，分配表为该搭配的
+  第一个分配表（coding default），expert 按映射放置。
 - **non-expert**：BF16 或 EXL3 5bit。**head**（输出层）：BF16 或 EXL3 6bit。**DSpark**：On（使用）/ Off（不使用）。没有对应部件的选项无法选择。
   全新安装时的默认值为 non-expert BF16、输出层 BF16、使用 DSpark。如果有 EXL3 5bit（从 Hugging Face 下载的
   ne-exl3-v3），把 non-expert 设为 EXL3 5bit 可以加快 decode（这是作者集群的设置。差异见 §6
@@ -487,7 +552,11 @@ engine、drafter、front、smoke。DSpark 阶段有时在 Weights 阶段中就�
     ~/kimi31/bin/k31-launch status                      # running (ready)
 
 - 如果没有下载 EXL3 5bit，请从 `plan` 和 `make` 的部件列表中去掉 `ne5,head6`。
-- 12 台配置（放置并登记了 §6“12 台配置需要追加的内容”之后）：`k31-weights plan base,ne5,head6,dspark,experts --map pendant4-map --format exl3-3`，
+- 12 台的 3/4 bit 混合（放置并登记了 §6“12 台配置需要追加的内容”之后）：`k31-weights plan base,ne5,head6,dspark,experts --map pendant4-map --format exl3-3+mxfp4`，
+  再用相同的参数执行 `make`（依次制作 EXL3 3bit 和 MXFP4 这 2 个 expert 部件）。选择时使用
+  `k31-launch choose --combo combo-2980f3d5 --placement place-p4-25 --non-expert exl3-5`。`k31-launch parts` 中会显示搭配和放置，
+  `k31-launch status` 中会显示所选的分配表和放置。
+- 12 台中把 expert 全部设为 EXL3 3bit 时：`k31-weights plan base,ne5,head6,dspark,experts --map pendant4-map --format exl3-3`，
   再用相同的参数执行 `make`（如果有 2 个以上的源权重，加上 `--source exl3=<source name>`）。EXL3 expert 的源权重每次读取 1 个文件。
   选择时使用 `k31-launch choose --experts experts-exl3-3-957a2cfd --non-expert exl3-5`。Pendant 的台数由该部件的映射决定。
 - 使用 EXL3 5bit 时，执行 `choose --experts only --non-expert exl3-5`（输出层也用 EXL3 6bit 时再加 `--head exl3-6`）。
@@ -523,7 +592,13 @@ engine、drafter、front、smoke。DSpark 阶段有时在 Weights 阶段中就�
       ~/kimi31/bin/k31-install.sh rollback                     # 回退到前 1 个 Version（也可以加 --restart）
 
   Version 的名称格式为“最初制作的日期 - 内容的 sha 的前 8 位”。Version 只包含程序，不包含权重（更换 Version 后部件
-  照常可用）。如果根目录不在默认位置，请使用 `<root>/bin/k31-install.sh`（它作用于该根目录。从其他路径调用时加 `-r <root>`）。
+  照常可用）。upgrade 会把该 Version 的 3/4 bit 混合记录（§7）中根目录里还没有的部分放入根目录。如果根目录不在默认位置，请使用 `<root>/bin/k31-install.sh`（它作用于该根目录。从其他路径调用时加 `-r <root>`）。
+- **重新选择 3/4 bit 的分配表**（12 台混合）：面板的 [ BITS ] 会统计启动以来各 expert 的使用次数。
+  点击“Expert optimization”（expert 优化）后，会根据这些次数生成把常用 expert 设为 MXFP4 的分配表，并在运行中替换
+  （只是在同一台节点内互换 3bit 和 4bit，不需要重新启动。推理进行中无法点击）。满意的话，用“Save”（保存）
+  命名保存，下次启动时即可选择。次数会在停止时保存到 `<root>/panel/usage/`。
+- **结构化输出**（`response_format` 的 JSON schema、强制的工具调用）默认关闭。要使用时，在“Engine settings”中打开
+  “構造化出力”（结构化输出，`STRUCTURED`）后重新启动（用命令则是先 `k31-launch set STRUCTURED=1`，再 `restart`）。
 - **删除部件**（面板上没有此功能。需先停止引擎）：`~/kimi31/bin/k31-weights remove <part> --confirm <part>`。
   当前启动设置正在使用的部件不能删除。删除的部件只是被移到各节点的 `~/trash/<date>/` 中，要腾出空间，需要删除那里的内容。
 
@@ -560,11 +635,15 @@ engine、drafter、front、smoke。DSpark 阶段有时在 Weights 阶段中就�
 | `~/kimi31/bin/k31-weights status` | 源权重、部件、作业的一览 |
 | `~/kimi31/bin/k31-weights plan base,ne5,head6,dspark,experts --map standard-map` | 配置试算（与页面相同） |
 | `~/kimi31/bin/k31-weights make base,ne5,head6,dspark,experts --map standard-map` | 制作部件（与页面相同） |
+| `~/kimi31/bin/k31-weights make base,ne5,head6,dspark,experts --map pendant4-map --format exl3-3+mxfp4` | 制作 12 台 3/4 bit 混合的部件（EXL3 3bit 和 MXFP4 的 expert 部件。如果记录中没有对应的搭配，也会创建） |
+| `~/kimi31/bin/k31-weights combo list` | expert 搭配的一览 |
+| `~/kimi31/bin/k31-weights place build <placement>`、`place check <placement>` | 在各节点上创建、校验放置的文件（启动时也会自动执行） |
 | `~/kimi31/bin/k31-weights verify <part> [--quick]` | 重新读取各节点上的文件并核对 sha256（--quick 只核对文件名和大小） |
 | `~/kimi31/bin/k31-weights remove <part> --confirm <part>` | 把部件移到各节点的 trash 中 |
 | `~/kimi31/bin/k31-launch status` | 引擎的状态、Version、权重组合、无法启动的原因（与面板的 [ LAUNCH ] 和 [ NODE ] 相同） |
 | `~/kimi31/bin/k31-launch parts` | 部件（是否已校验）以及已保存的权重组合 |
 | `~/kimi31/bin/k31-launch choose --experts <part\|only> [--non-expert bf16\|exl3-5] [--head bf16\|exl3-6] [--dspark 1\|0]` | 选择启动使用的权重（与 [ LAUNCH ] 的“Weights”相同。only 表示：已校验的 expert 部件只有 1 个时就用它。`--set <name>` 表示使用已保存的组合） |
+| `~/kimi31/bin/k31-launch choose --combo <combination> [--placement <placement>\|none] [--mix <allocation>]` | 选择 3/4 bit 混合（与启动页面中的搭配、放置、分配表相同。加上放置时，使用该放置的分配表） |
 | `~/kimi31/bin/k31-launch save <name>` | 把当前的选择保存为权重组合（与“Save as”相同） |
 | `~/kimi31/bin/k31-launch get [key …]`、`set key=value …` | 查看、修改设置（与“Engine settings”页面执行相同的检查。例 `set DCP=2`） |
 | `~/kimi31/bin/k31-launch start [--check]` | 启动，并逐个阶段跟踪，直到“Running”（不需要按 2 次。加 `--check` 会接着执行正常性检查。用 Ctrl-C 停止查看后，启动仍会继续） |
@@ -613,7 +692,11 @@ engine、drafter、front、smoke。DSpark 阶段有时在 Weights 阶段中就�
 | 部件（part） | 切分后放在各节点上的一组权重（`weights/parts/`） |
 | 权重组合（weight set） | 在启动页面中选择的部件组合。可以命名保存 |
 | 映射（map） | 规定哪些 expert 放在 TP 上、哪些放在哪台 Pendant 上的表 |
-| 分配 ID（assignment id） | 映射内容（分配）的 sha256 的前 8 位。包含在 expert 部件的名称中 |
+| 分配 ID（assignment id） | 映射内容（哪个 expert 放在哪里）的 sha256 的前 8 位。包含在 expert 部件的名称中 |
+| 3/4 bit 混合 | 在 12 台的配置中，对每个 expert 选择以 EXL3 3bit 还是 MXFP4（4bit）读取（§7） |
+| 搭配（combination） | 把同一映射的 EXL3 3bit 和 MXFP4 的 expert 部件放在一起并命名（`weights/combos/`） |
+| 分配表（allocation） | 在 3/4 bit 混合中，规定哪些 expert 以 MXFP4 读取的表（`weights/mixes/`）。即启动页面中的“Allocation”一行（与映射的“分配 ID”不是同一个东西） |
+| 放置（placement） | 在映射的基础上，改动各 expert 在 TP 还是 Pendant 上计算的方案（`weights/placements/`）。即启动页面中的“Placement”一行 |
 | Version | 程序整体（镜像 `k31:<Version>`）的名称。不包含权重 |
 | DSpark | 小型草稿模型。通过投机解码（speculative decoding）加快生成 |
 | 权重周期（weight cycle） | 把整个模型（92 层）完整计算 1 遍。主模型在 1 个周期内，把当前 token 和 DSpark 的草稿（最多 7 个）一起验证，猜对多少就一次前进多少。“Engine settings”中“Speculative decoding (DSpark)”的各项设置使用这个术语 |
@@ -623,7 +706,8 @@ engine、drafter、front、smoke。DSpark 阶段有时在 Weights 阶段中就�
 
 Fiore-lab 编写的内容（引擎 k31 与 Pendant 守护进程 pexd、前端、面板、启动器、脚本、权重工具、
 `standard-map.bin`、`pendant4-map.bin`）采用 Apache License 2.0（`LICENSE`、`NOTICE`）。面板中内嵌的字体 M PLUS 1 Code 采用
-SIL Open Font License 1.1。软件包中不含其他第三方软件：运行时（NVIDIA 的 CUDA 基础镜像、CUDA 运行时与 cuBLAS、Ubuntu
+SIL Open Font License 1.1，结构化输出（默认关闭）的语法引擎 llguidance（`bin/libllguidance.so`）采用 MIT License。
+除这两者外，软件包中不含其他第三方软件：运行时（NVIDIA 的 CUDA 基础镜像、CUDA 运行时与 cuBLAS、Ubuntu
 的软件包、NCCL 与 Python 软件包）和 registry 的镜像在安装时从各发布方获取，各自的许可证直接适用于安装者（列表见
 `THIRD_PARTY_NOTICES.md`）。
 

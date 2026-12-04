@@ -5,7 +5,7 @@
 #
 #   k31-install.sh [-r ROOT] COMMAND ...          ROOT: the fleet's root on this node (default: the root whose bin/ this is, else ~/kimi31)
 #
-#   stage NAME --tools DIR --k31 [HOST:]FILE --pexd [HOST:]FILE
+#   stage NAME --tools DIR --k31 [HOST:]FILE --pexd [HOST:]FILE [--llg [HOST:]FILE]
 #                      a release's contents in ROOT/stage/NAME (bin/k31, bin/pexd, tools/: the launcher, k31ctl.sh, the
 #                      front, the panel, this script ...)
 #   build NAME         the image k31:<YYYYMMDD>-<8 hex of the contents and the runtime> from ROOT/stage/NAME over the runtime
@@ -25,15 +25,17 @@
 #                      k31-launcher replaced by the release's while the engine keeps running (the new launcher takes it
 #                      over); a step that fails puts the conf and the launcher of before back. --restart: then the
 #                      endpoint restarted with it and the inference check must pass. A release newer than this script's
-#                      own is upgraded to by that release's k31-install.sh
+#                      own is upgraded to by that release's k31-install.sh. init and upgrade also put the release's presets
+#                      (tools/weights/presets/: the 3/4-bit experts combination of pendant4-map, its tables and placement)
+#                      under ROOT where there are none
 #   rollback [--restart]   upgrade to the release that ran before the current one (ROOT/releases/history)
 #   status             the launcher, the releases (where each is), the conf's release, the registry, the history
 #   launcher start|stop|restart [RELEASE]   the launcher container alone (default: the conf's RELEASE)
-#   dev NAME --tools DIR --k31 [HOST:]FILE --pexd [HOST:]FILE
+#   dev NAME --tools DIR --k31 [HOST:]FILE --pexd [HOST:]FILE [--llg [HOST:]FILE]
 #                      a development stage on every node (ROOT/dev/NAME: bin/, tools/, MANIFEST.json); the settings'
 #                      DEV_STAGE=NAME puts it over /opt/k31 at the next start (the release's image under it)
-#   export RELEASE DIR the package for another fleet: DIR/k31-<release>.files.tar.zst (Fiore-lab's files: /opt/k31 of the
-#                      image; no third-party software, the receiver builds the runtime: assemble), k31-bootstrap.sh,
+#   export RELEASE DIR the package for another fleet: DIR/k31-<release>.files.tar.zst (/opt/k31 of the image: Fiore-lab's
+#                      files and bin/libllguidance.so (MIT, THIRD_PARTY_NOTICES.md); the receiver builds the runtime: assemble), k31-bootstrap.sh,
 #                      k31-install.sh, topology.example.yaml, README.md / README.ja.md / README.zh-CN.md,
 #                      K31_GUIDE_ja.md / _en.md / _zh-CN.md, standard-map.bin, pendant4-map.bin, LICENSE, NOTICE,
 #                      THIRD_PARTY_NOTICES.md, MANIFEST.json, SHA256SUMS
@@ -74,7 +76,7 @@ PIP_PINS_ALL="nvidia-nccl-cu13==2.30.7 transformers==5.15.1 tokenizers==0.22.2 t
  markdown-it-py==4.3.0 mdurl==0.1.2 shellingham==1.5.4 typing_extensions==4.16.0 typing-inspection==0.4.5 pydantic==2.14.4
  pydantic_core==2.50.5 annotated-types==0.8.0 annotated-doc==0.0.7"
 REG_IMAGE=registry:2.8.3
-TOOLS_LIST="k31_launcher.py k31_launch.py k31ctl.sh k31_openai.py k31_panel.py k31_think.py k31_cores_live.py k31_panel.html k31-install.sh k31-bootstrap.sh K31_GUIDE_ja.md K31_GUIDE_en.md K31_GUIDE_zh-CN.md README.md.in README.ja.md.in README.zh-CN.md.in topology.example.yaml LICENSE NOTICE THIRD_PARTY_NOTICES.md"
+TOOLS_LIST="k31_launcher.py k31_launch.py k31ctl.sh k31_openai.py k31_schema.py k31_llg.py k31_gram.py k31_panel.py k31_think.py k31_cores_live.py k31_mix.py k31_place.py k31_panel.html k31-install.sh k31-bootstrap.sh K31_GUIDE_ja.md K31_GUIDE_en.md K31_GUIDE_zh-CN.md README.md.in README.ja.md.in README.zh-CN.md.in topology.example.yaml LICENSE NOTICE THIRD_PARTY_NOTICES.md"
 # the weights tool (tools/weights/: k31_weights.py, its receiver and the cutting tools; it makes parts)
 WEIGHTS_LIST="k31_weights.py k31_wrecv.py tp8_reslice.py tp8_reslice_ne_exl3.py tp8_dsa_indexer.py tp8_latup_all.py latup_bf16.py mx4_pack.py x3_pack.py"
 PKG_MAPS="standard-map pendant4-map"      # the maps shipped as <name>.bin with a release (export), each with its list in tools/weights/sources/
@@ -161,10 +163,14 @@ ctl_unlock() { [ "$LOCK_HELD" = 1 ] && { flock -u 8; exec 8>&-; }; LOCK_HELD=0; 
 fetch() {      # fetch [HOST:]FILE DEST: a file from this node or another (scp)
   case "$1" in *:*) scp -q $SSHH -p "$1" "$2" ;; *) cp -p "$1" "$2" ;; esac
 }
-do_stage() {      # do_stage DIR --tools T --k31 K --pexd P
-  local dir=$1; shift; local tools= k31= pexd= f
-  while [ $# -gt 0 ]; do case "$1" in --tools) tools=$2 ;; --k31) k31=$2 ;; --pexd) pexd=$2 ;; *) die "stage: $1?" ;; esac; shift 2; done
-  [ -n "$tools" ] && [ -n "$k31" ] && [ -n "$pexd" ] || die "stage NAME --tools DIR --k31 [HOST:]FILE --pexd [HOST:]FILE"
+do_stage() {      # do_stage DIR --tools T --k31 K --pexd P [--llg L]
+  local dir=$1; shift; local tools= k31= pexd= llg= f
+  while [ $# -gt 0 ]; do case "$1" in --tools) tools=$2 ;; --k31) k31=$2 ;; --pexd) pexd=$2 ;; --llg) llg=$2 ;; *) die "stage: $1?" ;; esac; shift 2; done
+  [ -n "$tools" ] && [ -n "$k31" ] && [ -n "$pexd" ] || die "stage NAME --tools DIR --k31 [HOST:]FILE --pexd [HOST:]FILE [--llg [HOST:]FILE]"
+  # the structured
+  # output's grammar library (llguidance 1.9.1, aarch64) as bin/libllguidance.so: the engine opens it beside its binary, the
+  # front at <tools>/../bin/. --llg, else ROOT/source/libllguidance.so; without it the release runs with the feature off
+  [ -z "$llg" ] && [ -f "$ROOT/source/libllguidance.so" ] && llg=$ROOT/source/libllguidance.so
   [ -e "$dir" ] && { mkdir -p "$TRASH"; mv "$dir" "$TRASH/stage-$(basename "$dir")-$(date +%H%M%S)"; }
   mkdir -p "$dir/bin" "$dir/tools"
   for f in $TOOLS_LIST; do cp -p "$tools/$f" "$dir/tools/" || die "stage: $tools/$f"; done
@@ -174,14 +180,20 @@ do_stage() {      # do_stage DIR --tools T --k31 K --pexd P
   for f in "$tools"/weights/*.py; do case " $WEIGHTS_LIST " in *" $(basename "$f") "*) ;; *) die "stage: $f is not in WEIGHTS_LIST" ;; esac; done
   mkdir -p "$dir/tools/weights/sources"      # the lists of the known sources (source auto: names and sizes)
   cp -p "$tools"/weights/sources/*.json "$dir/tools/weights/sources/" || die "stage: $tools/weights/sources/"
+  # the presets: the publishers' experts combination of
+  # pendant4-map (EXL3-3 + MXFP4, the 3/4-bit experts), its tables, its placement and the counts they were chosen by, as
+  # ROOT-relative files (init / upgrade put the ones not there yet: presets_put)
+  if [ -d "$tools/weights/presets" ]; then cp -rp "$tools/weights/presets" "$dir/tools/weights/" || die "stage: $tools/weights/presets"; fi
   fetch "$k31" "$dir/bin/k31" || die "stage: $k31"
   fetch "$pexd" "$dir/bin/pexd" || die "stage: $pexd"
+  if [ -n "$llg" ]; then fetch "$llg" "$dir/bin/libllguidance.so" || die "stage: $llg"; chmod 0644 "$dir/bin/libllguidance.so"
+  else say "NOTE stage: no grammar library (--llg or $ROOT/source/libllguidance.so): structured output is off in this release"; fi
   chmod 0755 "$dir/bin/k31" "$dir/bin/pexd" "$dir/tools/k31ctl.sh" "$dir/tools/k31-install.sh" "$dir/tools/k31-bootstrap.sh"
   # SOURCE goes into the image's MANIFEST.json: the files' sha and the day only (no path, user or host);
   # where they came from stays in SOURCE.local here (not in the image)
-  printf 'tools %s\nk31 %s\npexd %s\nstaged %s by %s on %s\n' "$tools" "$k31" "$pexd" "$(TZ=Asia/Tokyo date '+%F %T %Z')" "$UN" "$(hostname)" > "$dir/SOURCE.local"
-  printf 'tools %s files\nk31 sha256 %s\npexd sha256 %s\nstaged %s\n' "$(cd "$dir" && find tools -type f | wc -l)" "$(sha256sum "$dir/bin/k31" | cut -c1-16)" \
-    "$(sha256sum "$dir/bin/pexd" | cut -c1-16)" "$(TZ=Asia/Tokyo date '+%F')" > "$dir/SOURCE"
+  printf 'tools %s\nk31 %s\npexd %s\nllg %s\nstaged %s by %s on %s\n' "$tools" "$k31" "$pexd" "${llg:--}" "$(TZ=Asia/Tokyo date '+%F %T %Z')" "$UN" "$(hostname)" > "$dir/SOURCE.local"
+  printf 'tools %s files\nk31 sha256 %s\npexd sha256 %s\nllg sha256 %s\nstaged %s\n' "$(cd "$dir" && find tools -type f | wc -l)" "$(sha256sum "$dir/bin/k31" | cut -c1-16)" \
+    "$(sha256sum "$dir/bin/pexd" | cut -c1-16)" "$([ -f "$dir/bin/libllguidance.so" ] && sha256sum "$dir/bin/libllguidance.so" | cut -c1-16 || echo -)" "$(TZ=Asia/Tokyo date '+%F')" > "$dir/SOURCE"
   say "STAGED $dir: $(cd "$dir" && find bin tools -type f | wc -l) files, $(du -sh "$dir" | cut -f1)"
 }
 stage() { local n=${1:-}; [[ "$n" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || die "stage NAME ..."; shift; do_stage "$ROOT/stage/$n" "$@"; }
@@ -498,15 +510,31 @@ exec docker run --rm -i \$N --label k31.role=weights --network host --log-driver
   --mount type=bind,src=/etc/localtime,dst=/etc/localtime,readonly -e HOME=/tmp -e K31_RELEASE=\$R \\
   --mount type=bind,src=$ROOT/source,dst=/d/source,readonly --mount type=bind,src=$ROOT/weights,dst=/d/weights \\
   --mount type=bind,src=$ROOT/conf,dst=/d/conf,readonly --mount type=bind,src=/run/k31,dst=/run/k31 \\
+  --mount type=bind,src=$ROOT/panel,dst=/d/panel,readonly \\
   --entrypoint python3 k31:\$R -B /opt/k31/tools/weights/k31_weights.py --data /d "\$@"
 EOW
   chmod 0755 "$ROOT/bin/k31-weights"
+  mkdir -p "$ROOT/panel"      # the counts (panel/usage/) a combination's first table is chosen by: read only above
   # k31-launch: the panel's own HTTP from
   # the command line (tools/k31_launch.py), in the launcher's container as k31ctl (its release; -t on a terminal for Ctrl-C)
   printf '%s\n' '#!/bin/bash' '# k31-launch (k31-install.sh init / upgrade): tools/k31_launch.py of the running launcher (the panel'"'"'s own HTTP)' \
     'docker exec k31-launcher test -f /opt/k31/tools/k31_launch.py 2>/dev/null || { echo "ERROR k31-launch: the running launcher has no k31_launch.py (another release, or not running: ~/kimi31/bin/k31-install.sh status)" >&2; exit 1; }' \
     'T=; [ -t 0 ] && [ -t 1 ] && T=-t' 'exec docker exec -i $T k31-launcher python3 -B /opt/k31/tools/k31_launch.py "$@"' > "$ROOT/bin/k31-launch"
   chmod 0755 "$ROOT/bin/k31-launch"
+}
+presets_put() {      # presets_put VER: the release's presets (tools/weights/presets/, ROOT-relative: weights/combos,
+  # mixes, placements, panel/usage) put under ROOT, each file only where there is none (a file there is kept: it is the fleet's own)
+  local v=$1 t n=0 k=0 f
+  t=$(mktemp -d "$ROOT/conf/.presets.XXXXXX") || { say "NOTE the presets of $v: no temporary folder"; return 0; }
+  if docker run --rm --log-driver none --entrypoint '' "k31:$v" sh -c 'test -d /opt/k31/tools/weights/presets && tar -C /opt/k31/tools/weights/presets -cf - .' 2>/dev/null \
+      | tar -C "$t" -xf - 2>/dev/null && [ -n "$(ls -A "$t")" ]; then
+    while IFS= read -r f; do
+      f=${f#./}; [ "$f" = README.md ] && continue
+      if [ -e "$ROOT/$f" ]; then k=$((k + 1)); else mkdir -p "$(dirname "$ROOT/$f")" && cp -p "$t/$f" "$ROOT/$f" && n=$((n + 1)); fi
+    done < <(cd "$t" && find . -type f | sort)
+    say "  the presets of $v: $n files put under $ROOT, $k there already (kept)"
+  fi
+  mkdir -p "$TRASH"; mv "$t" "$TRASH/presets-$v-$(date +%H%M%S)"
 }
 # (update-aware) an upgrade to a release newer than this script's own is done by that release's k31-install.sh (its
 # steps are the ones that know it); a rollback to an older one by this script
@@ -560,6 +588,7 @@ upgrade() {
   fi
   # ROOT/bin's install script follows newer releases only (a rollback keeps the newer script: it knows the older ones)
   if [[ "$(rel_created "$v")" > "$(rel_created "$(cat "$ROOT/bin/k31-install.release" 2>/dev/null)")" ]]; then bin_refresh "$v"; fi
+  presets_put "$v"
   history_add upgrade "$v"
   ctl_unlock
   if [ $restart = 1 ]; then
@@ -631,7 +660,7 @@ print(f\"  {r['version']}  {(r.get('created') or '')[:19]}  on {ok} node(s) chec
 # ---------------------------------------------------------------- dev / export / prune
 dev() {
   local n=${1:-} img d pids= x bad= f
-  [[ "$n" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || die "dev NAME --tools DIR --k31 [HOST:]FILE --pexd [HOST:]FILE"
+  [[ "$n" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || die "dev NAME --tools DIR --k31 [HOST:]FILE --pexd [HOST:]FILE [--llg [HOST:]FILE]"
   shift
   [ "$(conf_get DEV_STAGE)" = "$n" ] && [ "$(api GET /v1/launch/status | lport state)" != stopped ] && die "the development stage $n is in use: give it another name"
   d=$ROOT/dev/$n
@@ -711,8 +740,8 @@ EOF
   say "EXPORTED $d: $(du -sh "$d" | cut -f1) ($(ls "$d" | tr '\n' ' '))"
 }
 assemble() {      # assemble FILE: k31:<release> here from a package's k31-<release>.files.tar.zst over this fleet's runtime
-  # the package carries Fiore-lab's files only (/opt/k31: bin/k31, bin/pexd, tools/,
-  # VERSION, MANIFEST.json); the runtime under them is built here from NVIDIA's, Ubuntu's and PyPI's own sources
+  # the package carries /opt/k31 only (bin/k31, bin/pexd, bin/libllguidance.so since 12-04,
+  # tools/, VERSION, MANIFEST.json); the runtime under them is built here from NVIDIA's, Ubuntu's and PyPI's own sources
   # (runtime_build). Every file is checked against the release's MANIFEST.json, the image gets the release's labels and
   # its record (rec_ensure): from here on it is a release like one built here (push, verify, upgrade)
   local f=${1:-} d v msha schema rt got
@@ -763,7 +792,7 @@ export_pkg() {
   [ -e "$out/k31-$v.files.tar.zst" ] && die "export: $out/k31-$v.files.tar.zst is there already"
   [ "$(df -k --output=avail "$out" | tail -1 | tr -d " ")" -gt 2097152 ] 2>/dev/null || die "export: under 2 GB free in $out"
   topo_load "k31:$v"
-  # Fiore-lab's files only: /opt/k31 of the image (bin/, tools/, VERSION,
+  # /opt/k31 of the image only (bin/ with llguidance since 12-04, tools/, VERSION,
   # MANIFEST.json); the receiver's head builds the runtime from the publishers' sources and assembles k31:<release>
   # (k31-bootstrap.sh, k31-install.sh assemble). No image and no registry image in the package any more
   say "export k31:$v: Fiore-lab's files (/opt/k31 | zstd)"
@@ -970,6 +999,7 @@ EOF
   say "  $r"
   # 4. ROOT/bin: this script and the bootstrap of the release, k31ctl through the launcher's container
   bin_refresh "$v"
+  presets_put "$v"
   printf '#!/bin/bash\n# k31ctl (k31-install.sh init): k31ctl.sh of the running launcher (its release, its ssh key, its lock)\nexec docker exec -i k31-launcher bash /opt/k31/tools/k31ctl.sh "$@"\n' > "$ROOT/bin/k31ctl"; chmod 0755 "$ROOT/bin/k31ctl"
   history_add init "$v"
   # 5. the release on every node, 6. the launcher (under k31ctl.sh's lock), 7. the settings checked
