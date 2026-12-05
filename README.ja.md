@@ -5,12 +5,12 @@
 Kimi K3.1-Pro（Moonshot AI。92 層、各層 896 個の expert、公開時 1.56 TB）を NVIDIA DGX Spark（GB10、1 台 128 GB の
 統合メモリ）で動かす一式です。expert を公開時のまま（MXFP4）使う **16 台**の構成と、Pendant を 4 台にした **12 台**の構成が
 あります。12 台では、よく使われる expert を MXFP4 で、残りを EXL3 3bit で読む **3/4 bit の混成**を勧めます
-（全部を EXL3 3bit で読むより精度が高く、元のモデルとの KL は 0.0286 → 0.0146）。パッケージ **20261205-06c8d36c**。
+（全部を EXL3 3bit で読むより精度が高く、元のモデルとの KL は 0.0286 → 0.0146）。パッケージ **20261205-cd2680c8**。
 
-一式に入っているのは、Fiore-lab が書いたものです（`k31-20261205-06c8d36c.files.tar.zst`）。エンジン、Pendant のデーモン、
+一式に入っているのは、Fiore-lab が書いたものです（`k31-20261205-cd2680c8.files.tar.zst`）。エンジン、Pendant のデーモン、
 OpenAI 互換の API（窓口）、パネル（Expert Atlas）、ランチャー、起動スクリプト、ウェイトの道具です。第三者のものは、
 パネルのフォントと、構造化出力（既定でオフ）の文法エンジン llguidance（MIT、`bin/libllguidance.so`）だけです
-（「ライセンス」の節）。インストールのときに、head でイメージ `k31:20261205-06c8d36c` を組み立てます。その下の runtime
+（「ライセンス」の節）。インストールのときに、head でイメージ `k31:20261205-cd2680c8` を組み立てます。その下の runtime
 k31-runtime:r3 は、配布元から直接取って head で作ります（NVIDIA の CUDA のベースイメージと CUDA のリポジトリ、Ubuntu、PyPI）。
 ウェイトも一式に入っていません。Hugging Face から落とします。
 
@@ -20,6 +20,9 @@ k31-runtime:r3 は、配布元から直接取って head で作ります（NVIDI
   読みます。よく使われる 21 %（17,192 個）を MXFP4 にすると、元のモデルとの KL は、全部 EXL3 3bit の 0.0286 から **0.0146** に
   下がりました。計算の順番だけを変えた下限（約 0.011）から見ると、量子化で増えた分の約 8 割を取り戻しています（作り手の
   艦隊、コードと運用の文で測定）。
+  - **実効ビット数**: expert を保存する平均は 3.21 bit（MXFP4 を 4、EXL3 3bit を 3 と数える）ですが、選ばれる回数の多い expert を
+    4bit にしたので、実際に選ばれた expert の平均（実効ビット数、パネルの中心に表示）は約 3.5 bit です。選ばれる expert の約半分が
+    4bit です（コードと運用の文。日本語の小説では 3.3〜3.4 bit）。
   - 作り手の組み合わせ・割り当て・配置は一式に入っていて、入れるときに置き場に置かれます。expert の部品を 2 つ（EXL3 3bit と
     MXFP4）切り分ければ、そのまま選べます。
   - 稼働中に、パネルの [ BITS ] で、使われた回数からどの expert を MXFP4 にするかを選び直し、起動し直さずに入れ替えられます。
@@ -57,6 +60,7 @@ k31-runtime:r3 は、配布元から直接取って head で作ります（NVIDI
 | expert | MXFP4（公開時のまま） | 21 %（17,192 個、よく使われるもの）を MXFP4、残りを EXL3 3bit | EXL3 3bit（[fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit)） |
 | expert のマップ | `standard-map.bin` | `pendant4-map.bin`（Pendant は TP のランク 2・5・6・7 に） | 同じ |
 | ダウンロード | 元のモデル 1.56 TB、DSpark 5 GB（+ 任意で non-expert EXL3 5bit 34 GB） | 左と同じ + EXL3 3bit の expert 1.02 TB | 同じ |
+| expert のビット数（保存の平均 / 実効。MXFP4 を 4、EXL3 3bit を 3 と数える） | 4 / 4 | 3.21 / 約 3.5 | 3 / 3 |
 | 元のモデルとの KL（コードと運用の文。計算の順番だけを変えた下限は約 0.011） | 下限のまま | 0.0146 | 0.0286 |
 
 3 つとも同じイメージです。構成の違いは、切り分けて起動のときに選ぶ部品だけなので、1 つの艦隊に並べて置いて、パネルで
@@ -81,7 +85,7 @@ k31-runtime:r3 は、配布元から直接取って head で作ります（NVIDI
 
 ## 始め方
 
-    v=20261205-06c8d36c; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
+    v=20261205-cd2680c8; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
     mkdir k31-$v && cd k31-$v && curl -fLO $u/SHA256SUMS
     awk '{print $2}' SHA256SUMS | while read -r f; do curl -fLO "$u/$f"; done
     sha256sum -c SHA256SUMS                                    # 全部 OK

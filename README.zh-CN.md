@@ -5,12 +5,12 @@
 在 NVIDIA DGX Spark（GB10，每台 128 GB 统一内存）上运行 Kimi K3.1-Pro（Moonshot AI：92 层，每层 896 个 expert，发布时
 1.56 TB）的软件包。有两种配置：使用发布时原样（MXFP4）expert 的 **16 台**配置，以及使用 4 台 Pendant 的 **12 台**配置。
 12 台时推荐 **3/4 bit 混合**：常用的 expert 以 MXFP4 读取，其余以 EXL3 3bit 读取（比全部使用 EXL3 3bit 精度更高，与原始
-模型的 KL 从 0.0286 降到 0.0146）。软件包版本 **20261205-06c8d36c**。
+模型的 KL 从 0.0286 降到 0.0146）。软件包版本 **20261205-cd2680c8**。
 
-软件包包含 Fiore-lab 编写的文件（`k31-20261205-06c8d36c.files.tar.zst`）：推理引擎、Pendant 守护进程、OpenAI 兼容的 API
+软件包包含 Fiore-lab 编写的文件（`k31-20261205-cd2680c8.files.tar.zst`）：推理引擎、Pendant 守护进程、OpenAI 兼容的 API
 （前端）、面板（Expert Atlas）、启动器（launcher）、启动脚本和权重工具。软件包中的第三方部分只有面板的字体和结构化输出
 （默认关闭）的语法引擎 llguidance（MIT，`bin/libllguidance.so`，见“许可”）。安装时在 head 上组装镜像
-`k31:20261205-06c8d36c`；其下的运行时 k31-runtime:r3 在 head 上直接从各发布方的来源构建（NVIDIA 的 CUDA 基础镜像与 CUDA 软件源、
+`k31:20261205-cd2680c8`；其下的运行时 k31-runtime:r3 在 head 上直接从各发布方的来源构建（NVIDIA 的 CUDA 基础镜像与 CUDA 软件源、
 Ubuntu、PyPI）。软件包中也不含权重，权重从 Hugging Face 下载。
 
 ## 新增内容（相对 20261202-dd20409f）
@@ -18,6 +18,9 @@ Ubuntu、PyPI）。软件包中也不含权重，权重从 Hugging Face 下载�
 - **12 台的精度提高了（3/4 bit 混合）。** 每个 expert 选择以 EXL3 3bit 或 MXFP4（原始模型的 4bit）读取。把最常用的 21 %
   （17,192 个）设为 MXFP4 后，与原始模型的 KL 从全部 EXL3 3bit 的 0.0286 降到 **0.0146**。以只改变计算顺序时的下限（约
   0.011）来看，量化带来的增加约有八成被挽回（作者的集群，在代码与运维类文本上测得）。
+  - **有效位数**：expert 存储的平均位数为 3.21（MXFP4 按 4、EXL3 3bit 按 3 计），但被选中次数最多的 expert 用 4bit，
+    所以实际被选中的 expert 的平均位数（有效位数，显示在面板中央）约为 3.5。被选中的 expert 约有一半是 4bit
+    （代码与运维类文本；日语小说上为 3.3–3.4）。
   - 作者的搭配、分配表和放置包含在软件包中，安装时放入根目录。切分好 2 个 expert 部件（EXL3 3bit 和 MXFP4）后即可直接选择。
   - 运行期间，可以在面板的 [ BITS ] 中根据使用次数重新选择哪些 expert 使用 MXFP4，并在不重启的情况下替换。
 - **放置**：以 Pendant 承担的计算比例为目标决定 expert 的放置，保存后可在启动时选择。作者实测 20–25 % 最快，软件包中的
@@ -53,6 +56,7 @@ Ubuntu、PyPI）。软件包中也不含权重，权重从 Hugging Face 下载�
 | expert | MXFP4（发布时原样） | 21 %（17,192 个，常用的 expert）为 MXFP4，其余为 EXL3 3bit | EXL3 3bit（[fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit)） |
 | expert 映射（map） | `standard-map.bin` | `pendant4-map.bin`（Pendant 接在 TP rank 2、5、6、7 上） | 同左 |
 | 下载 | 原模型 1.56 TB，DSpark 5 GB（+ 可选的 non-expert EXL3 5bit 34 GB） | 同左 + EXL3 3bit 的 expert 1.02 TB | 同左 |
+| expert 位数（存储平均 / 有效。MXFP4 按 4、EXL3 3bit 按 3 计） | 4 / 4 | 3.21 / 约 3.5 | 3 / 3 |
 | 与原模型的 KL（代码与运维类文本。仅改变计算顺序时的下限约为 0.011） | 即下限 | 0.0146 | 0.0286 |
 
 三种配置使用同一个镜像：区别只在于切分并在启动时选择的部件，因此一个集群可以同时保存这些部件，在面板上切换。
@@ -76,7 +80,7 @@ non-expert 可以用 BF16（发布时原样）或 EXL3 5bit（decode 约快 20 %
 
 ## 开始
 
-    v=20261205-06c8d36c; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
+    v=20261205-cd2680c8; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
     mkdir k31-$v && cd k31-$v && curl -fLO $u/SHA256SUMS
     awk '{print $2}' SHA256SUMS | while read -r f; do curl -fLO "$u/$f"; done
     sha256sum -c SHA256SUMS                                    # 全部 OK

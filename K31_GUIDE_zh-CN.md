@@ -60,7 +60,7 @@
 | `K31_GUIDE_ja.md` | 日文版指南（本指南的原文） |
 | `K31_GUIDE_en.md`、`K31_GUIDE_zh-CN.md` | 本指南的英文和简体中文翻译 |
 | `README.md`、`README.ja.md`、`README.zh-CN.md` | 入口页面（英文、日文、中文）。在 GitHub 上首先显示 |
-| `MANIFEST.json` | files 中的全部文件及其 sha256、配置格式的 Version、runtime |
+| `MANIFEST.json` | files 中的全部文件及其 sha256、配置格式的编号、runtime |
 | `standard-map.bin` | expert 的放置方案（映射（map），83 KB）。用于 8 台 Pendant。在 §6 中放到 `source/maps/` |
 | `pendant4-map.bin` | expert 的放置方案（映射，83 KB）。用于 4 台 Pendant（expert 为 3/4 bit 混合或 EXL3 3bit）。在 §6 中放到 `source/maps/` |
 | `LICENSE`、`NOTICE`、`THIRD_PARTY_NOTICES.md` | 许可证（§15） |
@@ -209,8 +209,9 @@ bootstrap 做的事情：
    同时用 sudo 在所有节点上放置 `/etc/tmpfiles.d/k31.conf`（每次 OS 启动时创建 `/run/k31` 的配置）。
 3. 创建启动器专用的 ssh 密钥，并在所有节点的 `~/.ssh/authorized_keys` 中添加 1 行（显示 `key added`，第 2 次起显示 `key kept`。
    添加之前的文件保留为 `authorized_keys.bak-<date>-pre-k31launcher`）。
-4. 创建 `<root>/conf/k31.conf`（启动配置）。`MIGRATED {"commented": {}, "set": {}, "already": 4}` 表示配置格式
-   已经是当前的 Version（4）（全新安装时会这样显示）。
+4. 创建 `<root>/conf/k31.conf`（启动配置）。`MIGRATED {"commented": {}, "set": {}, "already": 6}` 表示配置格式
+   已经是本 Version 的格式（格式编号 6）（全新安装时会这样显示）。这个编号不是 Version 的名称，
+   只在配置格式有变化的 Version 中增加。
 5. 在 head 上运行 registry（其镜像来自 Docker Hub），把镜像分发到所有节点并校验（`VERIFIED <Version> on every node (16)`）。分发的几分钟内
    输出会停住，结束后各节点的行会一起显示。
    如果镜像已经在所有节点上（如第 2 次运行），则不再分发，也不会显示这一行。

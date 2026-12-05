@@ -60,7 +60,7 @@ Package contents:
 | `K31_GUIDE_ja.md` | This guide, the original (Japanese) |
 | `K31_GUIDE_en.md`, `K31_GUIDE_zh-CN.md` | This guide in English and in Simplified Chinese (translations) |
 | `README.md`, `README.ja.md`, `README.zh-CN.md` | The front page (English, Japanese, Chinese), shown first on GitHub |
-| `MANIFEST.json` | Every file in the files with its sha256, the Version of the settings format, and the runtime |
+| `MANIFEST.json` | Every file in the files with its sha256, the number of the settings format, and the runtime |
 | `standard-map.bin` | The expert placement (map, 83 KB). For 8 Pendants. Put it in `source/maps/` in §6 |
 | `pendant4-map.bin` | The expert placement (map, 83 KB). For 4 Pendants (experts in 3/4-bit mixing or EXL3 3bit). Put it in `source/maps/` in §6 |
 | `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md` | Licenses (§15) |
@@ -210,8 +210,9 @@ What bootstrap does:
    At the same time, it uses sudo to put `/etc/tmpfiles.d/k31.conf` (a setting that creates `/run/k31` at every OS boot) on every node.
 3. Creates an ssh key for the launcher only, and adds one line to `~/.ssh/authorized_keys` on every node (`key added`; from the second time, `key kept`.
    The file as it was before the change is kept as `authorized_keys.bak-<date>-pre-k31launcher`).
-4. Creates `<root>/conf/k31.conf` (the launch settings). `MIGRATED {"commented": {}, "set": {}, "already": 4}` means that the settings format
-   is already the current Version (4) (a new install shows this).
+4. Creates `<root>/conf/k31.conf` (the launch settings). `MIGRATED {"commented": {}, "set": {}, "already": 6}` means that the settings format
+   is already this Version's (format number 6) (a new install shows this). The number is not the Version's name: it goes up
+   in a Version that changes the settings format.
 5. Runs the registry on the head (its image from Docker Hub), distributes the image to every node, and verifies it (`VERIFIED <Version> on every node (16)`). During the few minutes
    of distribution, the output stops; when it finishes, the lines for each node appear all at once.
    If the image is already on every node (for example, the second time), it does not distribute, and this line does not appear.
