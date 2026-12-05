@@ -59,6 +59,7 @@
 | `topology.example.yaml` | 拓扑的示例（节点名称和地址是虚构的）。请改写成自己集群的内容（§4） |
 | `K31_GUIDE_ja.md` | 日文版指南（本指南的原文） |
 | `K31_GUIDE_en.md`、`K31_GUIDE_zh-CN.md` | 本指南的英文和简体中文翻译 |
+| `K31_WEIGHTS_FORMAT_ja.md`（`K31_WEIGHTS_FORMAT_en.md`、`K31_WEIGHTS_FORMAT_zh-CN.md` 为英文和简体中文翻译） | 权重部件的格式。从源文件切分成部件的方法，映射、分配表、放置的格式，引擎检查的内容。用于不使用工具自行切分、校验时，或请 AI 协助时 |
 | `README.md`、`README.ja.md`、`README.zh-CN.md` | 入口页面（英文、日文、中文）。在 GitHub 上首先显示 |
 | `MANIFEST.json` | files 中的全部文件及其 sha256、配置格式的编号、runtime |
 | `standard-map.bin` | expert 的放置方案（映射（map），83 KB）。用于 8 台 Pendant。在 §6 中放到 `source/maps/` |
@@ -367,6 +368,8 @@ bootstrap 做的事情：
 
 切分得到的东西称为 **部件**。部件按种类分别制作，放在各节点的 `<root>/weights/parts/<part>/` 中。
 部件的记录（内容清单、各节点的状态）位于 head 的 `<root>/weights/catalog/`。
+部件文件的内容（张量的切分方法与排列、映射和分配表的格式、引擎在启动时检查的内容）写在
+`K31_WEIGHTS_FORMAT_zh-CN.md` 中。不使用工具自行切分时，或要适配工具不支持的配置时，请阅读该文档。
 
 | 部件 | 内容 | 放置的节点 | 1 台的大小 |
 |---|---|---|---|
@@ -377,7 +380,8 @@ bootstrap 做的事情：
 | `experts-<format>-<assignment id>` | expert（TP 的部分和各 Pendant 的部分）及映射 | 8 台 TP，以及映射所用的 Pendant | TP 78 GB，Pendant 103 GB |
 
 - `base` 始终需要（因为 EXL3 是在 BF16 的基础上替换其中一部分来读取的）。
-- expert 部件名称中的“分配 ID”（assignment id）是映射内容（哪个 expert 放在哪里）的 sha256 的前 8 位。
+- expert 部件名称中的“分配 ID”（assignment id）是映射中 Pendant 的数量以及“哪个 expert 放在哪里”的表的 sha256 的前 8 位
+  （不包含 Pendant 所连的 rank。`K31_WEIGHTS_FORMAT_zh-CN.md` §5）。
   standard-map 的分配 ID 是 `58d9739e`，部件名称为 `experts-mxfp4-58d9739e`。`pendant4-map.bin` 的分配 ID 是 `957a2cfd`，
   部件名称为 `experts-exl3-3-957a2cfd`。
 - 部件与制作时的拓扑（TP 的 rank 顺序、哪台 Pendant 连在哪台 TP 上）绑定。
@@ -403,8 +407,8 @@ bootstrap 做的事情：
 启动时，按照**分配表**，每个 expert 只读取其中一种。
 
 - 以 MXFP4 读取的占全部的 21 %（17,192 个），其余以 EXL3 3bit 读取。
-- 改为 MXFP4 的 expert 从常用的开始选。改为 MXFP4 会增加内存占用：TP 每台最多增加 8.7 GB，Pendant 每台最多增加 3 GB。
-  在这个范围内能容纳多少就选多少。
+- 改为 MXFP4 的 expert 从常用的开始选。使用随附的分配表时，改为 MXFP4 会使 TP 每台增加约 9.1 GB、Pendant 每台增加约 3.1 GB
+  内存（用工具重新选择时，默认上限为 TP 8.7 GB、Pendant 3.0 GB）。
 
 这里用到 3 个术语。
 
@@ -440,7 +444,7 @@ bootstrap 做的事情：
 
 - 1 步的时间（上下文 16K，1 / 2 / 4 / 8 行）：60.55 / 71.75 / 92.2 / 121.65 ms。
 - prefill（32K）：925〜941 tok/s。
-- 较长的 decode（上下文 32K，输出 4,096）：40.3 ms/token（24.8 tok/s）。
+- 较长的 decode（上下文 32K，输出 4,096。让模型读日语小说《心》并用日语论述）：40.3 ms/token（24.8 tok/s）。
 - 启动后的空闲内存：TP 4.6〜5.1 GB，Pendant 5.1〜5.6 GB。
 
 ### 切分之后
@@ -570,15 +574,258 @@ engine、drafter、front、smoke。DSpark 阶段有时在 Weights 阶段中就�
 
 ## 10. 使用（API）
 
-这是与 OpenAI 兼容的 API。
+这是与 OpenAI 兼容的 API。请求发送到 head 的 8131 端口（前端）。
 
     curl http://<head>:8131/v1/chat/completions -H 'Content-Type: application/json' \
       -d '{"model": "kimi-k3.1-pro", "stream": true, "messages": [{"role": "user", "content": "こんにちは"}]}'
 
 - 模型名称是设置中的“Model name”（模型名称）（默认 `kimi-k3.1-pro`）。可以用 `curl http://<head>:8131/v1/models` 确认。
+  请求中的 `model` 不会被读取，所以任何名称都能通过。
 - 回答之前会先输出思考（reasoning）（`reasoning_content`）。包括思考在内，到出现第一个回答可能需要几十秒，
   因此建议使用 `"stream": true`。思考的上限等可以在“Inference”页面的 [ REASONING CONTROL ] 中修改。
-- 速度参考（作者的集群）：长 prompt 的读入约 1,000 tok/s（40K token），1 路生成约 28〜30 tok/s。
+- 速度参考（作者的集群，12 台的 3/4 bit 混合）：长 prompt 的读入约 930 tok/s（32K），1 路生成约 25〜35 tok/s
+  （用于编程时的参考）。生成速度因文本而异，DSpark 或复制草稿越容易猜中的文本越快（§14）。
+  思考多时接近 25，把前面出现过的代码原样写出的编辑多时更快。实测示例：
+  - 让模型读日语小说（《心》）并用日语论述：约 23〜25 tok/s（§7）
+  - 让模型读 Python 代码（2.1〜2.7 万 token）并用日语说明：思考约 25 tok/s，回答约 31 tok/s（整个请求约 26 tok/s）
+  - 改写代码或文档（把前面出现过的文本几乎原样写出）：约 55〜58 tok/s
+- 没有身份验证。请只在可信的局域网（LAN）内使用。
+
+### 前端的路径
+
+| 路径 | 内容 |
+|---|---|
+| `POST /v1/chat/completions` | 推理（stream 与非 stream）。推理的路径只有这一个（没有 `/v1/completions`、`/v1/responses`、`/v1/embeddings`） |
+| `GET /v1/models` | 模型名称和上下文长度（`max_model_len`） |
+| `GET /health` | 与引擎连接正常时返回 200，否则返回 503。`structured` 中是结构化输出的状态 |
+| `POST /v1/tokenize` | 计算 token 数。请求体为 `{"prompt": "…"}`，或带有 `messages` 的 chat 请求体（按与推理相同的方式排列后计数）。返回 `count`、`max_model_len`、`tokens` |
+| `GET /metrics` | Prometheus 格式（名称与 vLLM 相同。如 `vllm:num_requests_running`） |
+
+### 请求中可以写的内容
+
+| 字段 | 含义 |
+|---|---|
+| `messages` | 必填。role 有 `system`、`user`、`assistant`、`tool` 这 4 种（`developer` 返回 400。请用 `system` 发送） |
+| `stream` | 用 SSE 逐步返回 |
+| `stream_options.include_usage` | 在最后追加一个只含 `usage` 的 chunk |
+| `max_tokens` / `max_completion_tokens` | 思考与回答合计的上限（两者都有时使用 `max_completion_tokens`）。省略时取“Engine settings”中的默认值（196,608）与上下文剩余量中较小的一个。与 prompt 合计超过上下文时返回 400（code `context_length_exceeded`） |
+| `temperature`、`top_p` | 默认 1.0、0.95 |
+| `top_k`、`min_p` | 含义与 vLLM 相同。默认为 0（不使用） |
+| `seed` | 整数。省略时每次随机（与其他请求同时运行时，即使 seed 相同，回答也可能不同） |
+| `stop` | 字符串或字符串数组。只作用于回答（`content`），不作用于思考和工具的参数 |
+| `n` | 只能为 1（其他值返回 400。`"n": null` 也返回 400） |
+| `reasoning_effort`（也可以写成 `chat_template_kwargs.reasoning_effort`） | 思考的强度。`none` 表示不思考。`low`、`minimal` → low，`medium`、`high` → high，`xhigh`、`max` → max（默认） |
+| `chat_template_kwargs.enable_thinking: false` | 不思考（`chat_template_kwargs.thinking: false` 也相同） |
+| `thinking_budget` | 仅对该请求生效的思考上限（token 数）。代替 [ REASONING CONTROL ] 的上限使用 |
+| `tools`、`tool_choice`、`parallel_tool_calls` | 工具调用（见下文“工具调用”） |
+| `response_format`、`guided_json`、`structured_outputs` | 结构化输出（见下文“结构化输出”） |
+
+`presence_penalty`、`frequency_penalty`、`repetition_penalty`、`logprobs`、`logit_bias`、`user` 等不会被读取（发送了也不会
+报错）。不能读取图片（图片部分只会变成 `<|kimi_image_placeholder|>` 这个字符串）。
+
+### 返回的格式
+
+非 stream 时的回答：
+
+    {"id": "chatcmpl-…", "object": "chat.completion", "created": …, "model": "kimi-k3.1-pro",
+     "choices": [{"index": 0, "finish_reason": "stop",
+                  "message": {"role": "assistant", "content": "…", "reasoning_content": "…", "tool_calls": […]}}],
+     "usage": {"prompt_tokens": …, "completion_tokens": …, "total_tokens": …,
+               "prompt_tokens_details": {"cached_tokens": …}, "completion_tokens_details": {"reasoning_tokens": …}}}
+
+- `content` 是回答。只有工具调用、没有文本时为 `null`。
+- `reasoning_content` 是思考（仅在有思考时出现）。
+- `finish_reason`：`stop`（回答结束，或遇到 `stop` 中的字符串）、`length`（`max_tokens` 或上下文用尽）、`tool_calls`（至少有 1 个
+  调用）。
+- `usage.completion_tokens` 是思考、回答以及 [ REASONING CONTROL ] 插入的文本的总和。`max_tokens` 计数的也是它。
+  `cached_tokens` 是从之前的对话中通过缓存复用的位置数。
+
+stream 时：
+
+- 首先是 `{"role": "assistant", "content": ""}`（回答以工具调用开头时为 `"content": null`），之后陆续发送 `reasoning_content` 和
+  `content` 的增量。
+- 如果 9 秒没有任何输出，会发送 SSE 注释 `: ping` 以保持连接（排队等待、读入长 prompt、模型正在写调用的期间）。
+- 工具调用在模型将其闭合时整体发送（先是带名称和空 `arguments` 的 chunk，接着是包含全部 `arguments` 的 chunk）。
+  参数不会逐步发送。
+- 最后是 `finish_reason` 的 chunk 和 `data: [DONE]`。没有 `include_usage` 时，finish 的 chunk 中带有 `usage`。
+  `include_usage: true` 时，finish 的 chunk 中不带，之后会发送一个只含 `"choices": []` 和 `usage` 的 chunk。
+- 中途失败时，会先发送一个带有 `error`、`finish_reason: "error"` 的 chunk，然后是 `data: [DONE]`。
+
+继续对话时，请把上一个回答的 `reasoning_content` 也放进 assistant 消息中发送（如果返回了
+`reasoning_details`，也一并发送）。Kimi K3.1-Pro 的对话格式在开启思考时也包含之前的思考。
+
+### 工具调用
+
+- `tools` 采用 OpenAI 的格式（`{"type": "function", "function": {"name": …, "description": …, "parameters": {JSON schema}}}`）。
+  该列表以 JSON 原样放入对话开头的 system 中，由模型读取。
+- 模型发起调用时，`tool_calls` 中会放入 `{"id": "call_…", "type": "function", "function": {"name": …, "arguments": "<JSON string>"}}`，
+  `finish_reason` 为 `tool_calls`。1 个回答中可能有多个调用（按书写的顺序）。调用之前，
+  `content` 中也可能有一段简短的文本。
+- 结果用 `{"role": "tool", "tool_call_id": "call_…", "content": "…"}` 返回。之前的 assistant 消息（包含 `tool_calls` 的那一条）
+  也要原样发送。工具的名称根据 `tool_call_id` 查找。
+
+`tool_choice` 的效果，取决于结构化输出（见下文）是开启还是关闭。
+
+| `tool_choice` | 结构化输出关闭（默认） | 结构化输出开启 |
+|---|---|---|
+| 省略、`"auto"` | 由模型决定 | 相同（不约束。如果设置了 `STRUCTURED_AUTO=1`，则在模型调用时约束其名称和参数） |
+| `"none"` | 告诉模型不要调用 | 相同（只是告诉模型） |
+| `"required"` | 告诉模型要调用（不保证一定调用） | 一定写出 1〜16 个调用（`parallel_tool_calls: false` 时为 1 个） |
+| `{"type": "function", "function": {"name": "X"}}` | 与 `"required"` 一样告诉模型（不使用名称） | 一定调用 X，且只调用 1 次 |
+
+- 结构化输出开启时，`tool_choice` 的格式不对、名称不在 `tools` 中、`tools` 为空却指定 `"required"`，都会返回 400
+  （错误信息中一定包含 `tool_choice` 这个词）。
+- “一定写出”“一定调用”的前提是结构化输出可用（`/health` 的 `structured.state` 为 `ready`）。在不可用期间，以及工具列表
+  无法生成语法时、在 system 消息中写入 `tools` 时（`{"role": "system", "tools": […]}`），不加约束地运行（只是对模型的指示）。
+- 受约束的调用（`"required"`、指定名称）的参数按 `parameters` 的 schema 约束。无法完全约束的部分会放宽。字符串参数
+  由模型写成不带引号的原始字符串，所以不遵守 `pattern`、`format`，只约束类型。语法库不接受的关键字也只约束类型；
+  `additionalProperties: true` 和 root 的 `anyOf` 等，只约束调用的格式和工具的名称（参数的键不受限制）。如果 `parameters` 的 root 中没有 `additionalProperties`，
+  则视为只有所写键的封闭形式。
+  工具的 schema 不会导致 400。
+
+例（询问天气，再返回结果，共 2 次请求）：
+
+    curl -s http://<head>:8131/v1/chat/completions -H 'Content-Type: application/json' -d '{
+      "model": "kimi-k3.1-pro", "reasoning_effort": "low", "max_tokens": 4000,
+      "messages": [{"role": "user", "content": "长野的天气怎么样？"}],
+      "tools": [{"type": "function", "function": {"name": "get_weather", "description": "城市当前的天气",
+                 "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}]
+    }'
+    # → finish_reason "tool_calls"，tool_calls[0] = {"id": "call_abc…", "type": "function",
+    #     "function": {"name": "get_weather", "arguments": "{\"city\": \"长野\"}"}}
+
+    curl -s http://<head>:8131/v1/chat/completions -H 'Content-Type: application/json' -d '{
+      "model": "kimi-k3.1-pro", "reasoning_effort": "low", "max_tokens": 4000,
+      "messages": [
+        {"role": "user", "content": "长野的天气怎么样？"},
+        {"role": "assistant", "content": null, "reasoning_content": "<returned reasoning_content>",
+         "tool_calls": [{"id": "call_abc…", "type": "function", "function": {"name": "get_weather", "arguments": "{\"city\": \"长野\"}"}}]},
+        {"role": "tool", "tool_call_id": "call_abc…", "content": "{\"temp_c\": -3, \"sky\": \"snow\"}"}],
+      "tools": [ …same list… ]
+    }'
+
+### 结构化输出
+
+这是让回答符合 JSON schema 的功能。用语法库 llguidance（`bin/libllguidance.so`，1.9.1）把回答的 token 逐个
+限制在符合 schema 的范围内。
+
+**开启方法**：默认关闭。在“Engine settings”中打开“構造化出力”（结构化输出，`STRUCTURED`）后重新启动（用命令则是先
+`k31-launch set STRUCTURED=1`，再 `restart`）。`curl http://<head>:8131/health` 的 `structured.state` 为 `ready` 即可使用。
+
+**关闭时**：`response_format` 只会变成对模型的指示（“只用 JSON 回答”“符合这个 schema”之类的 system 文本），
+不保证会被遵守。`guided_json`、`structured_outputs` 不会被读取。这些都不会报错。
+
+**开启时接受的格式**：
+
+| 写法 | 约束方式 |
+|---|---|
+| `"response_format": {"type": "json_object"}` | 任意 JSON object |
+| `"response_format": {"type": "json_schema", "json_schema": {"schema": {…}}}` | 该 schema（`schema` 也可以是 JSON 字符串。不读取 `name`、`strict`、`description`，始终约束） |
+| `"guided_json": {…}`（vLLM 的格式） | 该 schema |
+| `"structured_outputs": {"json": {…}}` / `{"json_object": true}` | 该 schema / 任意 object |
+| `"response_format": {"type": "text"}` 或 `null` | 不约束 |
+
+同时有多个时，按 `response_format`、`guided_json`、`structured_outputs` 的顺序只使用其中 1 个。
+
+**组合使用**：
+
+| 请求 | 回答 |
+|---|---|
+| 只指定 JSON | `content` 中是符合 schema 的 JSON |
+| 指定 JSON + `tools`（`tool_choice` 省略或为 `auto`） | 符合 schema 的 JSON（没有调用）或调用（`content` 为空），二者之一 |
+| 指定 JSON + `tools` + `tool_choice: "none"` | 符合 schema 的 JSON |
+| `tool_choice: "required"` 或指定名称 | 按上文“工具调用”中的表 |
+| 指定 JSON + `"required"` 或指定名称 | `content` 为空，只有调用 |
+
+**与思考的关系**：不约束思考，只约束回答。由前端结束思考，从回答的第一个 token 开始约束。
+
+- 受约束的回答，其思考上限取 [ REASONING CONTROL ] 的上限（有 `thinking_budget` 时用它）与 `max_tokens − 547` 中较小的一个。
+  547 是为回答预留的部分（回答 256，等待换行 256，截断思考的文本和闭合标签 35）。
+- 如果 `max_tokens` 在 547 以下，该请求不思考，直接回答。
+- 如果在回答中途用尽 `max_tokens`，会返回 HTTP 200、`finish_reason: "length"`，`content` 是只写到一半的 JSON（作为 JSON
+  不完整）。请设置足够大的 `max_tokens`，能容纳思考部分和完整的 JSON。
+
+**关于返回的 JSON**：
+
+- 其中可能有换行和缩进。请不要作为字符串比较，而要作为 JSON 解析。
+- 有 `properties`、但既没有 `additionalProperties` 也没有 `patternProperties` 的 object，会变成只有所写键的封闭形式
+  （加上 `additionalProperties: false`。`allOf` 的分支除外）。不在 `required` 中的键可能会被省略。
+- 日文等字符不使用 `\u`，直接写出。
+
+**拒绝的主要内容**（400，`invalid_request_error`。完整内容见 `tools/k31_schema.py`）：
+
+- regex、choice、grammar 的约束（`guided_regex`、`guided_choice`、`guided_grammar`，以及 `structured_outputs` 中的 `regex`、`choice`、
+  `grammar`）。
+- `stop` 与 JSON 指定同时使用（因为会把 JSON 从中途截断）。
+- schema 的错误，以及不接受的写法：`nullable`（请写成 `"type": [..., "null"]`）、数组形式的 `items`（请写成 `prefixItems`）、
+  `additionalItems`、`#`、`#/$defs/<name>`、`#/definitions/<name>` 以外的 `$ref`、超过 2^53 的整数（边界、`const`、`enum`）、
+  NaN、Infinity、无法表示的 `multipleOf`、开放 object 的 `minProperties`、`maxProperties`、2020-12 和旧草案（draft-04/06/07、
+  2019-09）以外的 `$schema`、`x-guidance`。schema 某一部分的错误，会以 `<field>: <keyword> at <JSON Pointer>: <reason>` 的形式
+  指出哪里有问题。
+- 语法库不接受的：`uniqueItems`、`not`、`if`/`then`/`else`、`contains`、`dependentRequired`、
+  `unevaluatedProperties`、`$dynamicRef`、`propertyNames`（`true`、`{}`、`{"type": "string"}` 以外）、未知的 `format`、使用先行断言、后行断言、
+  反向引用的 `pattern`、分支有重叠的 `oneOf`（请使用 `anyOf`）。
+- 超过上限的：schema 64 KiB（去掉空白后的 JSON）、嵌套 32 层、`$ref` 的链 64 层、需要计数长度的字符串（`minLength`、
+  `maxLength`、需要计数的 `pattern`）合计 4,096 个字符、1 个 object 中可省略的 property 64 个（连同 `anyOf` 的分支合计 128 个）、1 处
+  `enum`、`const` 可选的值中，数组和 object 256 个。生成语法超过 1 秒的也会拒绝。
+
+**开启后的注意事项**：`response_format` 的格式不对、`tool_choice` 的值不对的请求，即使是不加约束的请求，也会返回 400（关闭时
+这些请求会不报错地直接通过）。
+
+**不可用期间**：即使开启了结构化输出，在 `/health` 的 `structured.state` 不是 `ready` 的期间（没有语法库、下文的“暂停”等），
+指定 JSON 会返回 400（`… structured output is not available on this server now …`），`"required"`、指定名称的调用不加约束地运行。刚启动后，在与引擎交接完词表之前（最多 15 秒，设置项 `STRUCTURED_WAIT_S`），请求会等待。
+
+**速度**（作者的集群）：
+
+- 不加约束的请求，开启和关闭时速度相同（每个 token 43.81 / 43.72 ms。《心》（夏目漱石）的 8K〜128K）。
+- 受约束的回答，rank 0 的 CPU 开销每步平均增加约 0.4 ms。含有 `pattern` 或需要计数超过 256 个字符长度的字符串的 schema，
+  在回答期间不使用 DSpark 的草稿，因此会变慢。
+- 新的语法生成后放入引擎的缓存（最多 64 个，合计 256 KiB）。生成期间其他请求也会停下（100 个工具的
+  列表需要 0.02 秒）。放不进缓存的大语法（例如 9,000 个工具的列表，约 390 KB），每次请求都会重新生成
+  （每次 0.17 秒）。
+- 44 项测试（逐个运行，以及把受约束和不受约束的请求混在一起 2〜4 路同时运行）全部通过。
+
+**失败时**：
+
+- 语法无法继续：400，code `structured_output_failed`（相同的请求会在相同的位置停止）。stream 时 HTTP 仍为 200，
+  会收到带有该 code 的 `error` 的 chunk。
+- 引擎的 1 步失败：500，或 stream 中的 `server_error`（重新发送有时能通过）。连续 3 次后，约束功能暂停 60 秒
+  （这期间与上文“不可用期间”相同）。
+
+例（用 schema 分类。思考较少，stream）：
+
+    curl -sN http://<head>:8131/v1/chat/completions -H 'Content-Type: application/json' -d '{
+      "model": "kimi-k3.1-pro", "stream": true, "reasoning_effort": "low", "max_tokens": 4000,
+      "messages": [{"role": "user", "content": "请对以下咨询进行分类：我想预订下周二的位子，2 个人。"}],
+      "response_format": {"type": "json_schema", "json_schema": {"name": "label", "schema": {
+        "type": "object",
+        "properties": {"label": {"enum": ["billing", "booking", "complaint", "other"]},
+                       "confidence": {"type": "number", "minimum": 0, "maximum": 1}},
+        "required": ["label", "confidence"]}}}
+    }'
+
+例（任意 JSON object 即可。不思考）：
+
+    curl -s http://<head>:8131/v1/chat/completions -H 'Content-Type: application/json' -d '{
+      "model": "kimi-k3.1-pro", "reasoning_effort": "none", "max_tokens": 400,
+      "messages": [{"role": "user", "content": "用包含名称、人口、特点的 JSON 介绍长野市"}],
+      "response_format": {"type": "json_object"}
+    }'
+
+例（必须调用某个工具 / 调用指定的工具 1 次。在上面天气示例的请求中，与 `tools` 并列，再加上下面的其中一个）：
+
+    "tool_choice": "required"
+    "tool_choice": {"type": "function", "function": {"name": "get_weather"}}
+
+### 容易出错的地方
+
+- 思考默认为最大。抽取、分类这类简短的任务，把 `reasoning_effort` 设为 `low` 或 `none` 会更快返回。
+- `max_tokens` 也计入思考。省略时会是很大的值（196,608 或上下文的剩余量）。
+- role 为 `developer` 时返回 400。请用 `system` 发送。
+- 工具的参数不会逐步发送。调用闭合时才整体发送。
+- 不受约束的调用因 `max_tokens` 被截断时，可能带着不完整的参数以 `finish_reason: "tool_calls"` 返回。请确认参数能否作为 JSON
+  解析。
+- 结构化输出保持关闭时，`response_format` 和 `tool_choice: "required"` 都只是“拜托”。一定要得到 JSON 时，请将其开启。
 
 ## 11. 日常操作
 
@@ -604,6 +851,7 @@ engine、drafter、front、smoke。DSpark 阶段有时在 Weights 阶段中就�
   次数之和以新名称保存到 `<root>/panel/usage/`（不会覆盖同名的文件）。
 - **结构化输出**（`response_format` 的 JSON schema、强制的工具调用）默认关闭。要使用时，在“Engine settings”中打开
   “構造化出力”（结构化输出，`STRUCTURED`）后重新启动（用命令则是先 `k31-launch set STRUCTURED=1`，再 `restart`）。
+  接受的格式和拒绝的内容见 §10“结构化输出”。
 - **删除部件**（面板上没有此功能。需先停止引擎）：`~/kimi31/bin/k31-weights remove <part> --confirm <part>`。
   当前启动设置正在使用的部件不能删除。删除的部件只是被移到各节点的 `~/trash/<date>/` 中，要腾出空间，需要删除那里的内容。
 
@@ -698,7 +946,7 @@ engine、drafter、front、smoke。DSpark 阶段有时在 Weights 阶段中就�
 | 部件（part） | 切分后放在各节点上的一组权重（`weights/parts/`） |
 | 权重组合（weight set） | 在启动页面中选择的部件组合。可以命名保存 |
 | 映射（map） | 规定哪些 expert 放在 TP 上、哪些放在哪台 Pendant 上的表 |
-| 分配 ID（assignment id） | 映射内容（哪个 expert 放在哪里）的 sha256 的前 8 位。包含在 expert 部件的名称中 |
+| 分配 ID（assignment id） | 映射中 Pendant 的数量以及“哪个 expert 放在哪里”的表的 sha256 的前 8 位。包含在 expert 部件的名称中 |
 | 3/4 bit 混合 | 在 12 台的配置中，对每个 expert 选择以 EXL3 3bit 还是 MXFP4（4bit）读取（§7） |
 | 搭配（combination） | 把同一映射的 EXL3 3bit 和 MXFP4 的 expert 部件放在一起并命名（`weights/combos/`） |
 | 分配表（allocation） | 在 3/4 bit 混合中，规定哪些 expert 以 MXFP4 读取的表（`weights/mixes/`）。即启动页面中的“Allocation”一行（与映射的“分配 ID”不是同一个东西） |

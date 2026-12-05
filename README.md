@@ -5,12 +5,12 @@
 Kimi K3.1-Pro (Moonshot AI: 92 layers, 896 experts a layer, 1.56 TB as released) on NVIDIA DGX Spark (GB10, 128 GB of
 unified memory each): **16 nodes** with the experts as released (MXFP4), or **12 nodes** with 4 Pendants. On 12 nodes,
 **3/4-bit mixing** is recommended: the most used experts are read in MXFP4, the rest in EXL3 3-bit (more accurate than
-all EXL3 3-bit: KL to the original model 0.0286 → 0.0146). Package **20261205-fa872365**.
+all EXL3 3-bit: KL to the original model 0.0286 → 0.0146). Package **20261206-21d1fa1d**.
 
-The package holds what Fiore-lab wrote (`k31-20261205-fa872365.files.tar.zst`): the engine, the Pendant daemon, the
+The package holds what Fiore-lab wrote (`k31-20261206-21d1fa1d.files.tar.zst`): the engine, the Pendant daemon, the
 OpenAI-compatible API (the front), the panel (Expert Atlas), the launcher, the start script and the weights tool. Its
 only third-party parts are the panel's font and llguidance (MIT, `bin/libllguidance.so`, the grammar engine of the
-structured output, which is off by default; see License). The install assembles the image `k31:20261205-fa872365` on your head
+structured output, which is off by default; see License). The install assembles the image `k31:20261206-21d1fa1d` on your head
 over the runtime k31-runtime:r3, which it builds there from its publishers' own sources: NVIDIA's CUDA base image and CUDA
 repository, Ubuntu and PyPI. The weights are not in the package either: they come from Hugging Face.
 
@@ -40,6 +40,11 @@ repository, Ubuntu and PyPI. The weights are not in the package either: they com
   the launch screen's combination, table and placement.
 - **Commands**: `k31-weights make … --map pendant4-map --format exl3-3+mxfp4` (both parts and their combination),
   `k31-launch choose --combo <combination> --placement <placement>`.
+- **Learning data**: a stop no longer saves the counts of use by itself. [ BITS ]' "Save learning data" saves them, and the launch
+  screen chooses the one a start reads.
+- **Documents**: the guide's §10 now describes the API in full (tool calls, the forms structured output accepts and refuses, curl
+  examples). A new document, "The format of the weight parts" (`K31_WEIGHTS_FORMAT_en.md`), describes how the source files are cut,
+  the maps, the forms of tables and placements, and what is checked at start, far enough to make parts without the tool.
 
 ## How it runs
 
@@ -91,7 +96,7 @@ DSpark on): prefill 925–941 tok/s at 32K, a longer decode 40.3 ms a token (24.
 
 ## Getting started
 
-    v=20261205-fa872365; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
+    v=20261206-21d1fa1d; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
     mkdir k31-$v && cd k31-$v && curl -fLO $u/SHA256SUMS
     awk '{print $2}' SHA256SUMS | while read -r f; do curl -fLO "$u/$f"; done
     sha256sum -c SHA256SUMS                                    # every file OK
@@ -115,8 +120,11 @@ Each step, the screens and the commands are in the guide.
 | | 日本語 | English | 简体中文 |
 |---|---|---|---|
 | The full guide: preparing, installing, the weights, cutting, starting, the API, troubles | [K31_GUIDE_ja.md](K31_GUIDE_ja.md) | [K31_GUIDE_en.md](K31_GUIDE_en.md) | [K31_GUIDE_zh-CN.md](K31_GUIDE_zh-CN.md) |
+| The format of the weight parts: how the original files are cut into parts, the formats of the maps, tables and placements, what the engine checks (for cutting or checking by hand, or with an AI, without the tool) | [K31_WEIGHTS_FORMAT_ja.md](K31_WEIGHTS_FORMAT_ja.md) | [K31_WEIGHTS_FORMAT_en.md](K31_WEIGHTS_FORMAT_en.md) | [K31_WEIGHTS_FORMAT_zh-CN.md](K31_WEIGHTS_FORMAT_zh-CN.md) |
 
-The Japanese guide is the original; the English and Chinese ones are its translations.
+The Japanese documents are the originals; the English and Chinese ones are their translations. The sources of the weights tool,
+the launcher and the front (Python and shell) are in the release's `k31-<Version>.files.tar.zst`, under `k31/tools/` (the
+engine and the Pendant daemon are binaries only).
 
 ## The weights
 

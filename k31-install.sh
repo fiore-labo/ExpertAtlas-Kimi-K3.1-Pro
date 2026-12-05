@@ -37,7 +37,8 @@
 #   export RELEASE DIR the package for another fleet: DIR/k31-<release>.files.tar.zst (/opt/k31 of the image: Fiore-lab's
 #                      files and bin/libllguidance.so (MIT, THIRD_PARTY_NOTICES.md); the receiver builds the runtime: assemble), k31-bootstrap.sh,
 #                      k31-install.sh, topology.example.yaml, README.md / README.ja.md / README.zh-CN.md,
-#                      K31_GUIDE_ja.md / _en.md / _zh-CN.md, standard-map.bin, pendant4-map.bin, LICENSE, NOTICE,
+#                      K31_GUIDE_ja.md / _en.md / _zh-CN.md, K31_WEIGHTS_FORMAT_ja.md / _en.md / _zh-CN.md,
+#                      standard-map.bin, pendant4-map.bin, LICENSE, NOTICE,
 #                      THIRD_PARTY_NOTICES.md, MANIFEST.json, SHA256SUMS
 #   export-weights DIR [--sources "NAME ..."]   the extra weights (default ne-exl3-v3 and standard-map, as
 #                      registered under source/) in DIR/k31-weights-extra-<date>/ with the model's LICENSE, README.md,
@@ -76,7 +77,7 @@ PIP_PINS_ALL="nvidia-nccl-cu13==2.30.7 transformers==5.15.1 tokenizers==0.22.2 t
  markdown-it-py==4.3.0 mdurl==0.1.2 shellingham==1.5.4 typing_extensions==4.16.0 typing-inspection==0.4.5 pydantic==2.14.4
  pydantic_core==2.50.5 annotated-types==0.8.0 annotated-doc==0.0.7"
 REG_IMAGE=registry:2.8.3
-TOOLS_LIST="k31_launcher.py k31_launch.py k31ctl.sh k31_openai.py k31_schema.py k31_llg.py k31_gram.py k31_panel.py k31_think.py k31_cores_live.py k31_mix.py k31_place.py k31_panel.html k31-install.sh k31-bootstrap.sh K31_GUIDE_ja.md K31_GUIDE_en.md K31_GUIDE_zh-CN.md README.md.in README.ja.md.in README.zh-CN.md.in topology.example.yaml LICENSE NOTICE THIRD_PARTY_NOTICES.md"
+TOOLS_LIST="k31_launcher.py k31_launch.py k31ctl.sh k31_openai.py k31_schema.py k31_llg.py k31_gram.py k31_panel.py k31_think.py k31_cores_live.py k31_mix.py k31_place.py k31_panel.html k31-install.sh k31-bootstrap.sh K31_GUIDE_ja.md K31_GUIDE_en.md K31_GUIDE_zh-CN.md K31_WEIGHTS_FORMAT_ja.md K31_WEIGHTS_FORMAT_en.md K31_WEIGHTS_FORMAT_zh-CN.md README.md.in README.ja.md.in README.zh-CN.md.in topology.example.yaml LICENSE NOTICE THIRD_PARTY_NOTICES.md"
 # the weights tool (tools/weights/: k31_weights.py, its receiver and the cutting tools; it makes parts)
 WEIGHTS_LIST="k31_weights.py k31_wrecv.py tp8_reslice.py tp8_reslice_ne_exl3.py tp8_dsa_indexer.py tp8_latup_all.py latup_bf16.py mx4_pack.py x3_pack.py"
 PKG_MAPS="standard-map pendant4-map"      # the maps shipped as <name>.bin with a release (export), each with its list in tools/weights/sources/
@@ -801,7 +802,7 @@ export_pkg() {
       | zstd -q -T0 -19 -o "$t" ) || { mkdir -p "$TRASH"; mv "$t" "$TRASH/" 2>/dev/null; die "export: the files"; }
   zstd -q -t "$t" || die "export: the files do not unpack"
   mv "$t" "$out/k31-$v.files.tar.zst"
-  for x in tools/k31-bootstrap.sh tools/k31-install.sh tools/K31_GUIDE_ja.md tools/K31_GUIDE_en.md tools/K31_GUIDE_zh-CN.md tools/topology.example.yaml tools/LICENSE tools/NOTICE tools/THIRD_PARTY_NOTICES.md MANIFEST.json; do      # the example: made-up names and addresses, never this fleet's
+  for x in tools/k31-bootstrap.sh tools/k31-install.sh tools/K31_GUIDE_ja.md tools/K31_GUIDE_en.md tools/K31_GUIDE_zh-CN.md tools/K31_WEIGHTS_FORMAT_ja.md tools/K31_WEIGHTS_FORMAT_en.md tools/K31_WEIGHTS_FORMAT_zh-CN.md tools/topology.example.yaml tools/LICENSE tools/NOTICE tools/THIRD_PARTY_NOTICES.md MANIFEST.json; do      # the example: made-up names and addresses, never this fleet's
     docker run --rm --log-driver none --entrypoint '' "k31:$v" cat /opt/k31/$x > "$out/$(basename $x)" && [ -s "$out/$(basename $x)" ] || die "export: $x"
   done
   chmod 0755 "$out/k31-bootstrap.sh" "$out/k31-install.sh"
@@ -830,7 +831,7 @@ export_pkg() {
     [ -s "$out/$t" ] && ! grep -q '@VERSION@\|@RUNTIME@' "$out/$t" || die "export: $t"
   done
   (cd "$out" && sha256sum "k31-$v.files.tar.zst" k31-bootstrap.sh k31-install.sh topology.example.yaml README.md README.ja.md README.zh-CN.md \
-    K31_GUIDE_ja.md K31_GUIDE_en.md K31_GUIDE_zh-CN.md MANIFEST.json \
+    K31_GUIDE_ja.md K31_GUIDE_en.md K31_GUIDE_zh-CN.md K31_WEIGHTS_FORMAT_ja.md K31_WEIGHTS_FORMAT_en.md K31_WEIGHTS_FORMAT_zh-CN.md MANIFEST.json \
     $(for m in $PKG_MAPS; do echo $m.bin; done) LICENSE NOTICE THIRD_PARTY_NOTICES.md > SHA256SUMS) || die "export: SHA256SUMS"
   history_add export "$v"
   say "EXPORTED $out: $(du -sh "$out" | cut -f1) ($(ls "$out" | tr '\n' ' '))"

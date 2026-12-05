@@ -5,12 +5,12 @@
 在 NVIDIA DGX Spark（GB10，每台 128 GB 统一内存）上运行 Kimi K3.1-Pro（Moonshot AI：92 层，每层 896 个 expert，发布时
 1.56 TB）的软件包。有两种配置：使用发布时原样（MXFP4）expert 的 **16 台**配置，以及使用 4 台 Pendant 的 **12 台**配置。
 12 台时推荐 **3/4 bit 混合**：常用的 expert 以 MXFP4 读取，其余以 EXL3 3bit 读取（比全部使用 EXL3 3bit 精度更高，与原始
-模型的 KL 从 0.0286 降到 0.0146）。软件包版本 **20261205-fa872365**。
+模型的 KL 从 0.0286 降到 0.0146）。软件包版本 **20261206-21d1fa1d**。
 
-软件包包含 Fiore-lab 编写的文件（`k31-20261205-fa872365.files.tar.zst`）：推理引擎、Pendant 守护进程、OpenAI 兼容的 API
+软件包包含 Fiore-lab 编写的文件（`k31-20261206-21d1fa1d.files.tar.zst`）：推理引擎、Pendant 守护进程、OpenAI 兼容的 API
 （前端）、面板（Expert Atlas）、启动器（launcher）、启动脚本和权重工具。软件包中的第三方部分只有面板的字体和结构化输出
 （默认关闭）的语法引擎 llguidance（MIT，`bin/libllguidance.so`，见“许可”）。安装时在 head 上组装镜像
-`k31:20261205-fa872365`；其下的运行时 k31-runtime:r3 在 head 上直接从各发布方的来源构建（NVIDIA 的 CUDA 基础镜像与 CUDA 软件源、
+`k31:20261206-21d1fa1d`；其下的运行时 k31-runtime:r3 在 head 上直接从各发布方的来源构建（NVIDIA 的 CUDA 基础镜像与 CUDA 软件源、
 Ubuntu、PyPI）。软件包中也不含权重，权重从 Hugging Face 下载。
 
 ## 新增内容（相对 20261202-dd20409f）
@@ -34,6 +34,9 @@ Ubuntu、PyPI）。软件包中也不含权重，权重从 Hugging Face 下载�
 - **面板**：KV POOL 的树状显示、expert 弧按比特着色、[ BITS ] 与 [ PLACEMENT ] 卡片、启动页面中的搭配、分配表和放置。
 - **命令**：`k31-weights make … --map pendant4-map --format exl3-3+mxfp4`（2 个部件及其搭配）、
   `k31-launch choose --combo <combination> --placement <placement>`。
+- **学习数据**：停止时不再自动保存使用次数。在 [ BITS ] 中用“Save learning data”保存，在启动页面选择启动时读取的一份。
+- **文档**：指南 §10 详细说明了 API（工具调用、结构化输出接受的形式与拒绝的内容、curl 示例）。新增文档“权重部件的格式”
+  （`K31_WEIGHTS_FORMAT_zh-CN.md`），说明源文件的切分方法、映射、分配表与放置的格式、启动时的检查与错误，详细到不用工具也能制作部件。
 
 ## 运行方式
 
@@ -80,7 +83,7 @@ non-expert 可以用 BF16（发布时原样）或 EXL3 5bit（decode 约快 20 %
 
 ## 开始
 
-    v=20261205-fa872365; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
+    v=20261206-21d1fa1d; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
     mkdir k31-$v && cd k31-$v && curl -fLO $u/SHA256SUMS
     awk '{print $2}' SHA256SUMS | while read -r f; do curl -fLO "$u/$f"; done
     sha256sum -c SHA256SUMS                                    # 全部 OK
@@ -102,8 +105,10 @@ non-expert 可以用 BF16（发布时原样）或 EXL3 5bit（decode 约快 20 %
 | | 日本語 | English | 简体中文 |
 |---|---|---|---|
 | 完整指南：准备、安装、权重、切分、启动、API、故障排除 | [K31_GUIDE_ja.md](K31_GUIDE_ja.md) | [K31_GUIDE_en.md](K31_GUIDE_en.md) | [K31_GUIDE_zh-CN.md](K31_GUIDE_zh-CN.md) |
+| 权重部件的格式：如何把原始文件切成部件，映射、分配表、放置的格式，引擎检查的内容（不用工具、手工或借助 AI 切分或核对时） | [K31_WEIGHTS_FORMAT_ja.md](K31_WEIGHTS_FORMAT_ja.md) | [K31_WEIGHTS_FORMAT_en.md](K31_WEIGHTS_FORMAT_en.md) | [K31_WEIGHTS_FORMAT_zh-CN.md](K31_WEIGHTS_FORMAT_zh-CN.md) |
 
-日文指南为原文，英文和中文是其翻译。
+日文文档为原文，英文和中文是其翻译。权重工具、启动器和前端的源代码（Python 和 shell）在发布的
+`k31-<Version>.files.tar.zst` 中的 `k31/tools/` 下（引擎和 Pendant 守护进程只有二进制）。
 
 ## 权重
 
