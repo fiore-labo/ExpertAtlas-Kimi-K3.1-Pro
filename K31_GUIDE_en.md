@@ -210,8 +210,8 @@ What bootstrap does:
    At the same time, it uses sudo to put `/etc/tmpfiles.d/k31.conf` (a setting that creates `/run/k31` at every OS boot) on every node.
 3. Creates an ssh key for the launcher only, and adds one line to `~/.ssh/authorized_keys` on every node (`key added`; from the second time, `key kept`.
    The file as it was before the change is kept as `authorized_keys.bak-<date>-pre-k31launcher`).
-4. Creates `<root>/conf/k31.conf` (the launch settings). `MIGRATED {"commented": {}, "set": {}, "already": 6}` means that the settings format
-   is already this Version's (format number 6) (a new install shows this). The number is not the Version's name: it goes up
+4. Creates `<root>/conf/k31.conf` (the launch settings). `MIGRATED {"commented": {}, "set": {}, "already": 7}` means that the settings format
+   is already this Version's (format number 7) (a new install shows this). The number is not the Version's name: it goes up
    in a Version that changes the settings format.
 5. Runs the registry on the head (its image from Docker Hub), distributes the image to every node, and verifies it (`VERIFIED <Version> on every node (16)`). During the few minutes
    of distribution, the output stops; when it finishes, the lines for each node appear all at once.
@@ -425,7 +425,7 @@ are put there (files already in the root are not overwritten).
 | Table `mix-17192-3805ab5f` | The table used with the placement `place-p4-25` |
 | Table `mix-17192-01e21cb9` (set A) | Chosen by the size of each expert's error. The KL below was measured with it |
 | Placement `place-p4-25` (coding default) | A placement that gives the Pendants about 25 % of the computation. In the maker's measurements, 20–25 % is the fastest |
-| Counts `seed-ops8` | How many times each expert was used, from which the tables above were chosen. Counts only; it holds no text |
+| Counts `seed-ops8` | How many times each expert was used, from which the tables above were chosen. Counts only; it holds no text. The default learning data a start reads |
 
 - The part names are decided by the map. Made with the same map, they have the same names on any fleet. Once the two parts exist (§8),
   this combination can be used as it is.
@@ -600,7 +600,12 @@ It is an OpenAI-compatible API.
 - **Choose the 3/4-bit table again** (12-node mixing): [ BITS ] in the panel counts how many times each expert has been used since the start.
   Pressing "Expert optimization" (エキスパート最適化) makes a table that puts the experts most used by those counts in MXFP4, and swaps it in while running
   (it only swaps 3bit and 4bit within the same node, so no restart is needed; it cannot be pressed during inference). If you like the result, keep it under
-  a name with "Save" (保存), and you can choose it from the next start. The counts are saved in `<root>/panel/usage/` when you stop.
+  a name with "Save" (保存), and you can choose it from the next start.
+- **Learning data** (how many times each expert was used): choose the one a start reads on the launch screen's "Learning data" (学習データ)
+  row, one or none (default `seed-ops8`; on the command line `k31-launch choose --learn <name>`). The ring's order (使用順) and "Expert
+  optimization" use the learning data read plus this run's counts. Nothing is saved when you stop. To keep them, "Save learning data"
+  (学習データ保存) in [ BITS ] saves the learning data read plus this run's counts under a new name in `<root>/panel/usage/` (a name already
+  there is not overwritten).
 - **Structured output** (JSON schemas in `response_format`, forced tool calls) is off by default. To use it, turn on "Structured output"
   (構造化出力; `STRUCTURED`) in Engine settings and restart (by command, `k31-launch set STRUCTURED=1`, then `restart`).
 - **Remove a part** (not in the panel; stop the engine first): `~/kimi31/bin/k31-weights remove <part> --confirm <part>`.
@@ -648,6 +653,7 @@ It is an OpenAI-compatible API.
 | `~/kimi31/bin/k31-launch parts` | Parts (verified or not) and saved weight sets |
 | `~/kimi31/bin/k31-launch choose --experts <part\|only> [--non-expert bf16\|exl3-5] [--head bf16\|exl3-6] [--dspark 1\|0]` | Choose the weights to use for start (same as "Weights" in [ LAUNCH ]. only means the verified expert part when there is exactly one. `--set <name>` chooses a saved set) |
 | `~/kimi31/bin/k31-launch choose --combo <combination> [--placement <placement>\|none] [--mix <table>]` | Choose 3/4-bit mixing (same as the combination, Placement and Allocation on the launch screen; with a placement, that placement's table) |
+| `~/kimi31/bin/k31-launch choose --learn <learning data\|none>` | Choose the learning data a start reads (same as "Learning data" on the launch screen; none: none) |
 | `~/kimi31/bin/k31-launch save <name>` | Save the current choice as a weight set (same as "Save as") |
 | `~/kimi31/bin/k31-launch get [key …]`, `set key=value …` | View or change settings (the same checks as the Engine settings screen. Example: `set DCP=2`) |
 | `~/kimi31/bin/k31-launch start [--check]` | Start, follow the stages, and wait until "Running" (no two-press step. `--check` runs the health check right after. If you stop watching with Ctrl-C, the start continues) |
@@ -701,6 +707,7 @@ It is an OpenAI-compatible API.
 | Combination | The EXL3 3bit and MXFP4 expert parts of the same map, given a name (`weights/combos/`) |
 | Table | In 3/4-bit mixing, the table of which experts are read in MXFP4 (`weights/mixes/`). The "Allocation" (割り当て) row on the launch screen (a different thing from the map's "assignment id") |
 | Placement | Which experts are computed on TP and which on a Pendant, moved from the map (`weights/placements/`). The "Placement" (配置) row on the launch screen |
+| Learning data | How many times each expert was used (`panel/usage/`). A start reads one; with this run's counts added it orders the ring and feeds "Expert optimization". Saved only by the panel's "Save learning data" |
 | Version | The name of the program package (the image `k31:<Version>`). It contains no weights |
 | DSpark | The small draft model. It speeds up generation with speculative decoding |
 | Weight cycle | One pass of the computation through the whole model (92 layers). In one cycle, the main model checks the current token and DSpark's draft (up to 7) together, and advances at once by as many tokens as were correct. The "Speculative decoding (DSpark)" items in Engine settings are written in terms of this word |

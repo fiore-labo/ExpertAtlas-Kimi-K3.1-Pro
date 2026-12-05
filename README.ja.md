@@ -5,12 +5,12 @@
 Kimi K3.1-Pro（Moonshot AI。92 層、各層 896 個の expert、公開時 1.56 TB）を NVIDIA DGX Spark（GB10、1 台 128 GB の
 統合メモリ）で動かす一式です。expert を公開時のまま（MXFP4）使う **16 台**の構成と、Pendant を 4 台にした **12 台**の構成が
 あります。12 台では、よく使われる expert を MXFP4 で、残りを EXL3 3bit で読む **3/4 bit の混成**を勧めます
-（全部を EXL3 3bit で読むより精度が高く、元のモデルとの KL は 0.0286 → 0.0146）。パッケージ **20261205-725ed16b**。
+（全部を EXL3 3bit で読むより精度が高く、元のモデルとの KL は 0.0286 → 0.0146）。パッケージ **20261205-fa872365**。
 
-一式に入っているのは、Fiore-lab が書いたものです（`k31-20261205-725ed16b.files.tar.zst`）。エンジン、Pendant のデーモン、
+一式に入っているのは、Fiore-lab が書いたものです（`k31-20261205-fa872365.files.tar.zst`）。エンジン、Pendant のデーモン、
 OpenAI 互換の API（窓口）、パネル（Expert Atlas）、ランチャー、起動スクリプト、ウェイトの道具です。第三者のものは、
 パネルのフォントと、構造化出力（既定でオフ）の文法エンジン llguidance（MIT、`bin/libllguidance.so`）だけです
-（「ライセンス」の節）。インストールのときに、head でイメージ `k31:20261205-725ed16b` を組み立てます。その下の runtime
+（「ライセンス」の節）。インストールのときに、head でイメージ `k31:20261205-fa872365` を組み立てます。その下の runtime
 k31-runtime:r3 は、配布元から直接取って head で作ります（NVIDIA の CUDA のベースイメージと CUDA のリポジトリ、Ubuntu、PyPI）。
 ウェイトも一式に入っていません。Hugging Face から落とします。
 
@@ -85,7 +85,7 @@ k31-runtime:r3 は、配布元から直接取って head で作ります（NVIDI
 
 ## 始め方
 
-    v=20261205-725ed16b; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
+    v=20261205-fa872365; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
     mkdir k31-$v && cd k31-$v && curl -fLO $u/SHA256SUMS
     awk '{print $2}' SHA256SUMS | while read -r f; do curl -fLO "$u/$f"; done
     sha256sum -c SHA256SUMS                                    # 全部 OK

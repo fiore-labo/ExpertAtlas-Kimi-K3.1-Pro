@@ -209,8 +209,8 @@ bootstrap 做的事情：
    同时用 sudo 在所有节点上放置 `/etc/tmpfiles.d/k31.conf`（每次 OS 启动时创建 `/run/k31` 的配置）。
 3. 创建启动器专用的 ssh 密钥，并在所有节点的 `~/.ssh/authorized_keys` 中添加 1 行（显示 `key added`，第 2 次起显示 `key kept`。
    添加之前的文件保留为 `authorized_keys.bak-<date>-pre-k31launcher`）。
-4. 创建 `<root>/conf/k31.conf`（启动配置）。`MIGRATED {"commented": {}, "set": {}, "already": 6}` 表示配置格式
-   已经是本 Version 的格式（格式编号 6）（全新安装时会这样显示）。这个编号不是 Version 的名称，
+4. 创建 `<root>/conf/k31.conf`（启动配置）。`MIGRATED {"commented": {}, "set": {}, "already": 7}` 表示配置格式
+   已经是本 Version 的格式（格式编号 7）（全新安装时会这样显示）。这个编号不是 Version 的名称，
    只在配置格式有变化的 Version 中增加。
 5. 在 head 上运行 registry（其镜像来自 Docker Hub），把镜像分发到所有节点并校验（`VERIFIED <Version> on every node (16)`）。分发的几分钟内
    输出会停住，结束后各节点的行会一起显示。
@@ -424,7 +424,7 @@ bootstrap 做的事情：
 | 分配表 `mix-17192-3805ab5f` | 放置 `place-p4-25` 所用的分配表 |
 | 分配表 `mix-17192-01e21cb9`（set A） | 按各 expert 误差的大小选出的分配表。下面的 KL 是用它测得的 |
 | 放置 `place-p4-25`（coding default） | 让 Pendant 承担约 25 % 计算的放置。在作者的实测中，20〜25 % 最快 |
-| 次数 `seed-ops8` | 选出上述分配表所用的、各 expert 的使用次数。只有次数，不含文本 |
+| 次数 `seed-ops8` | 选出上述分配表所用的、各 expert 的使用次数。只有次数，不含文本。启动时读取的学习数据的默认值 |
 
 - 部件的名称由映射决定。只要用同一映射制作，在任何集群上名称都相同。2 个部件制作完成后（§8），
   即可直接使用这个搭配。
@@ -597,7 +597,11 @@ engine、drafter、front、smoke。DSpark 阶段有时在 Weights 阶段中就�
 - **重新选择 3/4 bit 的分配表**（12 台混合）：面板的 [ BITS ] 会统计启动以来各 expert 的使用次数。
   点击“Expert optimization”（expert 优化）后，会根据这些次数生成把常用 expert 设为 MXFP4 的分配表，并在运行中替换
   （只是在同一台节点内互换 3bit 和 4bit，不需要重新启动。推理进行中无法点击）。满意的话，用“Save”（保存）
-  命名保存，下次启动时即可选择。次数会在停止时保存到 `<root>/panel/usage/`。
+  命名保存，下次启动时即可选择。
+- **学习数据**（各 expert 的使用次数）：在启动页面的“Learning data”（学習データ）一行中选择启动时读取的一个（也可以不选。
+  默认 `seed-ops8`；命令为 `k31-launch choose --learn <名称>`）。圆环的排列（使用顺序）和“Expert optimization”使用读取的学习数据
+  加上本次的次数。停止时不会保存。要保留时，用 [ BITS ] 的“Save learning data”（学習データ保存），把读取的学习数据与本次的
+  次数之和以新名称保存到 `<root>/panel/usage/`（不会覆盖同名的文件）。
 - **结构化输出**（`response_format` 的 JSON schema、强制的工具调用）默认关闭。要使用时，在“Engine settings”中打开
   “構造化出力”（结构化输出，`STRUCTURED`）后重新启动（用命令则是先 `k31-launch set STRUCTURED=1`，再 `restart`）。
 - **删除部件**（面板上没有此功能。需先停止引擎）：`~/kimi31/bin/k31-weights remove <part> --confirm <part>`。
@@ -645,6 +649,7 @@ engine、drafter、front、smoke。DSpark 阶段有时在 Weights 阶段中就�
 | `~/kimi31/bin/k31-launch parts` | 部件（是否已校验）以及已保存的权重组合 |
 | `~/kimi31/bin/k31-launch choose --experts <part\|only> [--non-expert bf16\|exl3-5] [--head bf16\|exl3-6] [--dspark 1\|0]` | 选择启动使用的权重（与 [ LAUNCH ] 的“Weights”相同。only 表示：已校验的 expert 部件只有 1 个时就用它。`--set <name>` 表示使用已保存的组合） |
 | `~/kimi31/bin/k31-launch choose --combo <combination> [--placement <placement>\|none] [--mix <allocation>]` | 选择 3/4 bit 混合（与启动页面中的搭配、放置、分配表相同。加上放置时，使用该放置的分配表） |
+| `~/kimi31/bin/k31-launch choose --learn <learning data\|none>` | 选择启动时读取的学习数据（与启动页面的“Learning data”相同。none 为不读取） |
 | `~/kimi31/bin/k31-launch save <name>` | 把当前的选择保存为权重组合（与“Save as”相同） |
 | `~/kimi31/bin/k31-launch get [key …]`、`set key=value …` | 查看、修改设置（与“Engine settings”页面执行相同的检查。例 `set DCP=2`） |
 | `~/kimi31/bin/k31-launch start [--check]` | 启动，并逐个阶段跟踪，直到“Running”（不需要按 2 次。加 `--check` 会接着执行正常性检查。用 Ctrl-C 停止查看后，启动仍会继续） |
@@ -698,6 +703,7 @@ engine、drafter、front、smoke。DSpark 阶段有时在 Weights 阶段中就�
 | 搭配（combination） | 把同一映射的 EXL3 3bit 和 MXFP4 的 expert 部件放在一起并命名（`weights/combos/`） |
 | 分配表（allocation） | 在 3/4 bit 混合中，规定哪些 expert 以 MXFP4 读取的表（`weights/mixes/`）。即启动页面中的“Allocation”一行（与映射的“分配 ID”不是同一个东西） |
 | 放置（placement） | 在映射的基础上，改动各 expert 在 TP 还是 Pendant 上计算的方案（`weights/placements/`）。即启动页面中的“Placement”一行 |
+| 学习数据（learning data） | 各 expert 的使用次数（`panel/usage/`）。启动时读取一个，加上本次的次数，用于圆环的排列和“Expert optimization”。只通过面板的“Save learning data”保存 |
 | Version | 程序整体（镜像 `k31:<Version>`）的名称。不包含权重 |
 | DSpark | 小型草稿模型。通过投机解码（speculative decoding）加快生成 |
 | 权重周期（weight cycle） | 把整个模型（92 层）完整计算 1 遍。主模型在 1 个周期内，把当前 token 和 DSpark 的草稿（最多 7 个）一起验证，猜对多少就一次前进多少。“Engine settings”中“Speculative decoding (DSpark)”的各项设置使用这个术语 |
