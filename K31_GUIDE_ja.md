@@ -57,6 +57,7 @@ Pendant を 4 台にした **12 台の構成**では、expert を EXL3 3bit と 
 | `topology.example.yaml` | トポロジーの見本（台の名前とアドレスは架空のもの）。自分の艦隊用に書き直す（§4） |
 | `K31_GUIDE_ja.md` | この手引き（元の日本語） |
 | `K31_GUIDE_en.md`、`K31_GUIDE_zh-CN.md` | この手引きの英語と中国語（簡体字）の訳 |
+| `K31_WEIGHTS_FORMAT_ja.md`（`_en.md`、`_zh-CN.md` は訳） | ウェイトの部品の形式。元のファイルから部品への切り方、マップ・割り当て・配置の形、エンジンが確かめること。道具を使わずに切る・確かめるとき、AI に手伝ってもらうときに |
 | `README.md`、`README.ja.md`、`README.zh-CN.md` | 入口のページ（英語・日本語・中国語）。GitHub で最初に出る |
 | `MANIFEST.json` | files の中の全ファイルと sha256、設定の形式の番号、runtime |
 | `standard-map.bin` | expert の置き方（マップ、83 KB）。Pendant 8 台用。§6 で `source/maps/` に置く |
@@ -363,6 +364,8 @@ ERROR がこの 2 つだけなら成功です。ほかの ERROR は、そこに�
 
 切り分けたものを **部品** と呼びます。部品は種類ごとに作り、各台の `<置き場>/weights/parts/<部品>/` に置きます。
 部品の記録（中身の一覧、各台の状態）は head の `<置き場>/weights/catalog/` にあります。
+部品のファイルの中身（テンソルの切り方と並び、マップや割り当ての形、エンジンが起動のときに確かめること）は
+`K31_WEIGHTS_FORMAT_ja.md` にあります。道具を使わずに切るときや、道具が対応しない構成に合わせるときに読んでください。
 
 | 部品 | 中身 | 置く台 | 1 台の大きさ |
 |---|---|---|---|
@@ -373,7 +376,8 @@ ERROR がこの 2 つだけなら成功です。ほかの ERROR は、そこに�
 | `experts-<形式>-<割り当て ID>` | expert（TP の分と各 Pendant の分）とマップ | TP 8 台と、マップが使う Pendant | TP 78 GB、Pendant 103 GB |
 
 - `base` はいつも要ります（EXL3 は BF16 の上に一部を置き換えて読むため）。
-- expert の部品の名前の「割り当て ID」は、マップの中身（どの expert をどこに置くか）の sha256 の先頭 8 桁です。
+- expert の部品の名前の「割り当て ID」は、マップのうち Pendant の数と、どの expert をどこに置くかの表の sha256 の先頭 8 桁です
+  （Pendant をつなぐランクは入りません。`K31_WEIGHTS_FORMAT_ja.md` §5）。
   standard-map は `58d9739e` で、部品の名前は `experts-mxfp4-58d9739e` になります。`pendant4-map.bin` は `957a2cfd` で、
   `experts-exl3-3-957a2cfd` になります。
 - 部品は、作ったときのトポロジー（TP のランクの順番、どの Pendant がどの TP につながるか）に結びついています。
@@ -399,8 +403,8 @@ ERROR がこの 2 つだけなら成功です。ほかの ERROR は、そこに�
 起動のときは、**割り当て**の表に従って、expert ごとにどちらか一方を読みます。
 
 - MXFP4 で読むのは全体の 21 %（17,192 個）で、残りは EXL3 3bit で読みます。
-- MXFP4 にする expert は、よく使われるものから選びます。MXFP4 にすると、TP は 1 台 8.7 GB まで、Pendant は 1 台 3 GB まで
-  メモリが増えます。その範囲に収まるだけ選びます。
+- MXFP4 にする expert は、よく使われるものから選びます。同梱の割り当てでは、MXFP4 にした分だけ TP は 1 台約 9.1 GB、Pendant は
+  1 台約 3.1 GB メモリが増えます（道具で選び直すときの既定の上限は、TP 8.7 GB・Pendant 3.0 GB）。
 
 使うことばは 3 つです。
 
@@ -436,7 +440,7 @@ ERROR がこの 2 つだけなら成功です。ほかの ERROR は、そこに�
 
 - 1 ステップの時間（文脈 16K、1 / 2 / 4 / 8 行）: 60.55 / 71.75 / 92.2 / 121.65 ms。
 - prefill（32K）: 925〜941 tok/s。
-- 長めの decode（文脈 32K、出力 4,096）: 40.3 ms/トークン（24.8 tok/s）。
+- 長めの decode（文脈 32K、出力 4,096。日本語の小説『こころ』を読ませて日本語で論じさせる問い）: 40.3 ms/トークン（24.8 tok/s）。
 - 起動後の空き: TP 4.6〜5.1 GB、Pendant 5.1〜5.6 GB。
 
 ### 切り分けたあと
@@ -566,15 +570,258 @@ engine、drafter、front、smoke。DSpark の段は、ウェイトの段の中�
 
 ## 10. 使う（API）
 
-OpenAI 互換の API です。
+OpenAI 互換の API です。head の 8131 番（窓口）に送ります。
 
     curl http://<head>:8131/v1/chat/completions -H 'Content-Type: application/json' \
       -d '{"model": "kimi-k3.1-pro", "stream": true, "messages": [{"role": "user", "content": "こんにちは"}]}'
 
 - モデル名は設定の「モデル名」（既定 `kimi-k3.1-pro`）。`curl http://<head>:8131/v1/models` で確かめられます。
+  要求の `model` は読んでいないので、どの名前でも通ります。
 - 答えの前に思考（reasoning）が出ます（`reasoning_content`）。思考を含めると最初の答えまで数十秒かかることがあるので、
   `"stream": true` を勧めます。思考の上限などは「推論」の画面の [ REASONING CONTROL ] で変えられます。
-- 速さの目安（作り手の艦隊）: 長い prompt の読み込み 約 1,000 tok/s（40K トークン）、生成 1 本 約 28〜30 tok/s。
+- 速さの目安（作り手の艦隊、12 台の 3/4 bit の混成）: 長い prompt の読み込み 約 930 tok/s（32K）、生成 1 本 約 25〜35 tok/s
+  （コーディングで使うときの目安）。生成の速さは文で変わり、DSpark やコピーの下書きが当たりやすい文ほど速くなります（§14）。
+  思考が多いと 25 寄り、前に出たコードをそのまま書く編集が多いと速くなります。測った例:
+  - 日本語の小説（『こころ』）を読ませて日本語で論じさせる: 約 23〜25 tok/s（§7）
+  - Python のコード（2.1〜2.7 万トークン）を読ませて日本語で説明させる: 思考 約 25 tok/s、答え 約 31 tok/s（要求の全体で約 26 tok/s）
+  - コードや文書の書き直し（前に出た文をほぼそのまま書く）: 約 55〜58 tok/s
+- 認証はありません。信頼できる LAN の中だけで使ってください。
+
+### 窓口の道
+
+| 道 | 中身 |
+|---|---|
+| `POST /v1/chat/completions` | 推論（stream あり・なし）。推論の道はこれだけです（`/v1/completions`、`/v1/responses`、`/v1/embeddings` はありません） |
+| `GET /v1/models` | モデル名と文脈の長さ（`max_model_len`） |
+| `GET /health` | エンジンとつながっていれば 200、いなければ 503。`structured` に構造化出力の状態 |
+| `POST /v1/tokenize` | トークンを数える。`{"prompt": "…"}`、または `messages` を持つ chat の本文（推論と同じ形に並べて数える）。答えは `count`、`max_model_len`、`tokens` |
+| `GET /metrics` | Prometheus の形（vLLM と同じ名前。`vllm:num_requests_running` など） |
+
+### 要求に書けるもの
+
+| フィールド | 意味 |
+|---|---|
+| `messages` | 必須。role は `system`、`user`、`assistant`、`tool` の 4 つ（`developer` は 400。`system` で送る） |
+| `stream` | SSE で少しずつ返す |
+| `stream_options.include_usage` | 最後に `usage` だけの chunk を足す |
+| `max_tokens` / `max_completion_tokens` | 思考と答えを合わせた上限（両方あれば `max_completion_tokens`）。省くと「エンジン設定の既定（196,608）と文脈の残りの小さい方」。prompt と合わせて文脈を超えると 400（code `context_length_exceeded`） |
+| `temperature`、`top_p` | 既定 1.0、0.95 |
+| `top_k`、`min_p` | vLLM と同じ意味。既定は 0（使わない） |
+| `seed` | 整数。省くと毎回ランダム（ほかの要求と同時に走ると、同じ seed でも答えが変わることがある） |
+| `stop` | 文字列か、その配列。答え（`content`）にだけ効き、思考とツールの引数には効かない |
+| `n` | 1 だけ（ほかは 400。`"n": null` も 400） |
+| `reasoning_effort`（`chat_template_kwargs.reasoning_effort` も可） | 思考の強さ。`none` で思考なし。`low`・`minimal` → low、`medium`・`high` → high、`xhigh`・`max` → max（既定） |
+| `chat_template_kwargs.enable_thinking: false` | 思考なし（`chat_template_kwargs.thinking: false` も同じ） |
+| `thinking_budget` | この要求だけの思考の上限（トークン）。[ REASONING CONTROL ] の上限の代わりに使う |
+| `tools`、`tool_choice`、`parallel_tool_calls` | ツール呼び出し（下の「ツール呼び出し」） |
+| `response_format`、`guided_json`、`structured_outputs` | 構造化出力（下の「構造化出力」） |
+
+`presence_penalty`、`frequency_penalty`、`repetition_penalty`、`logprobs`、`logit_bias`、`user` などは読みません（送っても誤りには
+なりません）。画像は読めません（画像の部分は `<|kimi_image_placeholder|>` という文字列になるだけです）。
+
+### 返ってくる形
+
+stream なしの答え:
+
+    {"id": "chatcmpl-…", "object": "chat.completion", "created": …, "model": "kimi-k3.1-pro",
+     "choices": [{"index": 0, "finish_reason": "stop",
+                  "message": {"role": "assistant", "content": "…", "reasoning_content": "…", "tool_calls": […]}}],
+     "usage": {"prompt_tokens": …, "completion_tokens": …, "total_tokens": …,
+               "prompt_tokens_details": {"cached_tokens": …}, "completion_tokens_details": {"reasoning_tokens": …}}}
+
+- `content` は答え。ツール呼び出しだけで文がないときは `null`。
+- `reasoning_content` は思考（あるときだけ）。
+- `finish_reason`: `stop`（答えの終わり、`stop` の文字列）、`length`（`max_tokens` か文脈が尽きた）、`tool_calls`（呼び出しが 1 つでも
+  ある）。
+- `usage.completion_tokens` は、思考・答え・[ REASONING CONTROL ] が入れた文の全部です。`max_tokens` が数えるのもこれです。
+  `cached_tokens` は、前の会話からキャッシュで使い回した位置の数です。
+
+stream のとき:
+
+- 最初に `{"role": "assistant", "content": ""}`（答えがツール呼び出しで始まるときは `"content": null`）、そのあと `reasoning_content` と
+  `content` の差分が来ます。
+- 9 秒何も出ないと、つなぎを保つために SSE のコメント `: ping` を送ります（待ち行列、長い prompt の読み込み、呼び出しを書いている間）。
+- ツール呼び出しは、モデルが閉じたときに丸ごと来ます（名前と空の `arguments` の chunk、続いて `arguments` 全部の chunk）。
+  引数が少しずつ来ることはありません。
+- 最後に `finish_reason` の chunk、`data: [DONE]` です。`include_usage` がないときは、finish の chunk に `usage` が付きます。
+  `include_usage: true` のときは、finish の chunk には付かず、そのあとに `"choices": []` と `usage` だけの chunk が来ます。
+- 途中で失敗したときは、`error` を持ち `finish_reason: "error"` の chunk のあとに `data: [DONE]` が来ます。
+
+会話を続けるときは、前の答えの `reasoning_content` も assistant のメッセージに入れて送ってください（返ってきていれば
+`reasoning_details` も）。Kimi K3.1-Pro の会話の書式は、思考ありのとき前の思考も含みます。
+
+### ツール呼び出し
+
+- `tools` は OpenAI の形です（`{"type": "function", "function": {"name": …, "description": …, "parameters": {JSON スキーマ}}}`）。
+  一覧は会話の始めの system に JSON のまま入り、モデルが読みます。
+- モデルが呼ぶと、`tool_calls` に `{"id": "call_…", "type": "function", "function": {"name": …, "arguments": "<JSON の文字列>"}}` が
+  入り、`finish_reason` は `tool_calls` になります。1 つの答えに複数の呼び出しが入ることがあります（書かれた順）。呼び出しの前に
+  短い文が `content` に入ることもあります。
+- 結果は `{"role": "tool", "tool_call_id": "call_…", "content": "…"}` で返します。前の assistant のメッセージ（`tool_calls` を
+  含むもの）もそのまま送ります。ツールの名前は `tool_call_id` から引きます。
+
+`tool_choice` の効き方は、構造化出力（下）が入か切かで変わります。
+
+| `tool_choice` | 構造化出力が切（既定） | 構造化出力が入 |
+|---|---|---|
+| 省く・`"auto"` | モデルが決める | 同じ（縛らない。設定 `STRUCTURED_AUTO=1` なら、呼んだときの名前と引数を縛る） |
+| `"none"` | 呼ばないようにモデルに伝える | 同じ（伝えるだけ） |
+| `"required"` | 呼ぶようにモデルに伝える（必ず呼ぶとは限らない） | 1〜16 個の呼び出しを必ず書く（`parallel_tool_calls: false` なら 1 個） |
+| `{"type": "function", "function": {"name": "X"}}` | `"required"` と同じに伝える（名前は使わない） | X を 1 回だけ必ず呼ぶ |
+
+- 構造化出力が入のとき、`tool_choice` の形が違う、`tools` にない名前、`tools` が空なのに `"required"` は 400 です
+  （誤りの文は必ず `tool_choice` の語を含みます）。
+- 「必ず書く」「必ず呼ぶ」は、構造化出力が使える状態（`/health` の `structured.state` が `ready`）のときです。使えない間と、
+  文法を作れないツールの一覧、system のメッセージに `tools` を書いたとき（`{"role": "system", "tools": […]}`）は、縛らずに動きます（モデルへの指示だけ）。
+- 縛った呼び出し（`"required"`・名前）の引数は、`parameters` のスキーマに沿わせます。縛り切れないところは緩めます。文字列の引数は
+  モデルが引用符なしの生の文字列で書くので、`pattern`・`format` は守らず型だけです。文法のライブラリが受けない語も型だけ、
+  `additionalProperties: true` や root の `anyOf` などは、呼び出しの形とツールの名前だけを守ります（引数のキーは自由）。`parameters` の root に `additionalProperties` がなければ、
+  書いたキーだけの閉じた形とみなします。
+  ツールのスキーマが原因で 400 になることはありません。
+
+例（天気を聞いて、結果を返す 2 回の要求）:
+
+    curl -s http://<head>:8131/v1/chat/completions -H 'Content-Type: application/json' -d '{
+      "model": "kimi-k3.1-pro", "reasoning_effort": "low", "max_tokens": 4000,
+      "messages": [{"role": "user", "content": "長野の天気は？"}],
+      "tools": [{"type": "function", "function": {"name": "get_weather", "description": "都市の今の天気",
+                 "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}]
+    }'
+    # → finish_reason "tool_calls"、tool_calls[0] = {"id": "call_abc…", "type": "function",
+    #     "function": {"name": "get_weather", "arguments": "{\"city\": \"長野\"}"}}
+
+    curl -s http://<head>:8131/v1/chat/completions -H 'Content-Type: application/json' -d '{
+      "model": "kimi-k3.1-pro", "reasoning_effort": "low", "max_tokens": 4000,
+      "messages": [
+        {"role": "user", "content": "長野の天気は？"},
+        {"role": "assistant", "content": null, "reasoning_content": "<返ってきた reasoning_content>",
+         "tool_calls": [{"id": "call_abc…", "type": "function", "function": {"name": "get_weather", "arguments": "{\"city\": \"長野\"}"}}]},
+        {"role": "tool", "tool_call_id": "call_abc…", "content": "{\"temp_c\": -3, \"sky\": \"snow\"}"}],
+      "tools": [ …同じ一覧… ]
+    }'
+
+### 構造化出力
+
+答えを JSON スキーマに沿わせる機能です。文法のライブラリ llguidance（`bin/libllguidance.so`、1.9.1）で、答えのトークンを 1 つずつ
+スキーマに合うものだけに絞ります。
+
+**入れ方**: 既定は切です。エンジン設定の「構造化出力」（`STRUCTURED`）を入にして起動し直します（コマンドでは
+`k31-launch set STRUCTURED=1` のあと `restart`）。`curl http://<head>:8131/health` の `structured.state` が `ready` なら使えます。
+
+**切のとき**: `response_format` は、モデルへの指示（「JSON だけで答える」「このスキーマに合わせる」という system の文）になるだけで、
+守られる保証はありません。`guided_json`・`structured_outputs` は読みません。どれも誤りにはなりません。
+
+**入のとき、受け付ける形**:
+
+| 書き方 | 縛り方 |
+|---|---|
+| `"response_format": {"type": "json_object"}` | どんな JSON object でも |
+| `"response_format": {"type": "json_schema", "json_schema": {"schema": {…}}}` | そのスキーマ（`schema` は JSON の文字列でもよい。`name`・`strict`・`description` は読まず、いつも縛る） |
+| `"guided_json": {…}`（vLLM の形） | そのスキーマ |
+| `"structured_outputs": {"json": {…}}` / `{"json_object": true}` | そのスキーマ / どんな object でも |
+| `"response_format": {"type": "text"}` か `null` | 縛らない |
+
+複数あるときは `response_format`、`guided_json`、`structured_outputs` の順に 1 つだけを使います。
+
+**組み合わせ**:
+
+| 要求 | 答え |
+|---|---|
+| JSON の指定だけ | `content` にスキーマどおりの JSON |
+| JSON の指定 + `tools`（`tool_choice` は省くか `auto`） | スキーマどおりの JSON（呼び出しなし）か、呼び出し（`content` は空）のどちらか |
+| JSON の指定 + `tools` + `tool_choice: "none"` | スキーマどおりの JSON |
+| `tool_choice: "required"` か名前 | 上の「ツール呼び出し」の表のとおり |
+| JSON の指定 + `"required"` か名前 | `content` は空で、呼び出しだけ |
+
+**思考との関係**: 思考は縛りません。縛るのは答えだけです。窓口が思考を閉じ、答えの最初のトークンから縛ります。
+
+- 縛る答えの思考の上限は、[ REASONING CONTROL ] の上限（`thinking_budget` があればそれ）と、`max_tokens − 547` の小さい方です。
+  547 は答えのために残す分です（答え 256、改行を待つ 256、思考を切る文と閉じのタグ 35）。
+- `max_tokens` が 547 以下なら、その要求は思考なしで答えます。
+- 答えの途中で `max_tokens` が尽きると、HTTP 200、`finish_reason: "length"` で、`content` は途中までの JSON（JSON としては
+  不完全）です。思考の分と JSON の全部が入るだけの `max_tokens` を付けてください。
+
+**返る JSON について**:
+
+- 改行と字下げが入ることがあります。文字列として比べず、JSON として読んでください。
+- `properties` を持ち `additionalProperties` も `patternProperties` もない object は、書いたキーだけの閉じた形にします
+  （`additionalProperties: false` を足します。`allOf` の枝は除く）。`required` にないキーは省かれることがあります。
+- 日本語などは `\u` を使わず、そのまま書きます。
+
+**断る主なもの**（400、`invalid_request_error`。全部は `tools/k31_schema.py` にあります）:
+
+- regex・choice・grammar の縛り（`guided_regex`、`guided_choice`、`guided_grammar`、`structured_outputs` の `regex`・`choice`・
+  `grammar`）。
+- `stop` と JSON の指定の組み合わせ（JSON を途中で切るため）。
+- スキーマの誤りと、受けない書き方: `nullable`（`"type": [..., "null"]` と書く）、配列の `items`（`prefixItems` と書く）、
+  `additionalItems`、`#`・`#/$defs/<名前>`・`#/definitions/<名前>` 以外の `$ref`、2^53 を超える整数（境界・`const`・`enum`）、
+  NaN・Infinity、書けない `multipleOf`、開いた object の `minProperties`・`maxProperties`、2020-12 と古い草案（draft-04/06/07、
+  2019-09）以外の `$schema`、`x-guidance`。スキーマの節の誤りは `<フィールド>: <語> at <JSON Pointer>: <理由>` の形で、どこが悪いかを
+  示します。
+- 文法のライブラリが受けないもの: `uniqueItems`、`not`、`if`/`then`/`else`、`contains`、`dependentRequired`、
+  `unevaluatedProperties`、`$dynamicRef`、`propertyNames`（`true`・`{}`・`{"type": "string"}` 以外）、知らない `format`、先読み・後読み・
+  後方参照を使う `pattern`、枝が重なる `oneOf`（`anyOf` を使う）。
+- 大きすぎるもの: スキーマ 64 KiB（空白を除いた JSON）、入れ子 32 段、`$ref` の連なり 64 段、長さを数える文字列（`minLength`・
+  `maxLength`、数える `pattern`）が全部で 4,096 文字、1 つの object の省ける property 64 個（`anyOf` の枝を合わせて 128 個）、1 か所の
+  `enum`・`const` で選ぶ値のうち配列と object 256 個。文法を作るのに 1 秒を超えるものも断ります。
+
+**入にしたときの注意**: `response_format` の形が違う、`tool_choice` の値が違う要求は、縛らない要求でも 400 になります（切のときは
+何も言わずに通していたもの）。
+
+**使えない間**: 構造化出力を入にしても、`/health` の `structured.state` が `ready` でない間（文法のライブラリがない、下の「休み」など）は、
+JSON の指定は 400（`… structured output is not available on this server now …`）、`"required"`・名前の呼び出しは縛らずに動きます。起動の直後は、エンジンとの語彙の受け渡しが済むまで（最大 15 秒、設定 `STRUCTURED_WAIT_S`）要求が待ちます。
+
+**速さ**（作り手の艦隊）:
+
+- 縛らない要求は、入でも切でも同じです（1 トークン 43.81 / 43.72 ms。日本語の小説『こころ』の 8K〜128K）。
+- 縛る答えは、ランク 0 の CPU の手間が 1 ステップあたり平均約 0.4 ms 増えます。`pattern` や 256 文字を超えて長さを数える文字列が
+  あるスキーマは、答えの間 DSpark の下書きを使わないので遅くなります。
+- 新しい文法は、作ってエンジンのキャッシュ（64 個、合わせて 256 KiB まで）に置きます。作る間はほかの要求も止まります（ツール
+  100 個の一覧で 0.02 秒）。キャッシュに入らない大きな文法（たとえばツール 9,000 個の一覧、約 390 KB）は、要求のたびに作り直し
+  ます（1 回 0.17 秒）。
+- 試験 44 件（1 本ずつと、縛るもの・縛らないものを混ぜて 2〜4 本同時）は全部通りました。
+
+**失敗したとき**:
+
+- 文法が続けられなくなった: 400、code `structured_output_failed`（同じ要求は同じところで止まります）。stream では HTTP 200 のまま、
+  この code の `error` を持つ chunk が来ます。
+- エンジンの 1 ステップの失敗: 500 か stream の `server_error`（送り直せば通ることがあります）。3 回続くと 60 秒、縛る機能を休みます
+  （その間は上の「使えない間」と同じ）。
+
+例（スキーマで分類する。思考は少なめ、stream）:
+
+    curl -sN http://<head>:8131/v1/chat/completions -H 'Content-Type: application/json' -d '{
+      "model": "kimi-k3.1-pro", "stream": true, "reasoning_effort": "low", "max_tokens": 4000,
+      "messages": [{"role": "user", "content": "次の問い合わせを分類して: 来週の火曜に 2 名で予約したいです。"}],
+      "response_format": {"type": "json_schema", "json_schema": {"name": "label", "schema": {
+        "type": "object",
+        "properties": {"label": {"enum": ["billing", "booking", "complaint", "other"]},
+                       "confidence": {"type": "number", "minimum": 0, "maximum": 1}},
+        "required": ["label", "confidence"]}}}
+    }'
+
+例（どんな JSON object でもよい。思考なし）:
+
+    curl -s http://<head>:8131/v1/chat/completions -H 'Content-Type: application/json' -d '{
+      "model": "kimi-k3.1-pro", "reasoning_effort": "none", "max_tokens": 400,
+      "messages": [{"role": "user", "content": "長野市を、名前・人口・特徴の JSON で説明して"}],
+      "response_format": {"type": "json_object"}
+    }'
+
+例（必ずどれかのツールを呼ぶ / 決めたツールを 1 回呼ぶ。上の天気の例の要求に、`tools` と並べて次のどちらかを足す）:
+
+    "tool_choice": "required"
+    "tool_choice": {"type": "function", "function": {"name": "get_weather"}}
+
+### つまずきやすいこと
+
+- 思考は既定で最大です。抜き出し・分類のような短い仕事は、`reasoning_effort` を `low` か `none` にすると速く返ります。
+- `max_tokens` は思考も数えます。省くと大きな値（196,608 か文脈の残り）になります。
+- role の `developer` は 400 です。`system` で送ってください。
+- ツールの引数は少しずつは来ません。呼び出しが閉じたときに丸ごと来ます。
+- 縛らない呼び出しが `max_tokens` で切れると、途中までの引数のまま `finish_reason: "tool_calls"` で返ることがあります。引数が JSON として
+  読めるかを確かめてください。
+- 構造化出力が切のままでは、`response_format` も `tool_choice: "required"` も「お願い」です。JSON を必ず受けたいときは入にします。
 
 ## 11. 日々の操作
 
@@ -600,6 +847,7 @@ OpenAI 互換の API です。
   新しい名前で `<置き場>/panel/usage/` に保存します（同じ名前には上書きしません）。
 - **構造化出力**（`response_format` の JSON スキーマ、強制のツール呼び出し）は既定で切です。使うときは、エンジン設定の
   「構造化出力」（`STRUCTURED`）をオンにして起動し直します（コマンドでは `k31-launch set STRUCTURED=1` のあと `restart`）。
+  受け付ける形と断るものは §10「構造化出力」。
 - **部品を消す**（パネルにはない。エンジンを止めて）: `~/kimi31/bin/k31-weights remove <部品> --confirm <部品>`。
   今の起動設定で使っている部品は消せません。消したものは各台の `~/trash/<日付>/` に移るだけなので、空きを作るにはそこを消します。
 
@@ -694,7 +942,7 @@ OpenAI 互換の API です。
 | 部品 | 切り分けて各台に置いたウェイトのまとまり（`weights/parts/`） |
 | ウェイトセット | 起動画面で選ぶ部品の組み合わせ。名前を付けて保存できる |
 | マップ | どの expert を TP と、どの Pendant に置くかの表 |
-| 割り当て ID | マップの中身（どの expert をどこに置くか）の sha256 の先頭 8 桁。expert の部品の名前に入る |
+| 割り当て ID | マップのうち Pendant の数と、どの expert をどこに置くかの表の sha256 の先頭 8 桁。expert の部品の名前に入る |
 | 3/4 bit の混成 | 12 台の構成で、expert ごとに EXL3 3bit か MXFP4（4bit）かを選んで読むこと（§7） |
 | 組み合わせ | 同じマップの EXL3 3bit と MXFP4 の expert の部品に名前を付けたもの（`weights/combos/`） |
 | 割り当て | 3/4 bit の混成で、どの expert を MXFP4 で読むかの表（`weights/mixes/`）。起動画面の「割り当て」の行（マップの「割り当て ID」とは別のもの） |

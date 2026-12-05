@@ -5,12 +5,12 @@
 Kimi K3.1-Pro（Moonshot AI。92 層、各層 896 個の expert、公開時 1.56 TB）を NVIDIA DGX Spark（GB10、1 台 128 GB の
 統合メモリ）で動かす一式です。expert を公開時のまま（MXFP4）使う **16 台**の構成と、Pendant を 4 台にした **12 台**の構成が
 あります。12 台では、よく使われる expert を MXFP4 で、残りを EXL3 3bit で読む **3/4 bit の混成**を勧めます
-（全部を EXL3 3bit で読むより精度が高く、元のモデルとの KL は 0.0286 → 0.0146）。パッケージ **20261205-fa872365**。
+（全部を EXL3 3bit で読むより精度が高く、元のモデルとの KL は 0.0286 → 0.0146）。パッケージ **20261206-21d1fa1d**。
 
-一式に入っているのは、Fiore-lab が書いたものです（`k31-20261205-fa872365.files.tar.zst`）。エンジン、Pendant のデーモン、
+一式に入っているのは、Fiore-lab が書いたものです（`k31-20261206-21d1fa1d.files.tar.zst`）。エンジン、Pendant のデーモン、
 OpenAI 互換の API（窓口）、パネル（Expert Atlas）、ランチャー、起動スクリプト、ウェイトの道具です。第三者のものは、
 パネルのフォントと、構造化出力（既定でオフ）の文法エンジン llguidance（MIT、`bin/libllguidance.so`）だけです
-（「ライセンス」の節）。インストールのときに、head でイメージ `k31:20261205-fa872365` を組み立てます。その下の runtime
+（「ライセンス」の節）。インストールのときに、head でイメージ `k31:20261206-21d1fa1d` を組み立てます。その下の runtime
 k31-runtime:r3 は、配布元から直接取って head で作ります（NVIDIA の CUDA のベースイメージと CUDA のリポジトリ、Ubuntu、PyPI）。
 ウェイトも一式に入っていません。Hugging Face から落とします。
 
@@ -38,6 +38,10 @@ k31-runtime:r3 は、配布元から直接取って head で作ります（NVIDI
   割り当て・配置。
 - **コマンド**: `k31-weights make … --map pendant4-map --format exl3-3+mxfp4`（2 つの部品と組み合わせ）、
   `k31-launch choose --combo <組み合わせ> --placement <配置>`。
+- **学習データ**: 止めても使われた回数を自動では保存しません。[ BITS ] の「学習データ保存」で保存し、起動画面で読む 1 つを選びます。
+- **文書**: 手引き §10 に API（ツール呼び出し、構造化出力の受け付ける形と断るもの、curl の例）を詳しく書きました。新しく
+  「ウェイトの部品の形式」（`K31_WEIGHTS_FORMAT_ja.md`）を足しました。元のファイルの切り方、マップ、割り当て・配置の形、
+  起動のときの確かめと誤りを、道具を使わずに作れるところまで書いています。
 
 ## 動き方
 
@@ -85,7 +89,7 @@ k31-runtime:r3 は、配布元から直接取って head で作ります（NVIDI
 
 ## 始め方
 
-    v=20261205-fa872365; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
+    v=20261206-21d1fa1d; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
     mkdir k31-$v && cd k31-$v && curl -fLO $u/SHA256SUMS
     awk '{print $2}' SHA256SUMS | while read -r f; do curl -fLO "$u/$f"; done
     sha256sum -c SHA256SUMS                                    # 全部 OK
@@ -107,8 +111,10 @@ k31-runtime:r3 は、配布元から直接取って head で作ります（NVIDI
 | | 日本語 | English | 简体中文 |
 |---|---|---|---|
 | 手引きの全文（準備、入れる、ウェイト、切り分け、起動、API、困ったとき） | [K31_GUIDE_ja.md](K31_GUIDE_ja.md) | [K31_GUIDE_en.md](K31_GUIDE_en.md) | [K31_GUIDE_zh-CN.md](K31_GUIDE_zh-CN.md) |
+| ウェイトの部品の形式: 元のファイルから部品への切り方、マップ・割り当て・配置の形、エンジンが確かめること（道具を使わずに、または AI と切り分ける・確かめるとき） | [K31_WEIGHTS_FORMAT_ja.md](K31_WEIGHTS_FORMAT_ja.md) | [K31_WEIGHTS_FORMAT_en.md](K31_WEIGHTS_FORMAT_en.md) | [K31_WEIGHTS_FORMAT_zh-CN.md](K31_WEIGHTS_FORMAT_zh-CN.md) |
 
-日本語の手引きが元で、英語と中国語はその訳です。
+日本語が元で、英語と中国語はその訳です。ウェイトの道具、ランチャー、窓口のソース（Python とシェル）は、リリースの
+`k31-<Version>.files.tar.zst` の中の `k31/tools/` にあります（エンジンと Pendant のデーモンはバイナリだけです）。
 
 ## ウェイト
 

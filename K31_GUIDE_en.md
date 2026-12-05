@@ -59,6 +59,7 @@ Package contents:
 | `topology.example.yaml` | A sample topology (the node names and addresses are fictional). Rewrite it for your own fleet (§4) |
 | `K31_GUIDE_ja.md` | This guide, the original (Japanese) |
 | `K31_GUIDE_en.md`, `K31_GUIDE_zh-CN.md` | This guide in English and in Simplified Chinese (translations) |
+| `K31_WEIGHTS_FORMAT_en.md` (a translation of `K31_WEIGHTS_FORMAT_ja.md`, the original; `_zh-CN.md` is the Chinese one) | The format of the weight parts: how the source files are cut into parts, the forms of the maps, tables and placements, and what the engine checks. For cutting or checking without the tool, and for getting help from an AI |
 | `README.md`, `README.ja.md`, `README.zh-CN.md` | The front page (English, Japanese, Chinese), shown first on GitHub |
 | `MANIFEST.json` | Every file in the files with its sha256, the number of the settings format, and the runtime |
 | `standard-map.bin` | The expert placement (map, 83 KB). For 8 Pendants. Put it in `source/maps/` in §6 |
@@ -368,6 +369,8 @@ Why it is needed:
 
 What is cut is called a **part**. Parts are made per kind and placed on each node in `<root>/weights/parts/<part>/`.
 The parts' records (the content lists and the state on each node) are in `<root>/weights/catalog/` on the head.
+What is in the parts' files (how the tensors are cut and laid out, the forms of the map and the tables, what the engine checks at start) is in
+`K31_WEIGHTS_FORMAT_en.md`. Read it when you cut without the tool, or when you fit a configuration the tool does not support.
 
 | Part | Contents | Nodes | Size per node |
 |---|---|---|---|
@@ -378,7 +381,8 @@ The parts' records (the content lists and the state on each node) are in `<root>
 | `experts-<format>-<assignment id>` | The experts (the TP share and each Pendant's share) and the map | 8 TP nodes and the Pendants the map uses | TP 78 GB, Pendant 103 GB |
 
 - `base` is always needed (EXL3 is loaded on top of BF16, replacing part of it).
-- The "assignment id" in an expert part's name is the first 8 digits of the sha256 of the map's content (which expert goes where).
+- The "assignment id" in an expert part's name is the first 8 digits of the sha256 of the map's number of Pendants and its table of which expert goes where
+  (the ranks the Pendants connect to are not in it; `K31_WEIGHTS_FORMAT_en.md` §5).
   standard-map is `58d9739e`, so the part name is `experts-mxfp4-58d9739e`. `pendant4-map.bin` is `957a2cfd`, so the part is
   `experts-exl3-3-957a2cfd`.
 - A part is tied to the topology at the time you made it (the order of the TP ranks, which Pendant connects to which TP).
@@ -404,8 +408,8 @@ In the 12-node configuration, you make two expert parts. Both are laid out by `p
 At start, each expert is read in one of the two, following the **table**.
 
 - 21 % of all the experts (17,192) are read in MXFP4, and the rest in EXL3 3bit.
-- The experts to put in MXFP4 are chosen from the most used. MXFP4 raises the memory used by up to 8.7 GB per TP node and up to 3 GB
-  per Pendant; as many are chosen as fit in that range.
+- The experts to put in MXFP4 are chosen from the most used. With the shipped tables, MXFP4 raises the memory used by about 9.1 GB per
+  TP node and about 3.1 GB per Pendant (when the tool chooses again, its default limits are 8.7 GB per TP node and 3.0 GB per Pendant).
 
 Three terms are used:
 
@@ -441,7 +445,7 @@ A guide to quality and speed (the maker's fleet: TP 8 + Pendant 4, non-expert EX
 
 - Time per step (context 16K, 1 / 2 / 4 / 8 rows): 60.55 / 71.75 / 92.2 / 121.65 ms.
 - prefill (32K): 925–941 tok/s.
-- Longer decode (context 32K, output 4,096): 40.3 ms/token (24.8 tok/s).
+- Longer decode (context 32K, output 4,096; a Japanese novel, Kokoro, read and discussed in Japanese): 40.3 ms/token (24.8 tok/s).
 - Free memory after start: TP 4.6–5.1 GB, Pendant 5.1–5.6 GB.
 
 ### After cutting
@@ -571,7 +575,7 @@ output layer BF16, DSpark on):
 
 ## 10. Use (API)
 
-It is an OpenAI-compatible API.
+It is an OpenAI-compatible API. Send requests to port 8131 on the head (the front).
 
     curl http://<head>:8131/v1/chat/completions -H 'Content-Type: application/json' \
       -d '{"model": "kimi-k3.1-pro", "stream": true, "messages": [{"role": "user", "content": "こんにちは"}]}'
@@ -579,9 +583,251 @@ It is an OpenAI-compatible API.
 (`こんにちは` means "Hello".)
 
 - The model name is the "Model name" (モデル名) setting (default `kimi-k3.1-pro`). You can check it with `curl http://<head>:8131/v1/models`.
+  The `model` in a request is not read, so any name works.
 - Reasoning comes before the answer (`reasoning_content`). With reasoning included, the first answer can take tens of seconds, so
   `"stream": true` is recommended. The reasoning limit and other settings can be changed in [ REASONING CONTROL ] on the "Inference" screen.
-- Speed guide (the maker's fleet): reading a long prompt about 1,000 tok/s (40K tokens); generation about 28–30 tok/s for a single stream.
+- Speed guide (the maker's fleet, 3/4-bit mixing on 12 nodes): reading a long prompt about 930 tok/s (32K); generation about 25–35 tok/s
+  for a single stream (a guide for coding use). The speed depends on the text: the more often DSpark's drafts or copy drafts are right,
+  the faster (§14). Much reasoning brings it near 25; many edits that write earlier code out again make it faster. Measured examples:
+  - A Japanese novel (Kokoro) read and discussed in Japanese: about 23–25 tok/s (§7)
+  - Python code (21K–27K tokens) read and explained in Japanese: reasoning about 25 tok/s, answer about 31 tok/s (about 26 tok/s for the whole request)
+  - A rewrite of code or a document (writing earlier text out again nearly as it is): about 55–58 tok/s
+- There is no authentication. Use it only inside a trusted LAN.
+
+### The front's paths
+
+| Path | Contents |
+|---|---|
+| `POST /v1/chat/completions` | Inference (with or without stream). This is the only path for inference (there is no `/v1/completions`, `/v1/responses` or `/v1/embeddings`) |
+| `GET /v1/models` | The model name and the context length (`max_model_len`) |
+| `GET /health` | 200 if it is connected to the engine, 503 if not. `structured` holds the state of the structured output |
+| `POST /v1/tokenize` | Counts tokens. `{"prompt": "…"}`, or a chat body with `messages` (laid out in the same form as for inference, then counted). The answer has `count`, `max_model_len` and `tokens` |
+| `GET /metrics` | Prometheus format (the same names as vLLM, such as `vllm:num_requests_running`) |
+
+### What a request can hold
+
+| Field | Meaning |
+|---|---|
+| `messages` | Required. There are 4 roles: `system`, `user`, `assistant` and `tool` (`developer` gives 400; send it as `system`) |
+| `stream` | Return the answer bit by bit over SSE |
+| `stream_options.include_usage` | Add a chunk with only `usage` at the end |
+| `max_tokens` / `max_completion_tokens` | The limit for the reasoning and the answer together (if both are given, `max_completion_tokens`). If left out, "the smaller of the Engine settings default (196,608) and the rest of the context". If it goes over the context together with the prompt, 400 (code `context_length_exceeded`) |
+| `temperature`, `top_p` | Default 1.0 and 0.95 |
+| `top_k`, `min_p` | The same meaning as in vLLM. The default is 0 (not used) |
+| `seed` | An integer. If left out, random every time (when it runs at the same time as other requests, the answer may change even with the same seed) |
+| `stop` | A string, or an array of them. It applies only to the answer (`content`), not to the reasoning or the tool arguments |
+| `n` | 1 only (anything else gives 400; `"n": null` also gives 400) |
+| `reasoning_effort` (`chat_template_kwargs.reasoning_effort` also works) | How hard it reasons. `none` means no reasoning. `low`, `minimal` → low; `medium`, `high` → high; `xhigh`, `max` → max (default) |
+| `chat_template_kwargs.enable_thinking: false` | No reasoning (`chat_template_kwargs.thinking: false` is the same) |
+| `thinking_budget` | The reasoning limit (in tokens) for this request only. It is used instead of the limit in [ REASONING CONTROL ] |
+| `tools`, `tool_choice`, `parallel_tool_calls` | Tool calls ("Tool calls" below) |
+| `response_format`, `guided_json`, `structured_outputs` | Structured output ("Structured output" below) |
+
+`presence_penalty`, `frequency_penalty`, `repetition_penalty`, `logprobs`, `logit_bias`, `user` and the like are not read (sending them is not
+an error). Images cannot be read (an image part only becomes the string `<|kimi_image_placeholder|>`).
+
+### What comes back
+
+An answer without stream:
+
+    {"id": "chatcmpl-…", "object": "chat.completion", "created": …, "model": "kimi-k3.1-pro",
+     "choices": [{"index": 0, "finish_reason": "stop",
+                  "message": {"role": "assistant", "content": "…", "reasoning_content": "…", "tool_calls": […]}}],
+     "usage": {"prompt_tokens": …, "completion_tokens": …, "total_tokens": …,
+               "prompt_tokens_details": {"cached_tokens": …}, "completion_tokens_details": {"reasoning_tokens": …}}}
+
+- `content` is the answer. It is `null` when there are only tool calls and no text.
+- `reasoning_content` is the reasoning (only when there is some).
+- `finish_reason`: `stop` (the end of the answer, or a `stop` string), `length` (`max_tokens` or the context ran out), `tool_calls` (there is
+  at least one call).
+- `usage.completion_tokens` is all of the reasoning, the answer and the text that [ REASONING CONTROL ] put in. This is also what `max_tokens` counts.
+  `cached_tokens` is the number of positions reused from the cache from the earlier conversation.
+
+With stream:
+
+- First comes `{"role": "assistant", "content": ""}` (`"content": null` when the answer starts with a tool call), then the deltas of
+  `reasoning_content` and `content`.
+- If nothing comes out for 9 seconds, the SSE comment `: ping` is sent to keep the connection alive (while queued, while reading a long prompt, while a call is being written).
+- A tool call comes whole when the model closes it (a chunk with the name and an empty `arguments`, then a chunk with all of `arguments`).
+  The arguments never come bit by bit.
+- At the end come the `finish_reason` chunk and `data: [DONE]`. Without `include_usage`, the finish chunk carries `usage`.
+  With `include_usage: true`, the finish chunk does not carry it; after it comes a chunk with only `"choices": []` and `usage`.
+- If it fails midway, a chunk with `error` and `finish_reason: "error"` comes, then `data: [DONE]`.
+
+To continue a conversation, also put the previous answer's `reasoning_content` in the assistant message you send (and
+`reasoning_details` too, if it came back). With reasoning on, the conversation format of Kimi K3.1-Pro also holds the earlier reasoning.
+
+### Tool calls
+
+- `tools` is in the OpenAI form (`{"type": "function", "function": {"name": …, "description": …, "parameters": {JSON schema}}}`).
+  The list goes, as JSON, into the system message at the start of the conversation, and the model reads it.
+- When the model calls a tool, `tool_calls` holds `{"id": "call_…", "type": "function", "function": {"name": …, "arguments": "<JSON string>"}}`,
+  and `finish_reason` becomes `tool_calls`. One answer can hold several calls (in the order written). A short text may also come in
+  `content` before the calls.
+- Return the result as `{"role": "tool", "tool_call_id": "call_…", "content": "…"}`. Also send the previous assistant message (the one with
+  `tool_calls`) as it is. The tool's name is looked up from `tool_call_id`.
+
+How `tool_choice` works depends on whether structured output (below) is on or off.
+
+| `tool_choice` | Structured output off (default) | Structured output on |
+|---|---|---|
+| Left out, `"auto"` | The model decides | The same (not constrained. With the setting `STRUCTURED_AUTO=1`, the name and the arguments are constrained when it calls) |
+| `"none"` | Tells the model not to call | The same (it only tells) |
+| `"required"` | Tells the model to call (it does not always call) | Always writes 1–16 calls (1 with `parallel_tool_calls: false`) |
+| `{"type": "function", "function": {"name": "X"}}` | Tells the same as `"required"` (the name is not used) | Always calls X, exactly once |
+
+- With structured output on, a `tool_choice` of the wrong form, a name that is not in `tools`, or `"required"` with empty `tools` gives 400
+  (the error text always contains the word `tool_choice`).
+- "Always writes" and "always calls" hold while structured output is usable (`structured.state` in `/health` is `ready`). While it is not usable,
+  for a tool list it cannot make a grammar for, and when a system message carries `tools` (`{"role": "system", "tools": […]}`), it runs without constraints (only instructions to the model).
+- The arguments of a constrained call (`"required"`, a name) are made to follow the `parameters` schema. Where it cannot be fully constrained, it is loosened. The model
+  writes string arguments as raw strings without quotes, so `pattern` and `format` are not kept, only the type. Keywords the grammar library does not accept also keep only the type,
+  and `additionalProperties: true`, a root `anyOf` and the like keep only the form of the call and the tool's name (the argument keys are free). If the root of `parameters` has no `additionalProperties`, it is taken as a closed form with only the keys written.
+  A tool's schema never causes a 400.
+
+Example (ask for the weather, then return the result: 2 requests):
+
+    curl -s http://<head>:8131/v1/chat/completions -H 'Content-Type: application/json' -d '{
+      "model": "kimi-k3.1-pro", "reasoning_effort": "low", "max_tokens": 4000,
+      "messages": [{"role": "user", "content": "What is the weather in Nagano?"}],
+      "tools": [{"type": "function", "function": {"name": "get_weather", "description": "Current weather of a city",
+                 "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}]
+    }'
+    # → finish_reason "tool_calls", tool_calls[0] = {"id": "call_abc…", "type": "function",
+    #     "function": {"name": "get_weather", "arguments": "{\"city\": \"Nagano\"}"}}
+
+    curl -s http://<head>:8131/v1/chat/completions -H 'Content-Type: application/json' -d '{
+      "model": "kimi-k3.1-pro", "reasoning_effort": "low", "max_tokens": 4000,
+      "messages": [
+        {"role": "user", "content": "What is the weather in Nagano?"},
+        {"role": "assistant", "content": null, "reasoning_content": "<the reasoning_content that came back>",
+         "tool_calls": [{"id": "call_abc…", "type": "function", "function": {"name": "get_weather", "arguments": "{\"city\": \"Nagano\"}"}}]},
+        {"role": "tool", "tool_call_id": "call_abc…", "content": "{\"temp_c\": -3, \"sky\": \"snow\"}"}],
+      "tools": [ …the same list… ]
+    }'
+
+### Structured output
+
+This makes the answer follow a JSON schema. With the grammar library llguidance (`bin/libllguidance.so`, 1.9.1), each token of the answer is
+narrowed down to the ones that fit the schema.
+
+**Turning it on**: it is off by default. Turn on "Structured output" (構造化出力; `STRUCTURED`) in Engine settings and restart (by command,
+`k31-launch set STRUCTURED=1`, then `restart`). It can be used when `structured.state` in `curl http://<head>:8131/health` is `ready`.
+
+**When it is off**: `response_format` only becomes an instruction to the model (a system text saying "answer only in JSON" and "follow this schema"),
+and there is no guarantee that it is followed. `guided_json` and `structured_outputs` are not read. None of them is an error.
+
+**When it is on, the forms it accepts**:
+
+| How it is written | What it is constrained to |
+|---|---|
+| `"response_format": {"type": "json_object"}` | Any JSON object |
+| `"response_format": {"type": "json_schema", "json_schema": {"schema": {…}}}` | That schema (`schema` may also be a JSON string. `name`, `strict` and `description` are not read; it always constrains) |
+| `"guided_json": {…}` (the vLLM form) | That schema |
+| `"structured_outputs": {"json": {…}}` / `{"json_object": true}` | That schema / any object |
+| `"response_format": {"type": "text"}` or `null` | Not constrained |
+
+If there are several, only one is used, in the order `response_format`, `guided_json`, `structured_outputs`.
+
+**Together**:
+
+| Request | Answer |
+|---|---|
+| A JSON format only | JSON that follows the schema, in `content` |
+| A JSON format + `tools` (`tool_choice` left out or `auto`) | Either JSON that follows the schema (no call), or calls (`content` empty) |
+| A JSON format + `tools` + `tool_choice: "none"` | JSON that follows the schema |
+| `tool_choice: "required"` or a name | As in the table in "Tool calls" above |
+| A JSON format + `"required"` or a name | `content` is empty; calls only |
+
+**How it works with reasoning**: the reasoning is not constrained. Only the answer is. The front closes the reasoning and constrains from the first token of the answer.
+
+- For an answer that is constrained, the reasoning limit is the smaller of the limit in [ REASONING CONTROL ] (or `thinking_budget`, if given) and `max_tokens − 547`.
+  547 is the share kept for the answer (256 for the answer, 256 for waiting for a line break, 35 for the text that cuts the reasoning and the closing tag).
+- If `max_tokens` is 547 or less, that request answers without reasoning.
+- If `max_tokens` runs out in the middle of the answer, you get HTTP 200 and `finish_reason: "length"`, and `content` is the JSON up to that point (incomplete
+  as JSON). Give a `max_tokens` large enough for the reasoning and the whole JSON.
+
+**About the JSON that comes back**:
+
+- It may have line breaks and indentation. Do not compare it as a string; read it as JSON.
+- An object that has `properties` and has neither `additionalProperties` nor `patternProperties` is made a closed form with only the keys written
+  (`additionalProperties: false` is added; not in `allOf` branches). Keys that are not in `required` may be left out.
+- Japanese and other text is written as it is, without `\u`.
+
+**The main things refused** (400, `invalid_request_error`. All of them are in `tools/k31_schema.py`):
+
+- regex, choice and grammar constraints (`guided_regex`, `guided_choice`, `guided_grammar`, and `regex`, `choice`,
+  `grammar` in `structured_outputs`).
+- `stop` together with a JSON format (because it would cut the JSON midway).
+- Schema errors, and forms that are not accepted: `nullable` (write `"type": [..., "null"]`), `items` as an array (write `prefixItems`),
+  `additionalItems`, a `$ref` other than `#`, `#/$defs/<name>` and `#/definitions/<name>`, integers over 2^53 (bounds, `const`, `enum`),
+  NaN and Infinity, a `multipleOf` that cannot be written, `minProperties` and `maxProperties` of an open object, a `$schema` other than 2020-12 and the older drafts (draft-04/06/07,
+  2019-09), `x-guidance`. An error in a part of the schema is shown in the form `<field>: <keyword> at <JSON Pointer>: <reason>`, which says where the
+  problem is.
+- What the grammar library does not accept: `uniqueItems`, `not`, `if`/`then`/`else`, `contains`, `dependentRequired`,
+  `unevaluatedProperties`, `$dynamicRef`, `propertyNames` (other than `true`, `{}` and `{"type": "string"}`), unknown `format`s, a `pattern` that uses lookahead, lookbehind or
+  backreferences, a `oneOf` whose branches overlap (use `anyOf`).
+- What is too large: a schema of 64 KiB (the JSON without whitespace), nesting of 32 levels, `$ref` chains of 64 levels, 4,096 characters in all for strings whose length is counted (`minLength`,
+  `maxLength`, a `pattern` that counts), 64 optional properties in one object (128 with the `anyOf` branches), 256 arrays and objects among
+  the `enum` and `const` values one place chooses between. A schema whose grammar takes more than 1 second to make is also refused.
+
+**Note when you turn it on**: a request with a `response_format` of the wrong form or a wrong `tool_choice` value gives 400, even if it is not constrained (with it off,
+these went through without a word).
+
+**While it is not usable**: even with structured output on, while `structured.state` in `/health` is not `ready` (no grammar library, the "pause" below, and so on), a JSON format gives 400 (`… structured output is not available on this server now …`), and calls with `"required"` or a name
+run without constraints. Right after start, requests wait until the vocabulary has been handed over with the engine (up to 15 seconds, the setting `STRUCTURED_WAIT_S`).
+
+**Speed** (the maker's fleet):
+
+- Requests that are not constrained run at the same speed whether it is on or off (43.81 / 43.72 ms per token; 8K–128K of the novel *Kokoro*).
+- An answer that is constrained adds on average about 0.4 ms of CPU work on rank 0 per step. With a schema that has a `pattern` or a string whose length is counted beyond 256 characters,
+  DSpark's drafts are not used during the answer, so it is slower.
+- A new grammar is made and put in the engine's cache (64 of them, up to 256 KiB in all). While it is being made, other requests stop too (0.02 seconds for
+  a list of 100 tools). A large grammar that does not fit in the cache (for example, a list of 9,000 tools, about 390 KB) is made again for every
+  request (0.17 seconds each time).
+- All 44 tests passed (one at a time, and 2–4 at the same time, mixing constrained and unconstrained ones).
+
+**When it fails**:
+
+- The grammar cannot go on: 400, code `structured_output_failed` (the same request stops at the same place). With stream, HTTP stays 200, and
+  a chunk with an `error` of this code comes.
+- A failure of one engine step: 500, or `server_error` in the stream (sending it again may work). After 3 in a row, constraining pauses for 60 seconds
+  (during that time it is the same as "While it is not usable" above).
+
+Example (classify with a schema; little reasoning; stream):
+
+    curl -sN http://<head>:8131/v1/chat/completions -H 'Content-Type: application/json' -d '{
+      "model": "kimi-k3.1-pro", "stream": true, "reasoning_effort": "low", "max_tokens": 4000,
+      "messages": [{"role": "user", "content": "Classify the following inquiry: I would like to book for 2 people next Tuesday."}],
+      "response_format": {"type": "json_schema", "json_schema": {"name": "label", "schema": {
+        "type": "object",
+        "properties": {"label": {"enum": ["billing", "booking", "complaint", "other"]},
+                       "confidence": {"type": "number", "minimum": 0, "maximum": 1}},
+        "required": ["label", "confidence"]}}}
+    }'
+
+Example (any JSON object; no reasoning):
+
+    curl -s http://<head>:8131/v1/chat/completions -H 'Content-Type: application/json' -d '{
+      "model": "kimi-k3.1-pro", "reasoning_effort": "none", "max_tokens": 400,
+      "messages": [{"role": "user", "content": "Describe Nagano City in JSON with its name, population and features"}],
+      "response_format": {"type": "json_object"}
+    }'
+
+Example (always call one of the tools / call a chosen tool once; add one of the following to the request of the weather example above, next to `tools`):
+
+    "tool_choice": "required"
+    "tool_choice": {"type": "function", "function": {"name": "get_weather"}}
+
+### Common pitfalls
+
+- Reasoning is at its maximum by default. For short jobs such as extraction or classification, setting `reasoning_effort` to `low` or `none` gives a faster answer.
+- `max_tokens` also counts the reasoning. If left out, it becomes a large value (196,608 or the rest of the context).
+- The role `developer` gives 400. Send it as `system`.
+- Tool arguments do not come bit by bit. They come whole when the call is closed.
+- When an unconstrained call is cut off by `max_tokens`, it may come back with the arguments only partly written, with `finish_reason: "tool_calls"`. Check that the arguments
+  can be read as JSON.
+- While structured output is off, both `response_format` and `tool_choice: "required"` only ask the model ("please"). When you must get JSON, turn it on.
 
 ## 11. Daily operation
 
@@ -608,6 +854,7 @@ It is an OpenAI-compatible API.
   there is not overwritten).
 - **Structured output** (JSON schemas in `response_format`, forced tool calls) is off by default. To use it, turn on "Structured output"
   (構造化出力; `STRUCTURED`) in Engine settings and restart (by command, `k31-launch set STRUCTURED=1`, then `restart`).
+  The forms it accepts and the ones it refuses are in §10 "Structured output".
 - **Remove a part** (not in the panel; stop the engine first): `~/kimi31/bin/k31-weights remove <part> --confirm <part>`.
   A part used in the current launch settings cannot be removed. Removed parts are only moved to `~/trash/<date>/` on each node, so delete that to free space.
 
@@ -702,7 +949,7 @@ It is an OpenAI-compatible API.
 | Part | A set of weights cut and placed on each node (`weights/parts/`) |
 | Weight set | The combination of parts chosen on the launch screen. It can be saved under a name |
 | Map | The table of which experts go on TP and on which Pendant |
-| Assignment id | The first 8 digits of the sha256 of the map's content (which expert goes where). It is part of an expert part's name |
+| Assignment id | The first 8 digits of the sha256 of the map's number of Pendants and its table of which expert goes where. It is part of an expert part's name |
 | 3/4-bit mixing | In the 12-node configuration, reading each expert in either EXL3 3bit or MXFP4 (4bit), chosen per expert (§7) |
 | Combination | The EXL3 3bit and MXFP4 expert parts of the same map, given a name (`weights/combos/`) |
 | Table | In 3/4-bit mixing, the table of which experts are read in MXFP4 (`weights/mixes/`). The "Allocation" (割り当て) row on the launch screen (a different thing from the map's "assignment id") |
