@@ -5,12 +5,12 @@
 Kimi K3.1-Pro (Moonshot AI: 92 layers, 896 experts a layer, 1.56 TB as released) on NVIDIA DGX Spark (GB10, 128 GB of
 unified memory each): **16 nodes** with the experts as released (MXFP4), or **12 nodes** with 4 Pendants. On 12 nodes,
 **3/4-bit mixing** is recommended: the most used experts are read in MXFP4, the rest in EXL3 3-bit (more accurate than
-all EXL3 3-bit: KL to the original model 0.0286 → 0.0146). Package **20261205-06c8d36c**.
+all EXL3 3-bit: KL to the original model 0.0286 → 0.0146). Package **20261205-cd2680c8**.
 
-The package holds what Fiore-lab wrote (`k31-20261205-06c8d36c.files.tar.zst`): the engine, the Pendant daemon, the
+The package holds what Fiore-lab wrote (`k31-20261205-cd2680c8.files.tar.zst`): the engine, the Pendant daemon, the
 OpenAI-compatible API (the front), the panel (Expert Atlas), the launcher, the start script and the weights tool. Its
 only third-party parts are the panel's font and llguidance (MIT, `bin/libllguidance.so`, the grammar engine of the
-structured output, which is off by default; see License). The install assembles the image `k31:20261205-06c8d36c` on your head
+structured output, which is off by default; see License). The install assembles the image `k31:20261205-cd2680c8` on your head
 over the runtime k31-runtime:r3, which it builds there from its publishers' own sources: NVIDIA's CUDA base image and CUDA
 repository, Ubuntu and PyPI. The weights are not in the package either: they come from Hugging Face.
 
@@ -20,6 +20,9 @@ repository, Ubuntu and PyPI. The weights are not in the package either: they com
   4-bit). With the 21 % most used (17,192 experts) in MXFP4, the KL to the original model falls from 0.0286 (all EXL3
   3-bit) to **0.0146**. Against the floor of changing only the order of the sums (about 0.011), about four fifths of what
   the quantization added is won back (Fiore-lab's fleet, measured on coding and operations text).
+  - **Effective bits**: stored, the experts average 3.21 bits (MXFP4 counted as 4, EXL3 3-bit as 3), but the 4-bit ones
+    are the most picked, so the experts actually picked average about 3.5 bits (the effective bits, shown on the panel's
+    hub): about half of the picks are 4-bit (coding and operations text; 3.3–3.4 bits on a Japanese novel).
   - Fiore-lab's combination, tables and placement are in the package and the install puts them under the root. Once the
     two expert parts (EXL3 3-bit and MXFP4) are cut, they can be chosen as they are.
   - While running, the panel's [ BITS ] chooses again which experts are MXFP4 from how often they were used, and swaps
@@ -60,6 +63,7 @@ repository, Ubuntu and PyPI. The weights are not in the package either: they com
 | Experts | MXFP4, as released | 21 % (17,192, the most used) in MXFP4, the rest in EXL3 3-bit | EXL3 3-bit ([fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit)) |
 | Expert map | `standard-map.bin` | `pendant4-map.bin` (Pendants on TP ranks 2, 5, 6, 7) | the same |
 | Download | the model 1.56 TB, DSpark 5 GB (+ EXL3 5-bit non-experts 34 GB, optional) | the same + the EXL3 3-bit experts 1.02 TB | the same |
+| Expert bits, stored mean / effective (MXFP4 counted as 4, EXL3 3-bit as 3) | 4 / 4 | 3.21 / about 3.5 | 3 / 3 |
 | KL against the original model, code and operations text (the floor, from only reordering the computation: about 0.011) | the floor | 0.0146 | 0.0286 |
 
 All three use the same image: the setup is the parts you cut and choose at the start, so one fleet can hold them side by
@@ -87,7 +91,7 @@ DSpark on): prefill 925–941 tok/s at 32K, a longer decode 40.3 ms a token (24.
 
 ## Getting started
 
-    v=20261205-06c8d36c; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
+    v=20261205-cd2680c8; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
     mkdir k31-$v && cd k31-$v && curl -fLO $u/SHA256SUMS
     awk '{print $2}' SHA256SUMS | while read -r f; do curl -fLO "$u/$f"; done
     sha256sum -c SHA256SUMS                                    # every file OK

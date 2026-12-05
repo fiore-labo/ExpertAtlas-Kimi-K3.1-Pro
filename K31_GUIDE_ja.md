@@ -58,7 +58,7 @@ Pendant を 4 台にした **12 台の構成**では、expert を EXL3 3bit と 
 | `K31_GUIDE_ja.md` | この手引き（元の日本語） |
 | `K31_GUIDE_en.md`、`K31_GUIDE_zh-CN.md` | この手引きの英語と中国語（簡体字）の訳 |
 | `README.md`、`README.ja.md`、`README.zh-CN.md` | 入口のページ（英語・日本語・中国語）。GitHub で最初に出る |
-| `MANIFEST.json` | files の中の全ファイルと sha256、設定の形式の Version、runtime |
+| `MANIFEST.json` | files の中の全ファイルと sha256、設定の形式の番号、runtime |
 | `standard-map.bin` | expert の置き方（マップ、83 KB）。Pendant 8 台用。§6 で `source/maps/` に置く |
 | `pendant4-map.bin` | expert の置き方（マップ、83 KB）。Pendant 4 台用（expert は 3/4 bit の混成か EXL3 3bit）。§6 で `source/maps/` に置く |
 | `LICENSE`、`NOTICE`、`THIRD_PARTY_NOTICES.md` | ライセンス（§15） |
@@ -207,8 +207,9 @@ bootstrap がすること:
    あわせて全台に `/etc/tmpfiles.d/k31.conf`（OS の起動のたびに `/run/k31` を作る設定）を sudo で置きます。
 3. ランチャー専用の ssh の鍵を作り、全台の `~/.ssh/authorized_keys` に 1 行足します（`key added`、2 回目からは `key kept`。
    足す前のファイルは `authorized_keys.bak-<日付>-pre-k31launcher` に残ります）。
-4. `<置き場>/conf/k31.conf`（起動の設定）を作る。`MIGRATED {"commented": {}, "set": {}, "already": 4}` は、設定の形が
-   すでに今の Version（4）だという意味です（新しく入れたときはこう出ます）。
+4. `<置き場>/conf/k31.conf`（起動の設定）を作る。`MIGRATED {"commented": {}, "set": {}, "already": 6}` は、設定の形式が
+   すでにこの Version のもの（形式の番号 6）だという意味です（新しく入れたときはこう出ます）。番号は Version の名前とは別のもので、
+   設定の形式が変わった Version で増えます。
 5. head に registry を動かし（そのイメージは Docker Hub から取る）、イメージを全台に配って照合します（`VERIFIED <Version> on every node (16)`）。配っている数分の間は
    表示が止まり、終わってから各台の行がまとめて出ます。
    イメージがもう全台にあるとき（2 回目など）は、配らないのでこの行は出ません。
