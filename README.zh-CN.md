@@ -5,12 +5,12 @@
 在 NVIDIA DGX Spark（GB10，每台 128 GB 统一内存）上运行 Kimi K3.1-Pro（Moonshot AI：92 层，每层 896 个 expert，发布时
 1.56 TB）的软件包。有两种配置：使用发布时原样（MXFP4）expert 的 **16 台**配置，以及使用 4 台 Pendant 的 **12 台**配置。
 12 台时推荐 **3/4 bit 混合**：常用的 expert 以 MXFP4 读取，其余以 EXL3 3bit 读取（比全部使用 EXL3 3bit 精度更高，与原始
-模型的 KL 从 0.0286 降到 0.0146）。软件包版本 **20261206-21d1fa1d**。
+模型的 KL 从 0.0286 降到 0.0146）。软件包版本 **20261206-85951374**。
 
-软件包包含 Fiore-lab 编写的文件（`k31-20261206-21d1fa1d.files.tar.zst`）：推理引擎、Pendant 守护进程、OpenAI 兼容的 API
+软件包包含 Fiore-lab 编写的文件（`k31-20261206-85951374.files.tar.zst`）：推理引擎、Pendant 守护进程、OpenAI 兼容的 API
 （前端）、面板（Expert Atlas）、启动器（launcher）、启动脚本和权重工具。软件包中的第三方部分只有面板的字体和结构化输出
 （默认关闭）的语法引擎 llguidance（MIT，`bin/libllguidance.so`，见“许可”）。安装时在 head 上组装镜像
-`k31:20261206-21d1fa1d`；其下的运行时 k31-runtime:r3 在 head 上直接从各发布方的来源构建（NVIDIA 的 CUDA 基础镜像与 CUDA 软件源、
+`k31:20261206-85951374`；其下的运行时 k31-runtime:r3 在 head 上直接从各发布方的来源构建（NVIDIA 的 CUDA 基础镜像与 CUDA 软件源、
 Ubuntu、PyPI）。软件包中也不含权重，权重从 Hugging Face 下载。
 
 ## 新增内容（相对 20261202-dd20409f）
@@ -83,7 +83,7 @@ non-expert 可以用 BF16（发布时原样）或 EXL3 5bit（decode 约快 20 %
 
 ## 开始
 
-    v=20261206-21d1fa1d; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
+    v=20261206-85951374; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
     mkdir k31-$v && cd k31-$v && curl -fLO $u/SHA256SUMS
     awk '{print $2}' SHA256SUMS | while read -r f; do curl -fLO "$u/$f"; done
     sha256sum -c SHA256SUMS                                    # 全部 OK

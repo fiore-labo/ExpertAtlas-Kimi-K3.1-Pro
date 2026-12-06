@@ -844,14 +844,18 @@ Example (always call one of the tools / call a chosen tool once; add one of the 
   A Version name is "the date it was first built - the first 8 digits of the content's sha". It is the program only and contains no weights (the parts stay
   usable when you change the Version). upgrade puts in place the records of that Version for 3/4-bit mixing (§7) that are not in the root yet. If you changed the root from the default, use `<root>/bin/k31-install.sh` (it acts on that root; to call it from another path, use `-r <root>`).
 - **Choose the 3/4-bit table again** (12-node mixing): [ BITS ] in the panel counts how many times each expert has been used since the start.
-  Pressing "Expert optimization" (エキスパート最適化) makes a table that puts the experts most used by those counts in MXFP4, and swaps it in while running
-  (it only swaps 3bit and 4bit within the same node, so no restart is needed; it cannot be pressed during inference). If you like the result, keep it under
-  a name with "Save" (保存), and you can choose it from the next start.
+  Pressing "Expert optimization" (エキスパート最適化) makes a table that puts the experts most used by those counts in MXFP4 and shows the estimate
+  (how many experts swap, the layers changed, the estimated 4-bit pick rate and bpw). The button becomes "Run optimization" (最適化実行), which swaps the
+  table in as estimated while running (it only swaps 3bit and 4bit within the same node, so no restart is needed; it cannot be pressed during inference;
+  if inference changed the counts after the estimate, it shows the estimate again and stops). The estimate goes when the swap ends, or when you change
+  "Usage log" (利用記録). If you like the result, keep it under a name with "Save" (保存), and you can choose it from the next start.
 - **Learning data** (how many times each expert was used): choose the one a start reads on the launch screen's "Learning data" (学習データ)
   row, one or none (default `seed-ops8`; on the command line `k31-launch choose --learn <name>`). The ring's order (使用順) and "Expert
   optimization" use the learning data read plus this run's counts. Nothing is saved when you stop. To keep them, "Save learning data"
   (学習データ保存) in [ BITS ] saves the learning data read plus this run's counts under a new name in `<root>/panel/usage/` (a name already
-  there is not overwritten).
+  there is not overwritten). "Reset" (リセット) in [ BITS ] starts the counts again from 0 without stopping the endpoint: "This run's
+  counts only" (今回の回数だけ) keeps the learning data read, "Also drop the learning data" (学習データも外す) is the same as a start with
+  none. No file is removed, but counts not saved cannot be brought back.
 - **Structured output** (JSON schemas in `response_format`, forced tool calls) is off by default. To use it, turn on "Structured output"
   (構造化出力; `STRUCTURED`) in Engine settings and restart (by command, `k31-launch set STRUCTURED=1`, then `restart`).
   The forms it accepts and the ones it refuses are in §10 "Structured output".
