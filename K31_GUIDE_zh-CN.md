@@ -842,13 +842,16 @@ stream 时：
   Version 的名称格式为“最初制作的日期 - 内容的 sha 的前 8 位”。Version 只包含程序，不包含权重（更换 Version 后部件
   照常可用）。upgrade 会把该 Version 的 3/4 bit 混合记录（§7）中根目录里还没有的部分放入根目录。如果根目录不在默认位置，请使用 `<root>/bin/k31-install.sh`（它作用于该根目录。从其他路径调用时加 `-r <root>`）。
 - **重新选择 3/4 bit 的分配表**（12 台混合）：面板的 [ BITS ] 会统计启动以来各 expert 的使用次数。
-  点击“Expert optimization”（expert 优化）后，会根据这些次数生成把常用 expert 设为 MXFP4 的分配表，并在运行中替换
-  （只是在同一台节点内互换 3bit 和 4bit，不需要重新启动。推理进行中无法点击）。满意的话，用“Save”（保存）
-  命名保存，下次启动时即可选择。
+  点击“Expert optimization”（expert 优化）后，会根据这些次数生成把常用 expert 设为 MXFP4 的分配表，并显示估算
+  （替换的 expert 数、变更的层、估计的 4bit 选择率和 bpw）。按钮随之变为“Run optimization”（执行优化），点击后按估算在运行中替换
+  （只是在同一台节点内互换 3bit 和 4bit，不需要重新启动。推理进行中无法点击。如果估算之后有推理使次数发生变化，会重新显示估算并停止）。
+  替换结束后估算会消失；更改“Usage log”（利用記録）时也会消失。满意的话，用“Save”（保存）命名保存，下次启动时即可选择。
 - **学习数据**（各 expert 的使用次数）：在启动页面的“Learning data”（学習データ）一行中选择启动时读取的一个（也可以不选。
   默认 `seed-ops8`；命令为 `k31-launch choose --learn <名称>`）。圆环的排列（使用顺序）和“Expert optimization”使用读取的学习数据
   加上本次的次数。停止时不会保存。要保留时，用 [ BITS ] 的“Save learning data”（学習データ保存），把读取的学习数据与本次的
   次数之和以新名称保存到 `<root>/panel/usage/`（不会覆盖同名的文件）。
+  用 [ BITS ] 的“Reset”（リセット），无需停止服务即可把次数从 0 重新计起。“This run's counts only”（今回の回数だけ）保留读取的
+  学习数据，“Also drop the learning data”（学習データも外す）则与不选学习数据启动相同。不会删除文件，但未保存的次数无法恢复。
 - **结构化输出**（`response_format` 的 JSON schema、强制的工具调用）默认关闭。要使用时，在“Engine settings”中打开
   “構造化出力”（结构化输出，`STRUCTURED`）后重新启动（用命令则是先 `k31-launch set STRUCTURED=1`，再 `restart`）。
   接受的格式和拒绝的内容见 §10“结构化输出”。
