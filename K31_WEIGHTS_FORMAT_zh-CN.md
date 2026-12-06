@@ -644,7 +644,7 @@ pexd（Pendant）：
 - EXL3 的 K 为 2〜4（expert）。1 个（层、节点）中不能混用不同的 K。混合只能是 MXFP4 与 EXL3 的某 1 种 K 的组合。
 - MXFP4 的 scale 1、253〜255。
 - 在运行中的 3/4 bit 替换中改变每台节点的 MXFP4 数量。在运行中把 expert 在 TP 与 Pendant 之间移动（面板的
-  “expert 移动”（エキスパート移動）），只能在全部为 MXFP4 时进行。
+  “expert 移动”（expert移動）），只能在全部为 MXFP4 时进行。
 - 在放置中从 Pendant 移到 Pendant。n_pex 或 home 与映射不同的放置。
 - 不检查映射与部件是否匹配。rank 不同的文件，只要形状一致也会读取。
 
