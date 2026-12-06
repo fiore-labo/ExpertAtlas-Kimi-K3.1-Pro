@@ -844,7 +844,7 @@ Example (always call one of the tools / call a chosen tool once; add one of the 
   A Version name is "the date it was first built - the first 8 digits of the content's sha". It is the program only and contains no weights (the parts stay
   usable when you change the Version). upgrade puts in place the records of that Version for 3/4-bit mixing (§7) that are not in the root yet. If you changed the root from the default, use `<root>/bin/k31-install.sh` (it acts on that root; to call it from another path, use `-r <root>`).
 - **Choose the 3/4-bit table again** (12-node mixing): [ BITS ] in the panel counts how many times each expert has been used since the start.
-  Pressing "Expert optimization" (エキスパート最適化) makes a table that puts the experts most used by those counts in MXFP4 and shows the estimate
+  Pressing "Expert optimization" (expert最適化) makes a table that puts the experts most used by those counts in MXFP4 and shows the estimate
   (how many experts swap, the layers changed, the estimated 4-bit pick rate and bpw). The button becomes "Run optimization" (最適化実行), which swaps the
   table in as estimated while running (it only swaps 3bit and 4bit within the same node, so no restart is needed; it cannot be pressed during inference;
   if inference changed the counts after the estimate, it shows the estimate again and stops). The estimate goes when the swap ends, or when you change

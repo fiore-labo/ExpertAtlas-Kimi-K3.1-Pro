@@ -654,7 +654,7 @@ This procedure has not been tested on the maker's fleet.
 - EXL3 K is 2–4 (experts). Different K cannot be mixed in one (layer, node). Mixing is only MXFP4 paired with EXL3 of one K.
 - MXFP4 scales 1 and 253–255.
 - Changing the number of MXFP4 experts per node with the 3/4-bit swap while running. Moving experts between TP and the Pendants while
-  running ("Expert move" (エキスパート移動) in the panel) works only when all are MXFP4.
+  running ("Expert move" (expert移動) in the panel) works only when all are MXFP4.
 - Moving from a Pendant to a Pendant in a placement. A placement with an n_pex or home different from the map.
 - It does not check that the map and the parts match. It reads a file of a different rank if the shapes match.
 
