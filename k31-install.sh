@@ -37,8 +37,8 @@
 #   export RELEASE DIR the package for another fleet: DIR/k31-<release>.files.tar.zst (/opt/k31 of the image: Fiore-lab's
 #                      files and bin/libllguidance.so (MIT, THIRD_PARTY_NOTICES.md); the receiver builds the runtime: assemble), k31-bootstrap.sh,
 #                      k31-install.sh, topology.example.yaml, README.md / README.ja.md / README.zh-CN.md,
-#                      K31_GUIDE_ja.md / _en.md / _zh-CN.md, K31_WEIGHTS_FORMAT_ja.md / _en.md / _zh-CN.md,
-#                      standard-map.bin, pendant4-map.bin, LICENSE, NOTICE,
+#                      K31_GUIDE_ja.md / _en.md / _zh-CN.md, K31_WEIGHTS_FORMAT_ja.md / _en.md / _zh-CN.md
+# standard-map.bin, pendant4-map.bin, LICENSE, NOTICE,
 #                      THIRD_PARTY_NOTICES.md, MANIFEST.json, SHA256SUMS
 #   export-weights DIR [--sources "NAME ..."]   the extra weights (default ne-exl3-v3 and standard-map, as
 #                      registered under source/) in DIR/k31-weights-extra-<date>/ with the model's LICENSE, README.md,
@@ -51,6 +51,12 @@
 #                      node, the known hosts from this user's), the conf moved to ROOT/conf and migrated to CONF_SCHEMA 2,
 #                      the registry, ROOT/bin (this script, k31-bootstrap.sh, k31ctl), the release given out, the launcher
 #   topology-check     the topology against the nodes: users, addresses, NCCL's device and GID, the Pendant cables (exit 1)
+#   clockd install|remove|status [--up LO,HI|reset] [--down LO,HI] [--port P] [--nodes "IDS"]
+# k31_clockd.py on every node (root, the systemd unit k31-clockd.service; this user's sudo
+#                      without a password): the GPU clock down to --down (300,300 MHz) while the endpoint has no inference
+#                      (the front asks it: the setting IDLE_CLOCK), back to --up before the next job. --up: the node's own
+#                      cap (default: gpu-clock-cap.service's nvidia-smi -lgc, else reset = no lock). Only the head may ask.
+#                      remove: the unit stopped (the clock up), its files to ~/trash/<date>/ of each node
 #
 # Nothing running is stopped but by upgrade --restart (asked for) and launcher stop|restart (the panel pauses; the
 # engine keeps running). upgrade, launcher and init hold k31ctl.sh's lock (/run/k31/ctl.lock) while they swap the
@@ -67,6 +73,7 @@ CMD=${1:-}; [ $# -gt 0 ] && shift
 U=$(id -u) G=$(id -g) UN=$(id -un)
 SSHH="-o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=5 -o ServerAliveCountMax=3"
 RUNTIME=k31-runtime:r3
+RELEASE_SERIES=R2
 # the runtime's sources, pinned (runtime_dockerfile): NVIDIA's CUDA 13.0.1 base image (the manifest list's
 # digest on Docker Hub) and the Python packages at the versions r2 ran (its dist-info); pip, setuptools and wheel are Ubuntu's
 CUDA_BASE="nvidia/cuda:13.0.1-base-ubuntu24.04@sha256:f8ef28f579ea42a44b415d2c5d46f788e6a9b395c6c83f2929416e1fc192c143"
@@ -77,9 +84,9 @@ PIP_PINS_ALL="nvidia-nccl-cu13==2.30.7 transformers==5.15.1 tokenizers==0.22.2 t
  markdown-it-py==4.3.0 mdurl==0.1.2 shellingham==1.5.4 typing_extensions==4.16.0 typing-inspection==0.4.5 pydantic==2.14.4
  pydantic_core==2.50.5 annotated-types==0.8.0 annotated-doc==0.0.7"
 REG_IMAGE=registry:2.8.3
-TOOLS_LIST="k31_launcher.py k31_launch.py k31ctl.sh k31_openai.py k31_schema.py k31_llg.py k31_gram.py k31_panel.py k31_think.py k31_cores_live.py k31_mix.py k31_place.py k31_panel.html k31-install.sh k31-bootstrap.sh K31_GUIDE_ja.md K31_GUIDE_en.md K31_GUIDE_zh-CN.md K31_WEIGHTS_FORMAT_ja.md K31_WEIGHTS_FORMAT_en.md K31_WEIGHTS_FORMAT_zh-CN.md README.md.in README.ja.md.in README.zh-CN.md.in topology.example.yaml LICENSE NOTICE THIRD_PARTY_NOTICES.md"
+TOOLS_LIST="k31_launcher.py k31_launch.py k31ctl.sh k31_openai.py k31_schema.py k31_llg.py k31_gram.py k31_panel.py k31_think.py k31_cores_live.py k31_mix.py k31_place.py k31_clockd.py k31_panel.html k31-install.sh k31-bootstrap.sh K31_GUIDE_ja.md K31_GUIDE_en.md K31_GUIDE_zh-CN.md K31_WEIGHTS_FORMAT_ja.md K31_WEIGHTS_FORMAT_en.md K31_WEIGHTS_FORMAT_zh-CN.md README.md.in README.ja.md.in README.zh-CN.md.in topology.example.yaml LICENSE NOTICE THIRD_PARTY_NOTICES.md"
 # the weights tool (tools/weights/: k31_weights.py, its receiver and the cutting tools; it makes parts)
-WEIGHTS_LIST="k31_weights.py k31_wrecv.py tp8_reslice.py tp8_reslice_ne_exl3.py tp8_dsa_indexer.py tp8_latup_all.py latup_bf16.py mx4_pack.py x3_pack.py"
+WEIGHTS_LIST="k31_weights.py k31_wrecv.py tp8_reslice.py tp8_reslice_ne_exl3.py tp8_dsa_indexer.py tp8_latup_all.py latup_bf16.py mx4_pack.py x3_pack.py arq_pack.py"
 PKG_MAPS="standard-map pendant4-map"      # the maps shipped as <name>.bin with a release (export), each with its list in tools/weights/sources/
 TRASH=$HOME/trash/$(TZ=Asia/Tokyo date +%F)
 LOCKF=/run/k31/ctl.lock LOCK_HELD=0 INIT_TMP=
@@ -275,7 +282,7 @@ build() {
   local head; head=$(pyj "import yaml; print(yaml.safe_load(open('$ROOT/conf/topology.yaml'))['head'])" 2>/dev/null); head=${head:-head}      # (the record's first node)
   pyj "
 import hashlib, json, os, sys, time
-d, ver, h, schema, rt, rtl = sys.argv[1:7]
+d, ver, h, schema, rt, rtl, ser = sys.argv[1:8]
 files = {}
 for top in ('bin', 'tools'):
     for a, _, fs in os.walk(os.path.join(d, top)):
@@ -283,12 +290,12 @@ for top in ('bin', 'tools'):
             p = os.path.join(a, f)
             files[os.path.relpath(p, d)] = hashlib.sha256(open(p, 'rb').read()).hexdigest()
 src = open(os.path.join(d, 'SOURCE')).read().strip().splitlines() if os.path.exists(os.path.join(d, 'SOURCE')) else []
-m = {'format': 'k31-release', 'version': ver, 'created': time.strftime('%Y-%m-%dT%H:%M:%S%z'), 'conf_schema': int(schema),
+m = {'format': 'k31-release', 'version': ver, 'series': ser or None, 'created': time.strftime('%Y-%m-%dT%H:%M:%S%z'), 'conf_schema': int(schema),
      'runtime': rt, 'runtime_layers_sha256': rtl, 'target': 'linux/arm64, NVIDIA GB10 (DGX Spark), sm_121a', 'content_sha256': h,
      'source': src, 'files': dict(sorted(files.items()))}
 json.dump(m, open(os.path.join(d, 'MANIFEST.json'), 'w'), indent=1)
 open(os.path.join(d, 'VERSION'), 'w').write(ver + '\n')
-" "$dir" "$ver" "$hash" "$schema" "$RUNTIME" "$rtl" || die "build: MANIFEST.json"
+" "$dir" "$ver" "$hash" "$schema" "$RUNTIME" "$rtl" "${RELEASE_SERIES:-}" || die "build: MANIFEST.json"
   local msha; msha=$(sha256sum < "$dir/MANIFEST.json" | cut -c1-64)
   release_dockerfile "$ver" "$msha" "$schema" > "$dir/Dockerfile"
   printf 'Dockerfile\nSOURCE\nSOURCE.local\n' > "$dir/.dockerignore"
@@ -298,13 +305,13 @@ open(os.path.join(d, 'VERSION'), 'w').write(ver + '\n')
 import json, os, sys, time
 ver, img, lay, msha, schema, h, head = sys.argv[1:8]
 m = json.load(open(sys.argv[8]))
-r = {'version': ver, 'image': img, 'layers_sha256': lay, 'manifest_sha256': msha, 'conf_schema': int(schema), 'content_sha256': h,
+r = {'version': ver, 'series': m.get('series'), 'image': img, 'layers_sha256': lay, 'manifest_sha256': msha, 'conf_schema': int(schema), 'content_sha256': h,
      'created': m['created'], 'source': m['source'], 'nodes': {head: {'state': 'ok', 'unix': int(time.time())}}}
 out = sys.argv[9]
 json.dump(r, open(out + '.new', 'w'), indent=1); os.replace(out + '.new', out)
 " "$ver" "k31:$ver" "$lay" "$msha" "$schema" "$hash" "$head" "$dir/MANIFEST.json" "$(rec "$ver")" || die "build: the record"
   history_add build "$ver"
-  say "BUILT k31:$ver ($(docker image inspect -f '{{.Size}}' "k31:$ver" | awk '{printf "%.2f GB", $1/1e9}'), $(pyj "import json; print(len(json.load(open('$dir/MANIFEST.json'))['files']))") files, conf schema $schema)"
+  say "BUILT k31:$ver${RELEASE_SERIES:+ ($RELEASE_SERIES)} ($(docker image inspect -f '{{.Size}}' "k31:$ver" | awk '{printf "%.2f GB", $1/1e9}'), $(pyj "import json; print(len(json.load(open('$dir/MANIFEST.json'))['files']))") files, conf schema $schema)"
 }
 
 # ---------------------------------------------------------------- registry / push / verify
@@ -325,7 +332,7 @@ rec_ensure() {      # a release's record made from its image here when there is 
 import json, os, sys
 m = json.load(sys.stdin)
 v, lay, msha, schema, out = sys.argv[1:6]
-json.dump({'version': v, 'image': 'k31:' + v, 'layers_sha256': lay, 'manifest_sha256': msha, 'conf_schema': int(schema),
+json.dump({'version': v, 'series': m.get('series'), 'image': 'k31:' + v, 'layers_sha256': lay, 'manifest_sha256': msha, 'conf_schema': int(schema),
            'content_sha256': m.get('content_sha256'), 'created': m.get('created'), 'source': m.get('source'), 'nodes': {}}, open(out + '.new', 'w'), indent=1)
 os.replace(out + '.new', out)
 " "$v" "$lay" "$msha" "$schema" "$(rec "$v")" && say "  the record of $v made from its image"
@@ -370,21 +377,23 @@ os.replace(t, p)
 " "$p" "$2"
 }
 verify() {
-  local v=${1:-} lay msha n pids= d bad=
+  local v= nodes= lay msha n pids= d bad=
+  while [ $# -gt 0 ]; do case "$1" in --nodes) nodes=$2; shift 2 ;; *) [ -z "$v" ] && v=$1 || die "verify [RELEASE] [--nodes IDS]"; shift ;; esac; done
   [ -z "$v" ] && v=$(conf_get RELEASE)
-  valid_rel "$v" || die "verify RELEASE"
+  valid_rel "$v" || die "verify [RELEASE] [--nodes IDS]"
   rec_ensure "$v" || die "no record of $v and no k31:$v here (build it, or load it)"
   topo_load "$(tool_image)" head
+  [ -z "$nodes" ] && nodes=$FLEET
   lay=$(pyj "import json; print(json.load(open('$(rec "$v")'))['layers_sha256'])")
   msha=$(pyj "import json; print(json.load(open('$(rec "$v")'))['manifest_sha256'])")
   mkdir -p "$TRASH"; d=$(mktemp -d "$ROOT/releases/.verify.XXXXXX")
-  for n in $FLEET; do ( echo "$n $(node_check $n $v $lay $msha)" > "$d/$n" ) & pids="$pids $!"; done
+  for n in $nodes; do ( echo "$n $(node_check $n $v $lay $msha)" > "$d/$n" ) & pids="$pids $!"; done
   wait $pids
   cat "$d"/* > "$d/all"
   rec_nodes "$v" "$d/all" || { mv "$d" "$TRASH/verify-$v-$(date +%H%M%S)"; die "the record of $v was not written"; }
-  for n in $FLEET; do read -r _ st < "$d/$n"; printf '  %-10s %s\n' "$(name $n)" "$st"; [ "${st%% *}" = ok ] || bad="$bad $(name $n)"; done
+  for n in $nodes; do read -r _ st < "$d/$n"; printf '  %-10s %s\n' "$(name $n)" "$st"; [ "${st%% *}" = ok ] || bad="$bad $(name $n)"; done
   mv "$d" "$TRASH/verify-$v-$(date +%H%M%S)"
-  [ -z "$bad" ] && { say "VERIFIED $v on every node ($(echo $FLEET | wc -w))"; return 0; }
+  [ -z "$bad" ] && { say "VERIFIED $v on $(echo $nodes | wc -w) node(s)"; return 0; }
   say "NOT VERIFIED $v:$bad"; return 1
 }
 push() {
@@ -429,7 +438,7 @@ push() {
   for f in "$d"/[0-9]*; do case $f in *.err) continue ;; esac; [ -f "$f" ] || continue; read -r n how < "$f"; printf '  %-10s %s\n' "$(name $n)" "$how"; done
   mv "$d" "$TRASH/push-$v-$(date +%H%M%S)"
   history_add push "$v"
-  verify "$v"
+  verify "$v" --nodes "$nodes"
 }
 
 # ---------------------------------------------------------------- the launcher's container
@@ -524,13 +533,13 @@ EOW
   chmod 0755 "$ROOT/bin/k31-launch"
 }
 presets_put() {      # presets_put VER: the release's presets (tools/weights/presets/, ROOT-relative: weights/combos,
-  # mixes, placements, panel/usage) put under ROOT, each file only where there is none (a file there is kept: it is the fleet's own)
+  # mixes, placements, panel/usage) put under ROOT, each file only where there is none (a file there is kept)
   local v=$1 t n=0 k=0 f
   t=$(mktemp -d "$ROOT/conf/.presets.XXXXXX") || { say "NOTE the presets of $v: no temporary folder"; return 0; }
   if docker run --rm --log-driver none --entrypoint '' "k31:$v" sh -c 'test -d /opt/k31/tools/weights/presets && tar -C /opt/k31/tools/weights/presets -cf - .' 2>/dev/null \
       | tar -C "$t" -xf - 2>/dev/null && [ -n "$(ls -A "$t")" ]; then
     while IFS= read -r f; do
-      f=${f#./}; [ "$f" = README.md ] && continue
+      f=${f#./}; case "$f" in README.md|arq_scores.bin) continue ;; esac
       if [ -e "$ROOT/$f" ]; then k=$((k + 1)); else mkdir -p "$(dirname "$ROOT/$f")" && cp -p "$t/$f" "$ROOT/$f" && n=$((n + 1)); fi
     done < <(cd "$t" && find . -type f | sort)
     say "  the presets of $v: $n files put under $ROOT, $k there already (kept)"
@@ -542,9 +551,10 @@ presets_put() {      # presets_put VER: the release's presets (tools/weights/pre
 self_release() { local f; f="$(dirname "$(readlink -f "$0")")/k31-install.release"; [ -f "$f" ] && cat "$f"; }
 rel_created() { [ -n "${1:-}" ] && [ -f "$(rec "$1")" ] && pyj "import json; print(json.load(open('$(rec "$1")')).get('created') or '')" 2>/dev/null; }
 upgrade() {
-  local v=${1:-} restart=0 st cur curl_ schema cs r run old bak=
-  [ "${2:-}" = --restart ] && restart=1
-  valid_rel "$v" || die "upgrade RELEASE [--restart]"
+  local orig_args=("$@") v=${1:-} restart=0 nodes= st cur curl_ schema cs r run old bak=
+  shift || true
+  while [ $# -gt 0 ]; do case "$1" in --restart) restart=1; shift ;; --nodes) nodes=$2; shift 2 ;; *) die "upgrade RELEASE [--restart] [--nodes IDS]" ;; esac; done
+  valid_rel "$v" || die "upgrade RELEASE [--restart] [--nodes IDS]"
   rec_ensure "$v" || die "no record of $v (build / push)"
   docker image inspect "k31:$v" >/dev/null 2>&1 || die "k31:$v is not on this node"
   if [ -z "${K31_NO_REEXEC:-}" ]; then
@@ -553,10 +563,10 @@ upgrade() {
       local nx="$ROOT/bin/.k31-install.$v.sh"
       docker run --rm --log-driver none --entrypoint '' "k31:$v" cat /opt/k31/tools/k31-install.sh > "$nx" && [ -s "$nx" ] && chmod 0755 "$nx" || die "the install script of $v"
       say "UPGRADE by the install script of $v (newer than this one's ${sr:-release unknown})"
-      K31_NO_REEXEC=1 exec bash "$nx" -r "$ROOT" upgrade "$@"
+      K31_NO_REEXEC=1 exec bash "$nx" -r "$ROOT" upgrade "${orig_args[@]}"
     fi
   fi
-  verify "$v" >/dev/null || { verify "$v"; die "$v is not on every node (push it)"; }
+  verify "$v" ${nodes:+--nodes "$nodes"} >/dev/null || { verify "$v" ${nodes:+--nodes "$nodes"}; die "$v is not on every target node (push it)"; }
   r=$(api GET /v1/launch/status); st=$(echo "$r" | lport state)
   if docker inspect k31-launcher >/dev/null 2>&1; then
     [ -n "$st" ] || die "the launcher does not answer (k31-install.sh launcher restart, or look at /run/k31/launcher.log)"
@@ -650,9 +660,9 @@ status() {
   for f in $(ls "$ROOT"/releases/*.json 2>/dev/null | sort); do
     pyj "
 import json, sys
-r = json.load(open(sys.argv[1])); ns = r.get('nodes') or {}
+r = json.load(open(sys.argv[1])); ns = r.get('nodes') or {}; sr = r.get('series')
 ok = sum(1 for x in ns.values() if x.get('state') == 'ok')
-print(f\"  {r['version']}  {(r.get('created') or '')[:19]}  on {ok} node(s) checked ok{'  ' + ', '.join(k + ':' + v.get('state', '?') for k, v in sorted(ns.items()) if v.get('state') != 'ok') if ok < len(ns) else ''}\")
+print(f\"  {(sr + ' · ') if sr else ''}{r['version']}  {(r.get('created') or '')[:19]}  on {ok} node(s) checked ok{'  ' + ', '.join(k + ':' + v.get('state', '?') for k, v in sorted(ns.items()) if v.get('state') != 'ok') if ok < len(ns) else ''}\")
 " "$f"
   done
   say "history (the last 10):"; tail -10 "$ROOT/releases/history" 2>/dev/null | sed 's/^[0-9]* /  /'
@@ -1017,7 +1027,61 @@ EOF
   say "INITIALIZED: the panel http://$(addr $HEAD):$(lport_of)/panel; $ROOT/bin/k31-install.sh status"
 }
 
+# the idle clock's
+# daemon on the nodes: k31_clockd.py from the release's image, written by a script each node runs (bash -s, its sudo -n)
+clockd_node() {      # clockd_node install|remove|status UP DOWN PORT ALLOW [B64]: the script one node runs (stdout)
+  local sub=$1 up=$2 down=$3 port=$4 allow=$5 b64=${6:-}
+  echo 'set -u; U=/etc/systemd/system/k31-clockd.service; F=/usr/local/lib/k31/k31_clockd.py'
+  echo "ask() { exec 3<>/dev/tcp/127.0.0.1/$port 2>/dev/null || { echo 'no answer'; return; }; echo \$1 >&3; timeout 5 head -c 900 <&3; exec 3>&-; }"
+  case "$sub" in
+    install)
+      echo "up='$up'; [ -n \"\$up\" ] || up=\$(sed -n 's/^ExecStart=.*nvidia-smi -lgc \([0-9]*,[0-9]*\).*/\1/p' /etc/systemd/system/gpu-clock-cap.service 2>/dev/null | head -1); up=\${up:-reset}"
+      echo "command -v python3 >/dev/null || { echo 'FAILED no python3'; exit 1; }; sudo -n true 2>/dev/null || { echo 'FAILED sudo asks for a password'; exit 1; }"
+      echo "sudo -n mkdir -p /usr/local/lib/k31 && echo '$b64' | base64 -d | sudo -n tee \$F.new >/dev/null && sudo -n chmod 0644 \$F.new && sudo -n mv \$F.new \$F || { echo 'FAILED the file'; exit 1; }"
+      echo "printf '%s\n' '[Unit]' 'Description=Expert Atlas K3.1: the GPU clock while the endpoint has no inference (k31_clockd.py)' \\"
+      echo "  'After=nvidia-persistenced.service gpu-clock-cap.service' '' '[Service]' \\"
+      echo "  \"ExecStart=/usr/bin/python3 -I \$F --port $port --allow $allow --up \$up --down $down\" \\"
+      echo "  'RuntimeDirectory=k31-clockd' 'RuntimeDirectoryPreserve=yes' 'Restart=on-failure' 'RestartSec=5' 'StandardOutput=null' '' '[Install]' 'WantedBy=multi-user.target' | sudo -n tee \$U.new >/dev/null && sudo -n mv \$U.new \$U || { echo 'FAILED the unit'; exit 1; }"
+      echo "sudo -n systemctl daemon-reload && sudo -n systemctl enable k31-clockd.service >/dev/null 2>&1 && sudo -n systemctl restart k31-clockd.service || { echo 'FAILED systemctl'; exit 1; }"
+      echo "for i in 1 2 3 4 5 6 7 8 9 10; do r=\$(ask state); case \$r in *'\"ok\": true'*) break ;; esac; sleep 0.5; done"
+      echo "echo \"ok up \$up: \$r\"" ;;
+    remove)
+      echo "d=\$HOME/trash/\$(date +%F)/k31-clockd; mkdir -p \$d"
+      echo "sudo -n systemctl disable --now k31-clockd.service >/dev/null 2>&1; for f in \$U \$F; do [ -e \$f ] && sudo -n mv \$f \$d/; done; sudo -n chown -R \$(id -u):\$(id -g) \$d; sudo -n systemctl daemon-reload; echo \"ok removed (\$d)\"" ;;
+    status)
+      echo "a=\$(systemctl is-active k31-clockd.service 2>/dev/null); [ -e \$U ] || { echo 'not installed'; exit 0; }; echo \"\$a \$(ask state)\"" ;;
+  esac
+}
+clockd() {
+  local sub=${1:-status}; [ $# -gt 0 ] && shift
+  local up= down=300,300 port= nodes= img n pids= d b64= rc out bad=
+  while [ $# -gt 0 ]; do case "$1" in --up) up=$2; shift 2 ;; --down) down=$2; shift 2 ;; --port) port=$2; shift 2 ;; --nodes) nodes=$2; shift 2 ;; *) die "clockd: $1?" ;; esac; done
+  case "$sub" in install|remove|status) ;; *) die "clockd install|remove|status" ;; esac
+  [[ "$up" =~ ^([0-9]+,[0-9]+|reset)?$ ]] || die "--up LO,HI or reset"; [[ "$down" =~ ^[0-9]+,[0-9]+$ ]] || die "--down LO,HI"
+  img=$(tool_image); topo_load "$img" head
+  port=${port:-$(conf_get IDLE_CLOCK_PORT)}; port=${port:-8139}; [[ "$port" =~ ^[0-9]+$ ]] || die "--port P"
+  nodes=${nodes:-$FLEET}
+  if [ "$sub" = install ]; then
+    b64=$(docker run --rm --network none --log-driver none --entrypoint cat "$img" /opt/k31/tools/k31_clockd.py | base64 -w0)
+    [ -n "$b64" ] || die "no tools/k31_clockd.py in $img (a release from 2026-12-06 on)"
+  fi
+  d=$(mktemp -d "${TMPDIR:-/tmp}/k31clockd.XXXXXX") || die "mktemp"
+  for n in $nodes; do
+    ( clockd_node "$sub" "$up" "$down" "$port" "$(addr $HEAD)" "$b64" | timeout 60 ssh $SSHH "$(addr $n)" 'bash -s' > "$d/$n.out" 2>&1; echo $? > "$d/$n.rc" ) & pids="$pids $!"
+  done
+  [ -n "$pids" ] && wait $pids
+  for n in $nodes; do
+    rc=$(cat "$d/$n.rc" 2>/dev/null || echo 255); out=$(tail -1 "$d/$n.out" 2>/dev/null | cut -c1-300)
+    say "  $(name $n) $out$([ "$rc" = 0 ] || echo " (exit $rc)")"
+    [ "$rc" = 0 ] && [[ "$out" != FAILED* ]] || bad="$bad $(name $n)"
+  done
+  rm -f "$d"/*.out "$d"/*.rc; rmdir "$d"
+  [ -z "$bad" ] || die "clockd $sub: not done on$bad"
+  say "CLOCKD $sub: ${nodes// /, } (port $port)"
+}
+
 case "$CMD" in
+  clockd) clockd "$@" ;;
   stage) stage "$@" ;;
   build) build "$@" ;;
   push) push "$@" ;;

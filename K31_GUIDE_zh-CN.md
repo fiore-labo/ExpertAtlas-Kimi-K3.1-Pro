@@ -141,7 +141,8 @@ bootstrap 只检查这些项目，不会替你修复。如有不满足的项目�
 
 5. **CX7 的地址**：事先用 netplan 等工具设置好 NCCL 的地址（8 台 TP 节点）和 Pendant 线缆两端的地址。
    每条线缆使用不同的网段（示例中为 10.2.<TP 的 rank>.1 和 .2）。部件的分发也经由这些地址。
-6. **端口**：在 head 上空出 8131（API）、8141（面板）、127.0.0.1:5000（registry）。
+6. **端口**：在 head 上空出 8131（API）、8141（面板）、127.0.0.1:5000（registry）。使用无推理时的 GPU 时钟（§11）时，
+   还要空出各节点的 8139（只接受来自 head 的请求）。
 
 ## 4. 编写拓扑
 
@@ -429,23 +430,26 @@ bootstrap 做的事情：
 | 分配表 `mix-17192-01e21cb9`（set A） | 按各 expert 误差的大小选出的分配表。下面的 KL 是用它测得的 |
 | 放置 `place-p4-25`（coding default） | 让 Pendant 承担约 25 % 计算的放置。在作者的实测中，20〜25 % 最快 |
 | 次数 `seed-ops8` | 选出上述分配表所用的、各 expert 的使用次数。只有次数，不含文本。启动时读取的学习数据的默认值 |
+| 敏感度表 `arq_scores.bin` | 实时动态替换（Soft-Pin）所用的各 expert 初始分与 KL 敏感度，随附在镜像内 |
 
 - 部件的名称由映射决定。只要用同一映射制作，在任何集群上名称都相同。2 个部件制作完成后（§8），
   即可直接使用这个搭配。
-- 在启动页面中，expert 选择该搭配，“Placement”（放置）选择 `place-p4-25`（§9）。选择放置后，分配表就会变为该放置的
+- 在启动页面中，expert 选择该搭配，“Placement”（放置）选择 `place-p4-25`（§9）。选择放置后，初始分配表就会变为该放置的
   分配表（`3805ab5f`）。
-- 运行期间，可以在面板的 [ BITS ] 中重新选择分配表（§11）。
+- **运行期间的实时动态替换（默认开启）**：启动后，后台线程会根据近期调用频率与 KL 敏感度从 NVMe 在 MXFP4 与 EXL3 3bit 之间实时升级或降级
+  expert，全程不暂停 decode（§11）。按次数计的有效位数约为 3.7〜3.8 bpw，按路由权重平方与 KL 敏感度加权的实际质量约为 4.0+ bpw。
+  如果在引擎设置中关闭“3/4-bit live swap”（`LIVE_MIX`），则保持启动时的分配表固定不变，可在 `[ BITS ]` 中手动重新选择（§11）。
 
 质量和速度的参考（作者的集群。TP 8 + Pendant 4，non-expert EXL3 5bit，使用 DSpark，放置 place-p4-25）。
 
 | | 全部 EXL3 3bit | 3/4 bit 混合 |
 |---|---|---|
-| 与原模型的 KL（代码与运维类文本。仅改变计算顺序时的下限约为 0.011） | 0.0286 | 0.0146 |
+| 与原模型的 KL（代码与运维类文本。仅改变计算顺序时的下限约为 0.011） | 0.0286 | 0.0146（固定分配表） |
 
-- 1 步的时间（上下文 16K，1 / 2 / 4 / 8 行）：60.55 / 71.75 / 92.2 / 121.65 ms。
-- prefill（32K）：925〜941 tok/s。
-- 较长的 decode（上下文 32K，输出 4,096。让模型读日语小说《心》并用日语论述）：40.3 ms/token（24.8 tok/s）。
-- 启动后的空闲内存：TP 4.6〜5.1 GB，Pendant 5.1〜5.6 GB。
+- 1 步的时间（上下文 16K，1 / 2 / 4 / 8 行）：59.7 / 70.7 / 92.2 / 121.65 ms。
+- prefill（32K〜128K）：925〜950 tok/s。
+- 持续 decode：25〜27 tok/s。
+- 启动后的空闲内存：TP 4.6〜5.1 GB，Pendant 4.4〜5.6 GB。
 
 ### 切分之后
 
@@ -597,7 +601,8 @@ engine、drafter、front、smoke。DSpark 阶段有时在 Weights 阶段中就�
 |---|---|
 | `POST /v1/chat/completions` | 推理（stream 与非 stream）。推理的路径只有这一个（没有 `/v1/completions`、`/v1/responses`、`/v1/embeddings`） |
 | `GET /v1/models` | 模型名称和上下文长度（`max_model_len`） |
-| `GET /health` | 与引擎连接正常时返回 200，否则返回 503。`structured` 中是结构化输出的状态 |
+| `GET /health` | 与引擎连接正常时返回 200，否则返回 503。`structured` 中是结构化输出的状态，`clock` 中是 GPU 时钟的状态 |
+| `GET /v1/clock` | 无推理时的 GPU 时钟（§11）：各节点的状态和时钟、降低和恢复的次数及所用时间 |
 | `POST /v1/tokenize` | 计算 token 数。请求体为 `{"prompt": "…"}`，或带有 `messages` 的 chat 请求体（按与推理相同的方式排列后计数）。返回 `count`、`max_model_len`、`tokens` |
 | `GET /metrics` | Prometheus 格式（名称与 vLLM 相同。如 `vllm:num_requests_running`） |
 
@@ -841,11 +846,16 @@ stream 时：
 
   Version 的名称格式为“最初制作的日期 - 内容的 sha 的前 8 位”。Version 只包含程序，不包含权重（更换 Version 后部件
   照常可用）。upgrade 会把该 Version 的 3/4 bit 混合记录（§7）中根目录里还没有的部分放入根目录。如果根目录不在默认位置，请使用 `<root>/bin/k31-install.sh`（它作用于该根目录。从其他路径调用时加 `-r <root>`）。
-- **重新选择 3/4 bit 的分配表**（12 台混合）：面板的 [ BITS ] 会统计启动以来各 expert 的使用次数。
-  点击“Expert optimization”（expert 优化）后，会根据这些次数生成把常用 expert 设为 MXFP4 的分配表，并显示估算
-  （替换的 expert 数、变更的层、估计的 4bit 选择率和 bpw）。按钮随之变为“Run optimization”（执行优化），点击后按估算在运行中替换
-  （只是在同一台节点内互换 3bit 和 4bit，不需要重新启动。推理进行中无法点击。如果估算之后有推理使次数发生变化，会重新显示估算并停止）。
-  替换结束后估算会消失；更改“Usage log”（利用記録）时也会消失。满意的话，用“Save”（保存）命名保存，下次启动时即可选择。
+- **3/4 bit 实时动态替换、保存与手动重选**（12 台混合）：
+  - **实时动态替换（默认，`LIVE_MIX=1`）**：无需暂停推理，后台会根据近期调用频率和 KL 敏感度在 MXFP4（4bit）与 EXL3 3bit 之间持续自动替换。
+    圆环上会显示升级（蓝色，逆时针飞向 9 点钟方向）与降级（橙色，顺时针移动）动画，每层内 4bit 与 3bit 始终分区对齐。`[ BITS ]` 显示实时的
+    `Effective bpw`（次数基准）、`Quality bpw (KL)` 和 `Live turnover`（初始 4bit 槽位被动态替换的比例与累计次数）。点击“Save”（保存）可将当前
+    4bit 分配表命名保存，供下次启动时选作初始分配表。
+  - **固定分配表与手动重新选择（`LIVE_MIX=0`）**：在引擎设置中关闭“3/4-bit live swap”并启动后，分配表保持固定。此时点击 `[ BITS ]` 中的
+    “Expert optimization”（expert最適化），会根据使用次数生成估算（替换数量、变更层数、估计 4bit 选择率与 bpw），按钮变为“Run optimization”
+    （最適化実行），在无推理时点击即可在线替换（若估算后次数发生变化，会刷新估算并停止）。满意时可用“Save”（保存）保留。
+- **面板内置对话（`[ CHAT ]`）**：点击圆环和平均速度下方的 `[ CHAT ]` 可展开简洁的浏览器流式对话窗口。对话保存在浏览器内存（`localStorage`）中，
+  支持折叠思考过程和多轮 KV 缓存续接；点击“Save locally”（ローカル保存）可下载为本地 Markdown（`.md`）文件，连按 2 次“Clear”（クリア）可清空。
 - **学习数据**（各 expert 的使用次数）：在启动页面的“Learning data”（学習データ）一行中选择启动时读取的一个（也可以不选。
   默认 `seed-ops8`；命令为 `k31-launch choose --learn <名称>`）。圆环的排列（使用顺序）和“Expert optimization”使用读取的学习数据
   加上本次的次数。停止时不会保存。要保留时，用 [ BITS ] 的“Save learning data”（学習データ保存），把读取的学习数据与本次的
@@ -855,6 +865,24 @@ stream 时：
 - **结构化输出**（`response_format` 的 JSON schema、强制的工具调用）默认关闭。要使用时，在“Engine settings”中打开
   “構造化出力”（结构化输出，`STRUCTURED`）后重新启动（用命令则是先 `k31-launch set STRUCTURED=1`，再 `restart`）。
   接受的格式和拒绝的内容见 §10“结构化输出”。
+- **无推理时的 GPU 时钟**：既没有请求、也没有 expert 交换的状态持续 30 秒后，前端会把所有节点的 GPU 降到 300 MHz。
+  下一个请求到来时，在交给引擎之前先恢复（要等所有节点的回复，会晚几 ms）。在 [ NODE ] 中，GPU 在 300 MHz 以下的节点，
+  名字前会显示月亮标记（引擎停止时，如果 GPU 在低时钟下休息，也会显示）。
+  需要在各节点上装一次小的常驻程序（`k31_clockd`，以 root 运行的 systemd 服务）。各节点的 sudo 必须无需密码即可使用：
+
+      ~/kimi31/bin/k31-install.sh clockd install      # 装到所有节点（只装部分节点时用 --nodes "编号 …"）
+      ~/kimi31/bin/k31-install.sh clockd status       # 各节点的状态和时钟
+      ~/kimi31/bin/k31-install.sh clockd remove       # 卸下（时钟恢复，文件移到各节点的 ~/trash/<日期>/）
+
+  恢复时的时钟：该节点有 `gpu-clock-cap.service`（`nvidia-smi -lgc 下限,上限`）时用其值，否则不锁定
+  （也可以指定，如 `--up 300,2200`）。常驻程序只接受来自 head 的指令。时钟降低期间如果 GPU 被使用（例如其他程序），
+  常驻程序会自己恢复时钟。没有装常驻程序的节点保持原样。不使用时，在“Engine settings”中关闭
+  “推論がないときの GPU クロック”（`IDLE_CLOCK`）；降低前的秒数是 `IDLE_CLOCK_S`（两者都从下次启动起生效）。
+  常驻程序是与引擎分开的服务，由各节点的 systemd 启动和停止（节点启动时随之启动，崩溃后会重新启动）。
+  在 [ NODE ] 标题下方的“クロック制御 ● 运行中的节点/全部节点”可以看到状态（引擎停止时也会显示）。圆点在所有节点都运行时为绿色，
+  有节点停止、无应答、未安装或版本较旧时为橙色，所有节点都未安装或已关闭时为灰色。有问题的节点名字前会显示“!”，
+  把光标放在该行上会显示原因。“版本较旧”是指该节点的 `k31_clockd.py` 与当前 Version 的不同：升级 Version 不会替换常驻程序，
+  需要再执行一次 `clockd install`。
 - **删除部件**（面板上没有此功能。需先停止引擎）：`~/kimi31/bin/k31-weights remove <part> --confirm <part>`。
   当前启动设置正在使用的部件不能删除。删除的部件只是被移到各节点的 `~/trash/<date>/` 中，要腾出空间，需要删除那里的内容。
 
@@ -884,10 +912,11 @@ stream 时：
 |---|---|
 | `~/kimi31/bin/k31-install.sh status` | Version、启动器、registry 的状态 |
 | `~/kimi31/bin/k31-install.sh topology-check` | 把拓扑与实际节点进行核对 |
-| `~/kimi31/bin/k31-install.sh push <Version>` | 把 Version 分发到所有节点并校验 |
-| `~/kimi31/bin/k31-install.sh upgrade <Version> [--restart]` | 更换 Version |
+| `~/kimi31/bin/k31-install.sh push <Version> [--nodes "编号 …"]` | 把 Version 分发到所有（或指定）节点并校验 |
+| `~/kimi31/bin/k31-install.sh upgrade <Version> [--restart] [--nodes "编号 …"]` | 更换 Version |
 | `~/kimi31/bin/k31-install.sh rollback [--restart]` | 回退到前 1 个 Version |
 | `~/kimi31/bin/k31-install.sh launcher restart [<Version>]` | 重新运行启动器 |
+| `~/kimi31/bin/k31-install.sh clockd install\|status\|remove` | 在所有节点上安装、查看、卸下无推理时 GPU 时钟的常驻程序（§11） |
 | `~/kimi31/bin/k31-weights status` | 源权重、部件、作业的一览 |
 | `~/kimi31/bin/k31-weights plan base,ne5,head6,dspark,experts --map standard-map` | 配置试算（与页面相同） |
 | `~/kimi31/bin/k31-weights make base,ne5,head6,dspark,experts --map standard-map` | 制作部件（与页面相同） |
