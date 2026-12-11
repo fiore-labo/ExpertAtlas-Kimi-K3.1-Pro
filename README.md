@@ -4,47 +4,58 @@
 
 Kimi K3.1-Pro (Moonshot AI: 92 layers, 896 experts a layer, 1.56 TB as released) on NVIDIA DGX Spark (GB10, 128 GB of
 unified memory each): **16 nodes** with the experts as released (MXFP4), or **12 nodes** with 4 Pendants. On 12 nodes,
-**3/4-bit mixing** is recommended: the most used experts are read in MXFP4, the rest in EXL3 3-bit (more accurate than
-all EXL3 3-bit: KL to the original model 0.0286 → 0.0146). Package **20261206-b57beb40**.
+**3/4-bit mixing** is recommended: frequently used experts are read in MXFP4 and the rest in EXL3 3-bit, with live
+background swapping while inference runs (more accurate than all EXL3 3-bit: KL to the original model 0.0286 → 0.0146,
+reaching ~4.0 quality bpw under live swapping). Package **R2 · 20261211-2184eb3f**.
 
-The package holds what Fiore-lab wrote (`k31-20261206-b57beb40.files.tar.zst`): the engine, the Pendant daemon, the
+The package holds what Fiore-lab wrote (`k31-20261211-2184eb3f.files.tar.zst`): the engine, the Pendant daemon, the
 OpenAI-compatible API (the front), the panel (Expert Atlas), the launcher, the start script and the weights tool. Its
 only third-party parts are the panel's font and llguidance (MIT, `bin/libllguidance.so`, the grammar engine of the
-structured output, which is off by default; see License). The install assembles the image `k31:20261206-b57beb40` on your head
+structured output, which is off by default; see License). The install assembles the image `k31:20261211-2184eb3f` on your head
 over the runtime k31-runtime:r3, which it builds there from its publishers' own sources: NVIDIA's CUDA base image and CUDA
 repository, Ubuntu and PyPI. The weights are not in the package either: they come from Hugging Face.
 
-## What is new (since 20261202-dd20409f)
+## What is new in R2 (since 20261206-b57beb40)
 
-- **Higher accuracy on 12 nodes (3/4-bit mixing).** Each expert is read in EXL3 3-bit or in MXFP4 (the original model's
-  4-bit). With the 21 % most used (17,192 experts) in MXFP4, the KL to the original model falls from 0.0286 (all EXL3
-  3-bit) to **0.0146**. Against the floor of changing only the order of the sums (about 0.011), about four fifths of what
-  the quantization added is won back (Fiore-lab's fleet, measured on coding and operations text).
-  - **Effective bits**: stored, the experts average 3.21 bits (MXFP4 counted as 4, EXL3 3-bit as 3), but the 4-bit ones
-    are the most picked, so the experts actually picked average about 3.5 bits (the effective bits, shown on the panel's
-    hub): about half of the picks are 4-bit (coding and operations text; 3.3–3.4 bits on a Japanese novel).
-  - Fiore-lab's combination, tables and placement are in the package and the install puts them under the root. Once the
-    two expert parts (EXL3 3-bit and MXFP4) are cut, they can be chosen as they are.
-  - While running, the panel's [ BITS ] chooses again which experts are MXFP4 from how often they were used, and swaps
-    them in place with no restart.
-- **Placements**: the experts' layout is set from a target share of the work on the Pendants, saved and chosen at the
-  start. 20–25 % was the fastest on Fiore-lab's fleet; the package's `place-p4-25` is about 25 %.
-- **Faster decode steps** (12 nodes, 3/4-bit, 16K context, 1 / 2 / 4 / 8 rows): 63.4 / 74.9 / 96.9 / 124.1 ms →
-  60.55 / 71.75 / 92.2 / 121.65 ms. The output's bits are the same as before.
-- **The Pendants' memory stays put**: a Pendant's compute graphs are made for row buckets (1, 2, 3, 6, 8, 12, 16), all of
-  them at the start. Concurrent requests no longer eat its free memory (lowest 2.4 GB → 4.9 GB on Fiore-lab's fleet).
-  Same output, same speed.
-- **Structured output** (off by default): `response_format` (`json_object`, `json_schema`) and `tool_choice` (`required`,
-  a function's name) held to their JSON schema. Turn on "Structured output" (構造化出力) in Engine settings and restart.
-- **The panel**: KV POOL as a tree, the experts' arc in the colours of their bits, the [ BITS ] and [ PLACEMENT ] cards,
-  the launch screen's combination, table and placement.
-- **Commands**: `k31-weights make … --map pendant4-map --format exl3-3+mxfp4` (both parts and their combination),
-  `k31-launch choose --combo <combination> --placement <placement>`.
-- **Learning data**: a stop no longer saves the counts of use by itself. [ BITS ]' "Save learning data" saves them, and the launch
-  screen chooses the one a start reads.
-- **Documents**: the guide's §10 now describes the API in full (tool calls, the forms structured output accepts and refuses, curl
-  examples). A new document, "The format of the weight parts" (`K31_WEIGHTS_FORMAT_en.md`), describes how the source files are cut,
-  the maps, the forms of tables and placements, and what is checked at start, far enough to make parts without the tool.
+- **Zero-stall 3/4-bit live expert swapping (on by default, `LIVE_MIX=1`).** On 12-node `EXL3-3 + MXFP4` mixing (21 % =
+  17,192 MXFP4 slots; existing cut parts work unchanged), a background thread promotes and demotes experts between MXFP4
+  and EXL3 3-bit from NVMe in real time without pausing decode.
+  - **Soft-Pin (100 % dynamic adaptation)**: the startup allocation begins with decaying seed scores rather than hard pins,
+    so every expert can be promoted or evicted dynamically by recent frequency and per-expert KL sensitivity (bundled in
+    `arq_scores.bin`). Dedicated copy streams and one-step quarantine slots keep step-boundary overhead effectively 0 ms.
+  - **Higher effective and quality bpw**: at the same 3.21-bit stored average, pick-count effective bits rise from ~3.5 bpw
+    (static table) to **~3.7–3.8 bpw** (physical EXL3 3.005 / MXFP4 4.25 bpw), and routing-weight² / KL-sensitivity
+    weighted **quality bpw reaches ~4.0+ bpw** as residency adapts to the active topic.
+  - To run with a fixed table (and manual two-step "Expert optimization" in `[ BITS ]`), turn off "3/4-bit live swap"
+    (`LIVE_MIX`) in Engine settings.
+- **Faster 12-node 3/4-bit prefill and decode**: GB10 mixed-MoE kernel and prefill pipeline tuning bring 128K coding-bench
+  prefill to **~925–950 tok/s** and 16K decode steps (1 / 2 / 4 / 8 rows) to **59.7 / 70.7 / 92.2 / 121.65 ms** (**25–27 tok/s**
+  sustained decode).
+- **Idle GPU clock power saving (`k31_clockd`, `IDLE_CLOCK=1`)**: after 30 seconds with no request or swap, the front drops
+  every node's GPU clock to 300 MHz and raises it automatically before the next request (install once via
+  `~/kimi31/bin/k31-install.sh clockd install`; `[ NODE ]` shows `Clock control ● running/all` and a moon icon while resting).
+- **Expert Atlas panel upgrades**:
+  - **Live concentric-ring swap animation & clean 4/3-bit partitioning**: promoted 4-bit experts fly counter-clockwise
+    toward 9 o'clock and demoted 3-bit experts fly clockwise along each layer's ring, keeping 4-bit and 3-bit arcs cleanly
+    separated at all times.
+  - **Live `[ BITS ]` quality telemetry**: displays pick-count `Effective bpw`, `Quality bpw (KL / w²)`, `Live turnover`
+    (TP / Pendant turnover % and cumulative swap count), and an explanatory info popover.
+  - **Collapsible `[ CHAT ]`**: built-in browser-stored (`localStorage`) streaming chat directly below the circle and speed
+    averages, with collapsible thinking blocks, multi-turn KV cache continuation, and local Markdown (`.md`) download.
+  - **71 % lower live stream bandwidth & adaptive mobile pacing**: 10-bit binary packing (`pack=1`) cuts active decode panel
+    traffic by ~71 % (and initial page-open burst by 97 %), while fractional arrival-interval pacing keeps expert flashes
+    smooth on mobile/VPN links and 120 Hz screens.
+
+### Highlights from earlier releases (20261202-dd20409f to 20261206-b57beb40)
+
+- **12-node 3/4-bit mixing & placements**: reading the top 21 % (17,192) experts in MXFP4 and the rest in EXL3 3-bit cuts KL
+  to the original model from 0.0286 to **0.0146** (against the ~0.011 floating-point reordering floor). Includes the ~25 %
+  Pendant placement `place-p4-25`, preset tables, and `seed-ops8` learning data.
+- **Stable Pendant memory & structured output**: all row-bucket CUDA Graphs (1, 2, 3, 6, 8, 12, 16) are captured at startup
+  so concurrent requests never erode free memory. Optional schema-constrained `response_format` (`json_object`, `json_schema`)
+  and `tool_choice` via llguidance (`STRUCTURED=1`).
+- **Documentation**: full operational & API guide (`K31_GUIDE_en.md`) and complete binary/slice specification
+  (`K31_WEIGHTS_FORMAT_en.md`).
 
 ## How it runs
 
@@ -68,19 +79,19 @@ repository, Ubuntu and PyPI. The weights are not in the package either: they com
 | Experts | MXFP4, as released | 21 % (17,192, the most used) in MXFP4, the rest in EXL3 3-bit | EXL3 3-bit ([fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit)) |
 | Expert map | `standard-map.bin` | `pendant4-map.bin` (Pendants on TP ranks 2, 5, 6, 7) | the same |
 | Download | the model 1.56 TB, DSpark 5 GB (+ EXL3 5-bit non-experts 34 GB, optional) | the same + the EXL3 3-bit experts 1.02 TB | the same |
-| Expert bits, stored mean / effective (MXFP4 counted as 4, EXL3 3-bit as 3) | 4 / 4 | 3.21 / about 3.5 | 3 / 3 |
-| KL against the original model, code and operations text (the floor, from only reordering the computation: about 0.011) | the floor | 0.0146 | 0.0286 |
+| Expert bits, stored mean / effective | 4 / 4 | 3.21 / ~3.7–3.8 (KL quality ~4.0) | 3 / 3 |
+| KL against the original model, code and operations text (the floor, from only reordering the computation: about 0.011) | the floor | 0.0146 (static) | 0.0286 |
 
 All three use the same image: the setup is the parts you cut and choose at the start, so one fleet can hold them side by
 side and switch on the panel. The non-experts run in BF16 (as released) or EXL3 5-bit (decode about 20 % faster, more
 room for KV).
 
-3/4-bit mixing puts the EXL3 3-bit and the MXFP4 expert parts of the same map on each node, and chooses at the start
-which experts are read in MXFP4 (the table). The maker's combination, table and placement (the Pendants take about 25 %
-of the computation) are in the package and are put in place when you install. While it runs, the table can be chosen
-again from the counts of use and swapped in without a restart. Measured on the maker's fleet (EXL3 5-bit non-experts,
-DSpark on): prefill 925–941 tok/s at 32K, a longer decode 40.3 ms a token (24.8 tok/s), a step 60.55 ms (1 row) to
-121.65 ms (8 rows).
+3/4-bit mixing puts the EXL3 3-bit and the MXFP4 expert parts of the same map on each node, and chooses an initial MXFP4
+allocation at the start. The maker's combination, table and placement (the Pendants take about 25 % of the computation)
+are in the package and are put in place when you install. While running, experts are swapped live in the background
+between MXFP4 and EXL3 3-bit without pausing inference by default (or swapped manually from usage counts when live swap
+is turned off). Measured on the maker's fleet (EXL3 5-bit non-experts, DSpark on): prefill 925–950 tok/s at 32K–128K,
+sustained decode 25–27 tok/s, a step 59.7 ms (1 row) to 121.65 ms (8 rows).
 
 ## What you need
 
@@ -96,7 +107,7 @@ DSpark on): prefill 925–941 tok/s at 32K, a longer decode 40.3 ms a token (24.
 
 ## Getting started
 
-    v=20261206-b57beb40; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
+    v=20261211-2184eb3f; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
     mkdir k31-$v && cd k31-$v && curl -fLO $u/SHA256SUMS
     awk '{print $2}' SHA256SUMS | while read -r f; do curl -fLO "$u/$f"; done
     sha256sum -c SHA256SUMS                                    # every file OK

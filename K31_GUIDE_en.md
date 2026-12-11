@@ -142,7 +142,8 @@ bootstrap only checks these; it does not fix them. If something is missing, it p
 
 5. **CX7 addresses**: set the NCCL addresses (the 8 TP nodes) and the addresses at both ends of each Pendant cable beforehand, with netplan or similar.
    Use a separate network for each cable (in the sample, 10.2.<TP rank>.1 and .2). The parts are also distributed over these addresses.
-6. **Ports**: keep 8131 (API), 8141 (panel) and 127.0.0.1:5000 (registry) free on the head.
+6. **Ports**: keep 8131 (API), 8141 (panel) and 127.0.0.1:5000 (registry) free on the head. To use the idle GPU clock (§11), also
+   8139 on every node (it takes requests from the head only).
 
 ## 4. Write the topology
 
@@ -430,23 +431,27 @@ are put there (files already in the root are not overwritten).
 | Table `mix-17192-01e21cb9` (set A) | Chosen by the size of each expert's error. The KL below was measured with it |
 | Placement `place-p4-25` (coding default) | A placement that gives the Pendants about 25 % of the computation. In the maker's measurements, 20–25 % is the fastest |
 | Counts `seed-ops8` | How many times each expert was used, from which the tables above were chosen. Counts only; it holds no text. The default learning data a start reads |
+| Sensitivity table `arq_scores.bin` | Per-expert initial scores and KL sensitivity used by live 3/4-bit swapping (Soft-Pin), bundled inside the image |
 
 - The part names are decided by the map. Made with the same map, they have the same names on any fleet. Once the two parts exist (§8),
   this combination can be used as it is.
-- On the launch screen, choose the combination for expert, and `place-p4-25` for Placement (§9). When you choose the placement, the table
-  becomes that placement's (`3805ab5f`).
-- While it runs, you can choose the table again with [ BITS ] in the panel (§11).
+- On the launch screen, choose the combination for expert, and `place-p4-25` for Placement (§9). When you choose the placement, the initial
+  table becomes that placement's (`3805ab5f`).
+- **Live swapping while running (on by default)**: once started, a background thread promotes and demotes experts between MXFP4 and EXL3 3-bit
+  from NVMe in real time by recent frequency and KL sensitivity without pausing decode (§11), raising pick-count effective bits to ~3.7–3.8 bpw
+  and routing-weight² / KL-weighted quality bpw to ~4.0+ bpw. Turning off "3/4-bit live swap" (`LIVE_MIX`) in Engine settings keeps the startup
+  table fixed so you can re-choose it manually from `[ BITS ]` (§11).
 
 A guide to quality and speed (the maker's fleet: TP 8 + Pendant 4, non-expert EXL3 5bit, DSpark on, placement place-p4-25):
 
 | | All EXL3 3bit | 3/4-bit mixing |
 |---|---|---|
-| KL against the original model (code and operations text; the floor from changing only the order of computation is about 0.011) | 0.0286 | 0.0146 |
+| KL against the original model (code and operations text; the floor from changing only the order of computation is about 0.011) | 0.0286 | 0.0146 (static table) |
 
-- Time per step (context 16K, 1 / 2 / 4 / 8 rows): 60.55 / 71.75 / 92.2 / 121.65 ms.
-- prefill (32K): 925–941 tok/s.
-- Longer decode (context 32K, output 4,096; a Japanese novel, Kokoro, read and discussed in Japanese): 40.3 ms/token (24.8 tok/s).
-- Free memory after start: TP 4.6–5.1 GB, Pendant 5.1–5.6 GB.
+- Time per step (context 16K, 1 / 2 / 4 / 8 rows): 59.7 / 70.7 / 92.2 / 121.65 ms.
+- prefill (32K–128K): 925–950 tok/s.
+- Sustained decode: 25–27 tok/s.
+- Free memory after start: TP 4.6–5.1 GB, Pendant 4.4–5.6 GB.
 
 ### After cutting
 
@@ -600,7 +605,8 @@ It is an OpenAI-compatible API. Send requests to port 8131 on the head (the fron
 |---|---|
 | `POST /v1/chat/completions` | Inference (with or without stream). This is the only path for inference (there is no `/v1/completions`, `/v1/responses` or `/v1/embeddings`) |
 | `GET /v1/models` | The model name and the context length (`max_model_len`) |
-| `GET /health` | 200 if it is connected to the engine, 503 if not. `structured` holds the state of the structured output |
+| `GET /health` | 200 if it is connected to the engine, 503 if not. `structured` holds the state of the structured output, `clock` that of the GPU clock |
+| `GET /v1/clock` | The idle GPU clock (§11): every node's state and clock, how many times and how long the clocks went down and up |
 | `POST /v1/tokenize` | Counts tokens. `{"prompt": "…"}`, or a chat body with `messages` (laid out in the same form as for inference, then counted). The answer has `count`, `max_model_len` and `tokens` |
 | `GET /metrics` | Prometheus format (the same names as vLLM, such as `vllm:num_requests_running`) |
 
@@ -843,12 +849,19 @@ Example (always call one of the tools / call a chosen tool once; add one of the 
 
   A Version name is "the date it was first built - the first 8 digits of the content's sha". It is the program only and contains no weights (the parts stay
   usable when you change the Version). upgrade puts in place the records of that Version for 3/4-bit mixing (§7) that are not in the root yet. If you changed the root from the default, use `<root>/bin/k31-install.sh` (it acts on that root; to call it from another path, use `-r <root>`).
-- **Choose the 3/4-bit table again** (12-node mixing): [ BITS ] in the panel counts how many times each expert has been used since the start.
-  Pressing "Expert optimization" (expert最適化) makes a table that puts the experts most used by those counts in MXFP4 and shows the estimate
-  (how many experts swap, the layers changed, the estimated 4-bit pick rate and bpw). The button becomes "Run optimization" (最適化実行), which swaps the
-  table in as estimated while running (it only swaps 3bit and 4bit within the same node, so no restart is needed; it cannot be pressed during inference;
-  if inference changed the counts after the estimate, it shows the estimate again and stops). The estimate goes when the swap ends, or when you change
-  "Usage log" (利用記録). If you like the result, keep it under a name with "Save" (保存), and you can choose it from the next start.
+- **Live 3/4-bit swapping, saving, and manual re-selection** (12-node mixing):
+  - **Live swapping (default, `LIVE_MIX=1`)**: experts are promoted and demoted between MXFP4 (4-bit) and EXL3 3-bit automatically in the
+    background by recent frequency and KL sensitivity without pausing inference. Promoted cells fly counter-clockwise toward 9 o'clock and
+    demoted cells fly clockwise along each layer's ring, keeping 4-bit and 3-bit arcs cleanly separated. `[ BITS ]` shows live pick-count
+    `Effective bpw`, `Quality bpw (KL)`, and `Live turnover` (share of initial 4-bit slots replaced and total swap count). Pressing "Save"
+    (保存) saves the current 4-bit allocation under a name so you can pick it as a future startup allocation.
+  - **Fixed allocation & manual re-selection (`LIVE_MIX=0`)**: if you turn off "3/4-bit live swap" in Engine settings and start, the table stays
+    fixed until you press "Expert optimization" (expert最適化) in `[ BITS ]`. That computes an estimate from usage counts (experts swapped,
+    layers changed, estimated 4-bit pick rate and bpw) and turns the button into "Run optimization" (最適化実行), which swaps the table in while
+    no inference runs (if counts grew in between, it refreshes the estimate and stops). Use "Save" (保存) to keep the new table for future starts.
+- **Built-in panel chat (`[ CHAT ]`)**: click `[ CHAT ]` below the circle and speed averages to expand a lightweight streaming chat directly in
+  the browser. Messages are stored in browser memory (`localStorage`) with collapsible thinking blocks and multi-turn KV cache continuation;
+  "Save locally" (ローカル保存) downloads the conversation as Markdown (`.md`), and "Clear" (クリア, two presses) clears it.
 - **Learning data** (how many times each expert was used): choose the one a start reads on the launch screen's "Learning data" (学習データ)
   row, one or none (default `seed-ops8`; on the command line `k31-launch choose --learn <name>`). The ring's order (使用順) and "Expert
   optimization" use the learning data read plus this run's counts. Nothing is saved when you stop. To keep them, "Save learning data"
@@ -859,6 +872,28 @@ Example (always call one of the tools / call a chosen tool once; add one of the 
 - **Structured output** (JSON schemas in `response_format`, forced tool calls) is off by default. To use it, turn on "Structured output"
   (構造化出力; `STRUCTURED`) in Engine settings and restart (by command, `k31-launch set STRUCTURED=1`, then `restart`).
   The forms it accepts and the ones it refuses are in §10 "Structured output".
+- **The GPU clock while there is no inference**: after 30 seconds with no request and no exchange of experts, the front puts every
+  node's GPU at 300 MHz. When the next request comes, it puts them back before the engine gets it (it waits for every node's
+  answer: a few ms). On [ NODE ], a moon mark is shown before the name of a node whose GPU is at 300 MHz or below (also while the
+  engine is stopped, if the GPU rests at a low clock).
+  A small daemon (`k31_clockd`, a systemd service run as root) is put on every node once; each node's sudo must work without a
+  password:
+
+      ~/kimi31/bin/k31-install.sh clockd install      # on every node (--nodes "ids ..." for some)
+      ~/kimi31/bin/k31-install.sh clockd status       # each node's state and clock
+      ~/kimi31/bin/k31-install.sh clockd remove       # remove it (the clock back up, the files to each node's ~/trash/<date>/)
+
+  The clock it goes back to is the node's `gpu-clock-cap.service` (`nvidia-smi -lgc low,high`) if there is one, else no lock
+  (or give it, e.g. `--up 300,2200`). The daemon takes requests from the head only. If the GPU is used while the clock is down
+  (another program, for example), the daemon puts it back by itself. A node without the daemon is left as it is. To stop
+  using it, turn off "GPU clock with no inference" (`IDLE_CLOCK`) in Engine settings; the seconds before the clocks go down are
+  `IDLE_CLOCK_S` (both from the next start).
+  The daemon is a service apart from the engine: each node's systemd starts and stops it (it comes up with the node and is
+  started again if it falls). "Clock control ● running nodes/all" under the [ NODE ] title shows how it is (also while the engine
+  is stopped). The dot is green when it runs on every node, amber when a node's is stopped, not answering, missing or older, and
+  grey when no node has it or it is off. A node with a problem gets a "!" before its name; its row's tooltip says why. "Older"
+  means the node's `k31_clockd.py` differs from this Version's: an upgrade does not replace the daemon, so run
+  `clockd install` again.
 - **Remove a part** (not in the panel; stop the engine first): `~/kimi31/bin/k31-weights remove <part> --confirm <part>`.
   A part used in the current launch settings cannot be removed. Removed parts are only moved to `~/trash/<date>/` on each node, so delete that to free space.
 
@@ -888,10 +923,11 @@ Example (always call one of the tools / call a chosen tool once; add one of the 
 |---|---|
 | `~/kimi31/bin/k31-install.sh status` | Version, launcher and registry state |
 | `~/kimi31/bin/k31-install.sh topology-check` | Check the topology against the actual nodes |
-| `~/kimi31/bin/k31-install.sh push <Version>` | Distribute a Version to every node and verify it |
-| `~/kimi31/bin/k31-install.sh upgrade <Version> [--restart]` | Switch to a Version |
+| `~/kimi31/bin/k31-install.sh push <Version> [--nodes "ids …"]` | Distribute a Version to every node (or specified nodes) and verify it |
+| `~/kimi31/bin/k31-install.sh upgrade <Version> [--restart] [--nodes "ids …"]` | Switch to a Version |
 | `~/kimi31/bin/k31-install.sh rollback [--restart]` | Go back to the previous Version |
 | `~/kimi31/bin/k31-install.sh launcher restart [<Version>]` | Restart the launcher |
+| `~/kimi31/bin/k31-install.sh clockd install\|status\|remove` | Put on, look at or remove the idle GPU clock's daemon on every node (§11) |
 | `~/kimi31/bin/k31-weights status` | List of source weights, parts and jobs |
 | `~/kimi31/bin/k31-weights plan base,ne5,head6,dspark,experts --map standard-map` | Placement estimate (same as the screen) |
 | `~/kimi31/bin/k31-weights make base,ne5,head6,dspark,experts --map standard-map` | Make parts (same as the screen) |
