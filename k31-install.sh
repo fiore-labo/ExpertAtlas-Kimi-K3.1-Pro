@@ -73,7 +73,7 @@ CMD=${1:-}; [ $# -gt 0 ] && shift
 U=$(id -u) G=$(id -g) UN=$(id -un)
 SSHH="-o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=5 -o ServerAliveCountMax=3"
 RUNTIME=k31-runtime:r3
-RELEASE_SERIES=R2
+RELEASE_SERIES=R3
 # the runtime's sources, pinned (runtime_dockerfile): NVIDIA's CUDA 13.0.1 base image (the manifest list's
 # digest on Docker Hub) and the Python packages at the versions r2 ran (its dist-info); pip, setuptools and wheel are Ubuntu's
 CUDA_BASE="nvidia/cuda:13.0.1-base-ubuntu24.04@sha256:f8ef28f579ea42a44b415d2c5d46f788e6a9b395c6c83f2929416e1fc192c143"

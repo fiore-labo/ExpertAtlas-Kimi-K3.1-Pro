@@ -3,19 +3,48 @@
 **English** | [日本語](README.ja.md) | [简体中文](README.zh-CN.md)
 
 Kimi K3.1-Pro (Moonshot AI: 92 layers, 896 experts a layer, 1.56 TB as released) on NVIDIA DGX Spark (GB10, 128 GB of
-unified memory each): **16 nodes** with the experts as released (MXFP4), or **12 nodes** with 4 Pendants. On 12 nodes,
-**3/4-bit mixing** is recommended: frequently used experts are read in MXFP4 and the rest in EXL3 3-bit, with live
-background swapping while inference runs (more accurate than all EXL3 3-bit: KL to the original model 0.0286 → 0.0146,
-reaching ~4.0 quality bpw under live swapping). Package **R2 · 20261211-2184eb3f**.
+unified memory each): **16 nodes** with the experts as released (MXFP4), **12 nodes** with 4 Pendants, or **8 TP nodes
+alone (Slice-8)** (as well as any 2–8 Pendant subset). On 12 nodes, **3/4-bit mixing** is recommended: frequently used
+experts are read in MXFP4 and the rest in EXL3 3-bit, with live background swapping while inference runs (more accurate
+than all EXL3 3-bit: KL to the original model 0.0286 → 0.0146, reaching ~4.0 quality bpw under live swapping). Package
+**R3 · 20261213-de1ff60c**.
 
-The package holds what Fiore-lab wrote (`k31-20261211-2184eb3f.files.tar.zst`): the engine, the Pendant daemon, the
+The package holds what Fiore-lab wrote (`k31-20261213-de1ff60c.files.tar.zst`): the engine, the Pendant daemon, the
 OpenAI-compatible API (the front), the panel (Expert Atlas), the launcher, the start script and the weights tool. Its
 only third-party parts are the panel's font and llguidance (MIT, `bin/libllguidance.so`, the grammar engine of the
-structured output, which is off by default; see License). The install assembles the image `k31:20261211-2184eb3f` on your head
+structured output, which is off by default; see License). The install assembles the image `k31:20261213-de1ff60c` on your head
 over the runtime k31-runtime:r3, which it builds there from its publishers' own sources: NVIDIA's CUDA base image and CUDA
 repository, Ubuntu and PyPI. The weights are not in the package either: they come from Hugging Face.
 
-## What is new in R2 (since 20261206-b57beb40)
+## What is new in R3 (since 20261211-2184eb3f [R2])
+
+- **Node-first launch workflow (8–16 nodes) & automatic startup weight cutting / container push**:
+  - `[ LAUNCH ]` (and `k31-launch choose`) now follows a clean **1) Select Nodes** (`8n` / `12n` / `16n` presets or any
+    2–8 Pendant checkboxes) → **2) Select Weights** (`EXL3 3-bit + MXFP4`, `EXL3 3-bit`, `MXFP4`, `EXL3 3-bit + ARQ`,
+    `EXL3 2-bit + ARQ (Slice-8)`, `non-expert`, `head`, `DSpark`, `SpecTree`, `KV size`, `Concurrent inference`) →
+    **3) `Check` / `Start`** flow.
+  - The separate manual weight-cutting tab has been removed: place un-sliced base weights under `~/kimi31/source/` on
+    `head` only and press `Start`. Any missing engine container image (`k31:20261213-de1ff60c`) is pushed automatically, and any
+    missing weight slices are cut, verified, and distributed over 200GbE RoCE. Subsequent starts open each node's local
+    files read-only with **zero network transfers and zero disk writes** (even if `source/` on `head` is deleted afterwards).
+- **Standalone pre-launch `Check` button (`k31-launch dist-check`)**:
+  - Pressing `Check` runs **standalone the exact same pre-flight check executed when `Start` is pressed**—settings/port/KV
+    rules, node×weight compatibility & per-node **128 GB memory estimator**, and a ~0.2 s parallel SSH check across all
+    selected nodes (RoCE link carrier, GPU health & idle check, live `MemAvailable`, Docker image layers/manifest, and
+    exact byte-size verification of sliced weight files)—with a toggleable per-node **`Details`** breakdown.
+- **SpecTree multi-branch draft tree verification (`SPEC_TREE=auto` default)**:
+  - Verifies up to 4 DSpark candidate draft branches in a single weight cycle using a tree attention mask across MLA, DSA,
+    KDA, and MoE. Non-branching steps bypass tree indexing with zero overhead (preserving full 925–950 tok/s prefill), and
+    `Auto` (`auto`, default) switches step by step based on config, temperature, thinking state, draft confidence, and
+    acceptance length (also switchable live on `[ NODE ]` or via `POST /v1/schedule`).
+- **8-node TP8 standalone (`Slice-8`), built-in `Guide` tab, and `Usage data` (default `None`)**:
+  - Supports running on **8 TP nodes without Pendants** via 4K-aligned CRC64 + SHA-256 verified **Slice-8** records
+    (`~/kimi31/s8_cache/`).
+  - Added a built-in **`Guide`** (`使い方`) tab in the panel header with directory trees, disk requirements, Hugging Face
+    download commands, and API/CLI examples. Renamed "Learning data" to **`Usage data`** (`使用頻度データ`) and changed its
+    startup default to `None` (since live swapping adapts dynamically without pre-loaded usage history).
+
+### Highlights from R2 and earlier releases (20261202-dd20409f to 20261211-2184eb3f)
 
 - **Zero-stall 3/4-bit live expert swapping (on by default, `LIVE_MIX=1`).** On 12-node `EXL3-3 + MXFP4` mixing (21 % =
   17,192 MXFP4 slots; existing cut parts work unchanged), a background thread promotes and demotes experts between MXFP4
@@ -45,12 +74,9 @@ repository, Ubuntu and PyPI. The weights are not in the package either: they com
   - **71 % lower live stream bandwidth & adaptive mobile pacing**: 10-bit binary packing (`pack=1`) cuts active decode panel
     traffic by ~71 % (and initial page-open burst by 97 %), while fractional arrival-interval pacing keeps expert flashes
     smooth on mobile/VPN links and 120 Hz screens.
-
-### Highlights from earlier releases (20261202-dd20409f to 20261206-b57beb40)
-
 - **12-node 3/4-bit mixing & placements**: reading the top 21 % (17,192) experts in MXFP4 and the rest in EXL3 3-bit cuts KL
   to the original model from 0.0286 to **0.0146** (against the ~0.011 floating-point reordering floor). Includes the ~25 %
-  Pendant placement `place-p4-25`, preset tables, and `seed-ops8` learning data.
+  Pendant placement `place-p4-25`, preset tables, and `seed-ops8` usage data.
 - **Stable Pendant memory & structured output**: all row-bucket CUDA Graphs (1, 2, 3, 6, 8, 12, 16) are captured at startup
   so concurrent requests never erode free memory. Optional schema-constrained `response_format` (`json_object`, `json_schema`)
   and `tool_choice` via llguidance (`STRUCTURED=1`).
@@ -68,23 +94,23 @@ repository, Ubuntu and PyPI. The weights are not in the package either: they com
   rewritten with a few changes), the draft is taken from where that text appeared and checked in the same way. On such
   requests a token takes 18–33 % less time; other requests are unchanged. Adding `K31_SV_COPY=0` to the engine settings'
   "Other environment variables" turns it off.
-- Before the first start, the weights are **cut** into each node's share (*parts*) and put on that node; a start then
-  reads only its own share (about 3.5 minutes).
+- On the first start, the weights are automatically **cut** from `head`'s `source/` into each node's share (*parts* or
+  *Slice-8*) and placed on that node; subsequent starts read each node's local files read-only (about 3.5 minutes, zero
+  transfers and zero disk writes).
 
 ## Setups
 
-| | 16 nodes | 12 nodes, 3/4-bit mixing (recommended) | 12 nodes, EXL3 3-bit only |
-|---|---|---|---|
-| Nodes | 8 TP + 8 Pendant | 8 TP + 4 Pendant | 8 TP + 4 Pendant |
-| Experts | MXFP4, as released | 21 % (17,192, the most used) in MXFP4, the rest in EXL3 3-bit | EXL3 3-bit ([fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit)) |
-| Expert map | `standard-map.bin` | `pendant4-map.bin` (Pendants on TP ranks 2, 5, 6, 7) | the same |
-| Download | the model 1.56 TB, DSpark 5 GB (+ EXL3 5-bit non-experts 34 GB, optional) | the same + the EXL3 3-bit experts 1.02 TB | the same |
-| Expert bits, stored mean / effective | 4 / 4 | 3.21 / ~3.7–3.8 (KL quality ~4.0) | 3 / 3 |
-| KL against the original model, code and operations text (the floor, from only reordering the computation: about 0.011) | the floor | 0.0146 (static) | 0.0286 |
+| | 16 nodes | 12 nodes, 3/4-bit mixing (recommended) | 12 nodes, EXL3 3-bit only | 8 nodes, TP8 standalone (Slice-8) |
+|---|---|---|---|---|
+| Nodes | 8 TP + 8 Pendant | 8 TP + 4 Pendant | 8 TP + 4 Pendant | 8 TP (no Pendant) |
+| Experts | MXFP4, as released | 21 % (17,192) in MXFP4, the rest in EXL3 3-bit | EXL3 3-bit ([fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit)) | EXL3 3-bit (+ MXFP4 mix) or EXL3 2-bit + ARQ |
+| Expert map | `standard-map.bin` | `pendant4-map.bin` (Pendants on TP ranks 2, 5, 6, 7) | the same | none (TP 8-way Slice-8) |
+| Download | the model 1.56 TB, DSpark 5 GB (+ EXL3 5-bit non-experts 34 GB, rec.) | the same + EXL3 3-bit experts 1.02 TB | the same | the same (2-bit+ARQ uses its sources) |
+| Expert bits, stored mean / effective | 4 / 4 | 3.21 / ~3.7–3.8 (KL quality ~4.0) | 3 / 3 | 3–3.17 (or 2 + ARQ) |
+| KL against the original model, code and operations text (floor: ~0.011) | the floor | 0.0146 (static) | 0.0286 | 0.015–0.0286 (3/4-bit to 3-bit) |
 
-All three use the same image: the setup is the parts you cut and choose at the start, so one fleet can hold them side by
-side and switch on the panel. The non-experts run in BF16 (as released) or EXL3 5-bit (decode about 20 % faster, more
-room for KV).
+All setups run from the same image: you simply pick the nodes and weight format on `[ LAUNCH ]`, so one fleet can switch
+freely on the panel. The non-experts run in BF16 (as released) or EXL3 5-bit (decode about 20 % faster, more room for KV).
 
 3/4-bit mixing puts the EXL3 3-bit and the MXFP4 expert parts of the same map on each node, and chooses an initial MXFP4
 allocation at the start. The maker's combination, table and placement (the Pendants take about 25 % of the computation)
@@ -107,7 +133,7 @@ sustained decode 25–27 tok/s, a step 59.7 ms (1 row) to 121.65 ms (8 rows).
 
 ## Getting started
 
-    v=20261211-2184eb3f; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
+    v=20261213-de1ff60c; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
     mkdir k31-$v && cd k31-$v && curl -fLO $u/SHA256SUMS
     awk '{print $2}' SHA256SUMS | while read -r f; do curl -fLO "$u/$f"; done
     sha256sum -c SHA256SUMS                                    # every file OK
@@ -117,12 +143,9 @@ sustained decode 25–27 tok/s, a step 59.7 ms (1 row) to 121.65 ms (8 rows).
 
 Then, on the head:
 
-1. **Get the weights** into `~/kimi31/source/` (Hugging Face; the maps from this package).
-2. **Cut them into parts**: the panel's Weights screen (`http://<head>:8141/panel`), or `k31-weights make`. About
-   20 minutes for 16 nodes.
-3. **Start**: the panel's [ LAUNCH ] (choose the experts part or combination: it decides the Pendants), or
-   `k31-launch start --check`.
-4. **Use the API**: OpenAI-compatible at `http://<head>:8131/v1` (model `kimi-k3.1-pro`).
+1. **Place base weights** under `~/kimi31/source/` on `head` only (from Hugging Face; maps from this package; see the panel's `Guide` tab for exact paths and commands).
+2. **Select nodes & weights, then Start**: on the panel (`http://<head>:8141/panel?lang=en`), pick **Nodes** (`8n` / `12n` / `16n`, etc.) and **Weight format** on `[ LAUNCH ]`, optionally press **`Check`** to run the pre-flight check standalone, and press **`Start`** (or via CLI: `k31-launch choose --pendants pen4 --format exl3-3+mxfp4 --non-expert exl3-5`, `k31-launch dist-check`, `k31-launch start --check`). The first start cuts & distributes slices automatically (~20 min); subsequent starts boot directly (~3.5 min) with zero transfers (if `head` disk space is tight, `k31-weights make` can still cut one source at a time).
+3. **Use the API / `[ CHAT ]`**: OpenAI-compatible at `http://<head>:8131/v1` (model `kimi-k3.1-pro`) or `[ CHAT ]` on the panel.
 
 Each step, the screens and the commands are in the guide.
 

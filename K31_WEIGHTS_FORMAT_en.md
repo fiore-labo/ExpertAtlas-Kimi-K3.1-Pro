@@ -669,3 +669,4 @@ This procedure has not been tested on the maker's fleet.
 | `experts-mxfp4-58d9739e` (standard-map) | 77.5 GB | 103.3 GB |
 | `experts-exl3-3-957a2cfd` (pendant4-map) | 76.5 GB | about 106.3 GB |
 | `experts-mxfp4-957a2cfd` (pendant4-map; for mixing) | 106.8 GB | about 148.2 GB |
+| `s8_cache/` (8-node TP8 standalone Slice-8) | `ne` ~5.8 GB + `x3` ~121 GB + `mx4` ~27–174 GB (`x2` ~82 GB, `r1`/`r2` ~7–9 GB) | — |
