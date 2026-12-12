@@ -2,7 +2,7 @@
 
 This guide is translated from the Japanese guide (K31_GUIDE_ja.md); if they differ, the Japanese one is authoritative. The panel shows English with `?lang=en` (e.g. `http://<head>:8141/panel?lang=en`).
 
-This is the package for running Kimi K3.1-Pro on 16 DGX Spark nodes (or 12). It is written so that someone who has just received it can go
+This is the package for running Kimi K3.1-Pro on 16 DGX Spark nodes (or 12, or 8 TP8 standalone). It is written so that someone who has just received it can go
 through it in this order: prepare, install, get the weights ready, start, and use it through the API. Follow it from the top.
 
 | Section | Contents | Rough time |
@@ -14,8 +14,8 @@ through it in this order: prepare, install, get the weights ready, start, and us
 | 5 | Install (bootstrap) | a few minutes to over 10 minutes [est.] |
 | 6 | Getting the weights (what each configuration needs) | Download 1.56 TB (about 3.5 hours at 1 Gbps). 1.02 TB more for the 12-node configuration |
 | 7 | What cutting is, why it is needed, and after cutting | |
-| 8 | Cut the weights (the "Weights" screen; also by command; in order when storage is short) | about 20 minutes |
-| 9 | Start (the "Inference" screen, or the command `k31-launch`) | about 3.5 minutes |
+| 8 | Automatic weight cutting at start and pre-cutting by CLI (in order when storage is short) | 1st time only: about 20 minutes |
+| 9 | Start (the "Inference" screen `[ LAUNCH ]`, or `k31-launch`) | about 3.5 minutes |
 | 10 | Use (API) | |
 | 11 | Daily operation | |
 | 12 | Troubleshooting | |
@@ -30,19 +30,18 @@ Estimated figures are marked [est.].
 ## 1. What this is
 
 This runs Kimi K3.1-Pro (Moonshot AI; an MoE with 92 layers and 896 experts per layer; 1.56 TB as the original checkpoint)
-on 16 DGX Spark nodes (NVIDIA GB10, 128 GB of unified memory per node), or on 12.
+on 16, 12, or 8 (TP8 standalone · Slice-8) DGX Spark nodes (NVIDIA GB10, 128 GB of unified memory per node).
 
-- **The 8 TP nodes**: the core of the engine. They hold the non-expert part (attention, KDA, and so on) split 8 ways, and also hold some of the experts.
+- **The 8 TP nodes**: the core of the engine. They hold the non-expert part (attention, KDA, and so on) split 8 ways, and also hold some of the experts (or all of them in 8-node standalone mode).
   The rank-0 node is called the **head**. The head also runs the API front, the control panel (the launcher), and the image distributor (registry).
-- **The 8 Pendant nodes** (4 in the 12-node configuration): they hold the rest of the experts and do only that computation. Each Pendant is connected by cable directly to one of the TP nodes
+- **The 8 Pendant nodes** (4 in the 12-node configuration, 0 in 8-node standalone; any 2–8 Pendant subset is also supported): they hold the rest of the experts and do only that computation. Each Pendant is connected by cable directly to one of the TP nodes
   (one Pendant per TP node).
 
-**Getting it running takes 3 stages.**
+**Getting it running is straightforward.**
 
-1. Download the source weights to the head (§6).
-2. **Before starting, cut the source weights into each node's share and put it on each node** (§7, §8). The engine cannot start from the source weights as they are.
-   You do this stage only the first time and when you change the configuration (the number of Pendants, the nodes or the cables).
-3. Start (§9). At each start, each node reads only its own share that you put on it.
+1. Place the un-sliced base weights **only on `head` under `~/kimi31/source/`** (§6; the panel's `Guide` tab also lists exact paths and commands).
+2. On `[ LAUNCH ]` (or with `k31-launch`), pick **1) Nodes to use** and **2) Weight format**, optionally press **`Check`** to run the startup check standalone, and press **`Start`** (§9).
+3. **On the first start only**, any missing engine container image is pushed and missing weight slices (parts or Slice-8) are automatically cut from `source/`, distributed over 200GbE RoCE, and verified (about 20 minutes; if `head` storage is tight, you can pre-cut one source at a time by CLI as in §8). **Subsequent starts** open each node's local files read-only in about 3.5 minutes with zero network transfers and zero disk writes.
 
 In the **12-node configuration**, with 4 Pendants, the experts are cut in two forms: EXL3 3bit and MXFP4 (the original 4bit).
 The most used experts (21 % of all, 17,192) are read in MXFP4, and the rest in EXL3 3bit (**3/4-bit mixing**, §7 "3/4-bit mixing").
@@ -469,40 +468,27 @@ A guide to quality and speed (the maker's fleet: TP 8 + Pendant 4, non-expert EX
 - You can keep the expert parts for several configurations side by side (for example `experts-mxfp4-58d9739e` and `experts-exl3-3-<ID>`). If each node's disk
   holds both, you can switch configurations just by choosing at start, without cutting again (§9).
 
-## 8. Cut the weights (the "Weights" screen, [ WEIGHTS ])
+## 8. Automatic weight cutting at start and pre-cutting by CLI
 
-Make, check and remove parts **only while the engine is stopped**. If the engine is running on any node, something is running on the GPU of any node,
-or a node does not answer, the tool refuses (`the engine (or something on a GPU) runs, or a node does
-not answer`). Use the 16 nodes for this purpose only, and do not run other GPU work at the same time. The tool that makes parts uses up to
-96 GB of memory on the head. To make them by command without the panel, follow "Starting by command" in §9.
+Starting in R3, there is no separate manual "Weights" cutting tab in the panel. Once the un-sliced base weights and maps
+from §6 are placed in `~/kimi31/source/` on `head`, **pressing `Start` on `[ LAUNCH ]` automatically cuts, transfers, and
+verifies any weight slices (`weights/parts/` or 8-node TP8 `s8_cache/`) not yet placed on the selected nodes** (sending
+about 1.6 TB in ~20 minutes for 16 nodes, or ~2.7 TB for 12-node 3/4-bit mixing; during the first ~4 minutes progress
+stays at `0/8` while `head` cuts the ~114 GB non-expert tensors across 8 ranks—just wait and it proceeds `1/8`, `2/8`, …).
 
-1. **① Weights and map files**: check that the 4 items you placed in §6 (3 if you did not download EXL3 5bit) are "Registered".
-   Without EXL3 5bit, the rows for non-expert EXL3-5 and head EXL3-6 in ② show "(EXL3 not registered)" (（EXL3 が未登録）) and cannot be chosen.
-2. **② Make weights for loading**: there is a row for each thing the engine reads (non-expert BF16 / EXL3-5, output layer BF16 / EXL3-6,
-   DSA, DSpark, expert). Parts that do not exist yet have the "Make (part name)" (作る（部品名）) box checked. For the experts, choose the format (MXFP4) and
-   the map (standard-map · Pendant 8). The first time, make everything you can choose.
-   For 3/4-bit mixing on 12 nodes, choose the format "EXL3-3 + MXFP4" and the map pendant4-map. The two expert parts are made one after the other.
-   If that combination is in the package's records (§7), it is used as it is. A combination that is not in the records can be made with
-   "Make the combination" (組み合わせを作る) on the "Expert combinations" (expert の組み合わせ) card.
-3. **Placement estimate**: a table shows the amount to place and the free space on each node. If a node does not have enough, it shows "Short of space" and you cannot start. Free up space on that node,
-   then run the estimate again (parts that already exist are not counted).
-4. **Start**: ③ Weight distribution shows the progress (stages: Weight check → non-expert → expert → Indexes → Check → Done (ウェイト確認 → non-expert → expert → インデックス作成 → チェック → 完了)).
-   It sends about 1.6 TB to the 16 nodes and takes about 20 minutes (3/4-bit mixing on 12 nodes sends about 2.7 TB). If you "Pause" midway, you can continue later with "Resume". While parts are being made, the engine cannot be started.
-   **For about the first 4 minutes, it stays at "non-expert 0/8", and the remaining time does not change**. During this time the head reads the original model's non-expert part (about 114 GB) in
-   one pass and cuts it into the 8 ranks' shares. It has not stopped, so just wait (after that it moves on: 1/8, 2/8, …).
-5. **④ Parts**: shows the parts you made, their state, and their size on each node. It has succeeded when all of them are "Checked" and "Selectable in the launch settings".
-   The ones chosen in the current launch settings show "chosen".
-
-Making parts does not change the launch settings. You choose which to use in §9.
+- You can still cut, verify, or remove parts explicitly from the CLI (`k31-weights`) **while the engine is stopped** (if
+  the engine or another GPU process runs on any node, or a node does not answer, the tool refuses; cutting uses up to
+  96 GB of RAM on `head`).
+- Once slices are placed on the nodes, subsequent starts open them read-only with zero network transfers and zero disk
+  writes, even if `source/` on `head` is removed afterwards.
 
 ### When storage is short (place the sources one at a time and cut in order)
 
 Parts can be made separately per source. `base` and the like are made only from the original model; the EXL3 expert part is made only from the EXL3 source and the map.
-So when you cannot place the sources on the head at the same time (about 2.7 TB for the 12-node configuration), place them one at a time and cut in order.
+So when you cannot place the sources on the head at the same time (about 2.7 TB for the 12-node configuration), place them one at a time and cut in order by CLI.
 
 1. Place the original model and DSpark (and EXL3 5bit) (§6), and make the parts other than the experts.
    `~/kimi31/bin/k31-weights make base,ne5,head6,dspark` (`base,dspark` if you did not download EXL3 5bit).
-   In the panel, uncheck the expert row in ② and make them.
    For 3/4-bit mixing, also make the MXFP4 expert part here
    (`~/kimi31/bin/k31-weights make experts --map pendant4-map --format mxfp4`).
 2. With `~/kimi31/bin/k31-launch parts`, check that the parts you made are `verified`.
@@ -517,66 +503,44 @@ the whole original model is used, so about 1.71 TB is needed even in this order.
 
 ## 9. Start (the "Inference" screen)
 
-On the "Inference" screen, in the "Weights" field of the [ LAUNCH ] card, decide the combination of parts to use (the weight set).
+On the "Inference" screen's `[ LAUNCH ]` card, pick **1) Nodes** → **2) Weight format**, then press **3) `Check` or `Start`**
+(the **`Guide`** tab in the top bar also shows directory layout, required files, and launch instructions).
 
-- **expert**: choose one of the checked expert parts (for example "MXFP4 · Pendant 8 · 58d9739e"). This decides how many Pendants are used and which nodes;
-  the names of the nodes used appear below, like "Pendant 8: node-8 · …".
-- **3/4-bit mixing on 12 nodes**: in the expert field, choose the combination ("EXL3-3/4 · Pendant 4"). If you choose `place-p4-25`
-  (coding default) under it in **Placement** (配置), **Allocation** (割り当て) becomes that placement's table. If you choose no placement, the table is the
-  combination's first one (coding default), and the experts are placed as the map says.
-- **non-expert**: BF16 or EXL3 5bit. **head** (output layer): BF16 or EXL3 6bit. **DSpark**: on / off. Options without parts cannot be chosen.
-  The new-install default is non-expert BF16, output layer BF16, DSpark on. If you have EXL3 5bit (ne-exl3-v3 downloaded from Hugging Face),
-  setting non-expert to EXL3 5bit makes decode faster (the setting on the maker's fleet; for the difference, see §6
-  "Non-expert: BF16 or EXL3 5bit").
-- **Set**: you can save the current choice under a name ("Save as"). Choosing a saved set restores all 4 at once.
-- If there is a reason it cannot start (a part is missing or broken, it does not match the topology, and so on), the reason appears in red and the start button cannot be pressed
-  ("Start" on [ LAUNCH ] and on [ NODE ] turns gray. On [ NODE ], hover the mouse over the button to see the reason).
+- **1) Nodes (`使うノード`)**: 8 fixed TP nodes plus your choice of Pendants via presets (`8n` = TP8-only Slice-8 / `12n` = 4 Pendants recommended / `16n` = all 8 Pendants) or individual Pendant checkboxes (any 2–8 Pendant subset is supported).
+- **2) Weight format & primary options**:
+  - **expert**: choose `EXL3 3-bit + MXFP4 (3/4-bit mixed)` (recommended on 12 nodes), `EXL3 3-bit`, `MXFP4 (4-bit)` (for 15–16 nodes), `EXL3 3-bit + ARQ`, or `EXL3 2-bit + ARQ (Slice-8)` (8-node TP8 standalone).
+  - **non-expert**: `BF16` or `EXL3 5bit` (recommended: ~20 % faster decode, expands default KV to 1,310,720 tokens). **head** (output layer): `BF16` or `EXL3 6bit`. **DSpark**: `On` / `Off`.
+  - **SpecTree**: tree draft verification mode when DSpark is on (`Auto` [recommended, default] / `By config` / `On` / `Off`; also switchable live on `[ NODE ]`).
+  - **KV size** & **Concurrent inference**: pick total shared KV pool capacity (`Auto` or explicit tokens) and parallel lanes (`1..8`) directly.
+  - **▸ Advanced** (collapsible): **Set** (save/load named presets), **Placement** (`place-p4-25` recommended on 12-node mixing), **Allocation**, **3/4-bit live swap** (default `On`), and **Usage data** (default `None`).
+- **3) `Check` button and `Start` button**:
+  - **`Check` (`チェック`)**: **runs standalone the exact same pre-flight check executed when `Start` is pressed** (no transfers and no start). It validates settings/ports/KV rules, node×weight compatibility and **128 GB memory fit**, and probes all selected nodes over parallel SSH in ~0.2 s (RoCE link carrier, GPU health & no foreign GPU processes, live `MemAvailable`, Docker image layers/manifest, and exact byte-size verification of sliced weight files), showing `Check OK` / `Check NG (cannot start)` plus a toggleable per-node **`Details`** breakdown.
+  - **`Start` (`起動`)**: requires **two presses** (first press turns red `Start (confirm)`, second press within 8 s starts). It runs the exact same `dist_check` first; if `NG`, stops with the same reasons; if `OK`, automatically pushes any missing engine container image (`k31:<Version>`), slices & transfers any missing weights from `source/` (`distribute` phase), and boots the engine (or starts immediately with zero transfers if already placed).
 
-Other settings (context length, KV, the number of concurrent inferences, DCP, and so on) are changed on the "Engine settings" screen. The settings are stored in `<root>/conf/k31.conf`.
-Only the launch screen and Engine settings write it (the weight tools do not). Do not edit it by hand.
-If you do not use a browser, follow "Starting by command" at the end of this section.
+Fine-grained settings live in the "Engine settings" tab (stored in `<root>/conf/k31.conf`; do not edit by hand).
 
-Press "Start" ("Start" on [ LAUNCH ] and "Start" on [ NODE ] are the same). **The start and stop buttons take two presses**: one press changes the button
-to a red "Start (confirm)" (起動する（確認）), so press it again within a few seconds (if you do not, it goes back and nothing happens).
+The stages (`check` [→ `distribute` when needed] → `caches` → `pendant` → `engine` → `drafter` → `front` → `smoke`) proceed, and in about 3.5 minutes (once weights are placed) the `[ NODE ]` badge shows "Running".
 
-The stages (Check → Caches → Pendant → Weights → DSpark → Front → Test (確認 → キャッシュ → Pendant → ウェイト → DSpark → 窓口 → 試し); in the logs and the HTTP `phase`: check, caches, pendant,
-engine, drafter, front, smoke. The DSpark stage may finish inside the Weights stage and not appear) proceed, and in about 3.5 minutes
-the [ NODE ] badge shows "Running".
-When it shows "Running", it has succeeded.
-
-Press "Health check" on [ NODE ] to run one short inference. If "Inference OK" appears within a few seconds, it passes (it disappears after 5 seconds; it is recorded as
-`inference check: ok` in `/run/k31/launcher.log`). If not, "Inference not OK" and the reason stay until the next press.
+Press "Health check" on `[ NODE ]` to run one short inference (`Inference OK` within a few seconds; logged as `inference check: ok` in `/run/k31/launcher.log`).
 
 ### Starting by command (without the panel)
 
-Everything from making the parts in §8 to starting can also be done with commands on the head alone. `k31-launch` calls the same HTTP as the panel, so the start checks,
-the lock and the memory watch are the same as for a start from the panel (there is no two-press step). An example that starts with the new-install defaults (non-expert BF16,
-output layer BF16, DSpark on):
+Node selection, weight selection, standalone pre-check, and startup (including automatic slicing & distribution when missing) can all be run from the `head` CLI via `k31-launch` (same HTTP routes, checks, locks, and memory watch as the panel, without the two-press step):
 
-    ~/kimi31/bin/k31-weights status                     # ① are the 4 source weights (3 without EXL3 5bit) registered?
-    ~/kimi31/bin/k31-weights plan base,ne5,head6,dspark,experts --map standard-map     # ② placement estimate (space OK)
-    nohup ~/kimi31/bin/k31-weights make base,ne5,head6,dspark,experts --map standard-map > ~/k31-make.log 2>&1 &
-    ~/kimi31/bin/k31-weights status                     # progress (the job line); it finishes in about 20 minutes
-    ~/kimi31/bin/k31-launch parts                       # ④ are all the parts verified?
-    ~/kimi31/bin/k31-launch choose --experts only       # choose the expert part to start with (the verified one, if there is exactly one)
-    ~/kimi31/bin/k31-launch start --check               # start; follow the stages, wait until RUNNING (about 3.5 minutes), then run the health check
+    # Example 1: Recommended 12-node setup (TP8 + 4 Pendants, 3/4-bit mixed, EXL3 5-bit, SpecTree Auto, live swap On)
+    ~/kimi31/bin/k31-launch choose --pendants pen4 --format exl3-3+mxfp4 \
+      --non-expert exl3-5 --head exl3-6 --dspark 1 --spec-tree auto --live-mix 1
+    ~/kimi31/bin/k31-launch dist-check                  # standalone pre-launch check (verdict, est. RAM, per-node status)
+    ~/kimi31/bin/k31-launch start --check               # start (auto-slices/transfers if missing) -> wait for RUNNING -> health check
     ~/kimi31/bin/k31-launch status                      # running (ready)
 
-- If you did not download EXL3 5bit, remove `ne5,head6` from the parts in `plan` and `make`.
-- 3/4-bit mixing on 12 nodes (after you have placed and registered what §6 "Additions for the 12-node configuration" lists): `k31-weights plan base,ne5,head6,dspark,experts --map pendant4-map --format exl3-3+mxfp4`,
-  then `make` with the same arguments (it makes the two expert parts, EXL3 3bit and MXFP4, one after the other). Choose with
-  `k31-launch choose --combo combo-2980f3d5 --placement place-p4-25 --non-expert exl3-5`. `k31-launch parts` shows the combinations and placements,
-  and `k31-launch status` the chosen table and placement.
-- With all the experts in EXL3 3bit on 12 nodes: `k31-weights plan base,ne5,head6,dspark,experts --map pendant4-map --format exl3-3`,
-  then `make` with the same arguments (with `--source exl3=<source name>` when there are 2 or more sources). The EXL3 expert source is read one file at a time.
-  Choose with `k31-launch choose --experts experts-exl3-3-957a2cfd --non-expert exl3-5`. The number of Pendants is decided by that part's map.
-- To use EXL3 5bit: `choose --experts only --non-expert exl3-5` (add `--head exl3-6` if the output layer is also EXL3 6bit).
-- See the context length, KV, DCP and so on with `k31-launch get`, and change them like `k31-launch set CONTEXT_LENGTH=262144`
-  (the same checks as on the Engine settings screen. Settings marked "From next start" take effect with `k31-launch restart`). A smaller DCP
-  increases the KV on each node (with BF16, if you set DCP 2, also lower the KV size; §12 "Everything stopped midway").
-- Stop with `k31-launch stop`, and restart with `k31-launch restart`. If you leave `start` with Ctrl-C, the start continues
-  (check with `k31-launch status`).
-- If there is a reason it cannot start, `start` prints `REFUSED <key>: <reason>` and does nothing (the same as the red text in the panel).
+    # Example 2: Switch to 16-node MXFP4 or 8-node TP8 standalone (Slice-8)
+    ~/kimi31/bin/k31-launch choose --pendants all --format mxfp4 --non-expert exl3-5
+    ~/kimi31/bin/k31-launch choose --pendants none --format exl3-3+mxfp4 --non-expert exl3-5
+
+- Explicit CLI pre-cutting with `k31-weights plan` / `k31-weights make` (§8, §13) also remains available.
+- View or change settings such as `CONTEXT_LENGTH` or `DCP` via `k31-launch get` and `k31-launch set KEY=VALUE` ("From next start" items apply on `k31-launch restart`).
+- Stop with `k31-launch stop` and restart with `k31-launch restart` (leaving `start` with Ctrl-C does not abort the start; monitor with `k31-launch status`).
 
 ## 10. Use (API)
 
@@ -862,13 +826,16 @@ Example (always call one of the tools / call a chosen tool once; add one of the 
 - **Built-in panel chat (`[ CHAT ]`)**: click `[ CHAT ]` below the circle and speed averages to expand a lightweight streaming chat directly in
   the browser. Messages are stored in browser memory (`localStorage`) with collapsible thinking blocks and multi-turn KV cache continuation;
   "Save locally" (ローカル保存) downloads the conversation as Markdown (`.md`), and "Clear" (クリア, two presses) clears it.
-- **Learning data** (how many times each expert was used): choose the one a start reads on the launch screen's "Learning data" (学習データ)
-  row, one or none (default `seed-ops8`; on the command line `k31-launch choose --learn <name>`). The ring's order (使用順) and "Expert
-  optimization" use the learning data read plus this run's counts. Nothing is saved when you stop. To keep them, "Save learning data"
-  (学習データ保存) in [ BITS ] saves the learning data read plus this run's counts under a new name in `<root>/panel/usage/` (a name already
-  there is not overwritten). "Reset" (リセット) in [ BITS ] starts the counts again from 0 without stopping the endpoint: "This run's
-  counts only" (今回の回数だけ) keeps the learning data read, "Also drop the learning data" (学習データも外す) is the same as a start with
-  none. No file is removed, but counts not saved cannot be brought back.
+- **SpecTree (live draft tree verification mode)**: while running with DSpark on, switch `SpecTree` (`Auto` / `By config` / `On` / `Off`)
+  instantly (0 ms, no restart) on `[ NODE ]` or via `POST /v1/schedule {"spec_tree": "auto"}`. The default `Auto` mode selects multi-branch
+  tree verification vs fast linear draft verification per step from config, temperature, thinking state, draft confidence, and acceptance length.
+- **Usage data** (`使用頻度データ`, how many times each expert was used): choose the one a start reads under `▸ Advanced` → "Usage data"
+  on `[ LAUNCH ]`, one or none (default **`None`**; `seed-ops8` is also bundled; via CLI: `k31-launch choose --usage <name|none>`). The ring's
+  order (`使用順`) and manual "Expert optimization" use the usage data read plus this run's counts. Nothing is saved automatically when you stop.
+  To keep counts, "Save usage data" (`使用頻度データ保存`) in `[ BITS ]` saves the read usage data plus this run's counts under a new name in
+  `<root>/panel/usage/` (existing names are not overwritten). "Reset" (`リセット`) in `[ BITS ]` restarts counts from 0 without stopping the
+  endpoint: "This run's counts only" (`今回の回数だけ`) keeps the usage data read, while "Also drop usage data" (`使用頻度データも外す`) acts
+  like starting with `None`. No file is deleted, though unsaved counts cannot be restored.
 - **Structured output** (JSON schemas in `response_format`, forced tool calls) is off by default. To use it, turn on "Structured output"
   (構造化出力; `STRUCTURED`) in Engine settings and restart (by command, `k31-launch set STRUCTURED=1`, then `restart`).
   The forms it accepts and the ones it refuses are in §10 "Structured output".
@@ -901,7 +868,7 @@ Example (always call one of the tools / call a chosen tool once; add one of the 
 
 | Problem | Where to look / what to do |
 |---|---|
-| The launch screen says "Part … is missing (make it on the weights screen)" (部品 … がない) or "Part … is not checked (…)" (チェック済みでない) | Check the parts' state in ④ on the "Weights" screen. If one is broken, make it again in ② (only missing or broken files are made again) |
+| `Check` or `Start` reports base weights missing in `head`'s `source/` | Slices are not yet placed on the selected nodes and `~/kimi31/source/` on `head` lacks the base files. Place the required folders/maps as in §6 (or the `Guide` tab) and run again |
 | The launch screen says "rank r is …" (ランク r は …) or "the cable differs from topology.yaml" (ケーブルが topology.yaml と違う) | The nodes or cables differ from when the parts were made. Put them back, or make the parts again |
 | ① shows "Does not match the list" | The copy is incomplete, or the Hugging Face revision is different (§6) |
 | `ERROR no source for ne` from `k31-weights plan` or `make` | The EXL3 5bit source (`source/ne-exl3-v3/`) is not registered yet (§6). Download and place it, or make the parts without ne5 and head6 |
@@ -936,11 +903,12 @@ Example (always call one of the tools / call a chosen tool once; add one of the 
 | `~/kimi31/bin/k31-weights place build <placement>`, `place check <placement>` | Make / check the placement's files on each node (also done automatically at start) |
 | `~/kimi31/bin/k31-weights verify <part> [--quick]` | Re-read the files on each node and check their sha256 (--quick checks only names and sizes) |
 | `~/kimi31/bin/k31-weights remove <part> --confirm <part>` | Move a part to the trash on each node |
-| `~/kimi31/bin/k31-launch status` | Engine state, Version, weight set, and the reasons it cannot start (same as [ LAUNCH ] and [ NODE ] in the panel) |
+| `~/kimi31/bin/k31-launch status` | Engine state, Version, and selected node & weight settings (same as `[ LAUNCH ]` and `[ NODE ]`) |
+| `~/kimi31/bin/k31-launch dist-check` (alias `precheck`) | Run standalone the exact pre-launch check performed on `Start` (config, 128 GB RAM estimate, per-node link/GPU/RAM, and container/weight placement) |
 | `~/kimi31/bin/k31-launch parts` | Parts (verified or not) and saved weight sets |
-| `~/kimi31/bin/k31-launch choose --experts <part\|only> [--non-expert bf16\|exl3-5] [--head bf16\|exl3-6] [--dspark 1\|0]` | Choose the weights to use for start (same as "Weights" in [ LAUNCH ]. only means the verified expert part when there is exactly one. `--set <name>` chooses a saved set) |
-| `~/kimi31/bin/k31-launch choose --combo <combination> [--placement <placement>\|none] [--mix <table>]` | Choose 3/4-bit mixing (same as the combination, Placement and Allocation on the launch screen; with a placement, that placement's table) |
-| `~/kimi31/bin/k31-launch choose --learn <learning data\|none>` | Choose the learning data a start reads (same as "Learning data" on the launch screen; none: none) |
+| `~/kimi31/bin/k31-launch choose --pendants <pen4\|all\|none\|id,…> --format <exl3-3+mxfp4\|exl3-3\|mxfp4\|exl3-3+arq\|exl3-2+arq> [--non-expert bf16\|exl3-5] [--head bf16\|exl3-6] [--dspark 1\|0] [--spec-tree auto\|config\|on\|off] [--kv-size N] [--lanes 1..8] [--live-mix 1\|0]` | Select nodes to use and weight format (same as `[ LAUNCH ]`) |
+| `~/kimi31/bin/k31-launch choose --experts <part\|only>` / `--combo <combination> [--placement <placement>\|none] [--mix <table>]` | Directly select a specific part, combination, placement, or allocation (`--set <name>` applies a saved set) |
+| `~/kimi31/bin/k31-launch choose --usage <usage data\|none>` | Choose the usage data read at start (default `none`; `--learn` also accepted) |
 | `~/kimi31/bin/k31-launch save <name>` | Save the current choice as a weight set (same as "Save as") |
 | `~/kimi31/bin/k31-launch get [key …]`, `set key=value …` | View or change settings (the same checks as the Engine settings screen. Example: `set DCP=2`) |
 | `~/kimi31/bin/k31-launch start [--check]` | Start, follow the stages, and wait until "Running" (no two-press step. `--check` runs the health check right after. If you stop watching with Ctrl-C, the start continues) |
@@ -960,8 +928,9 @@ Example (always call one of the tools / call a chosen tool once; add one of the 
 | HTTP | Body | What it does |
 |---|---|---|
 | `GET /v1/launch/status` | | State (`state`: stopped / starting / running, `phase`: the start stage) |
-| `POST /v1/launch/settings` | `{"values": {"EXPERTS": "experts-mxfp4-58d9739e"}}` | Change the launch settings (it goes through the same checks as the launch screen and Engine settings. See the keys with `GET /v1/launch/settings`) |
-| `POST /v1/launch/start` | `{}` | Start (no two-press step as in the panel) |
+| `POST /v1/launch/settings` | `{"values": {"PENDANTS": "12,13,14,15", "EXPERT_FMT": "exl3-3+mxfp4"}}` | Change launch settings (same checks as `[ LAUNCH ]` and Engine settings; see keys with `GET /v1/launch/settings`) |
+| `POST /v1/launch/dist-check` | `{"force": true}` | Run the pre-launch check standalone (`ok`, `errors`, `memory`, `actions`, per-node `nodes`) |
+| `POST /v1/launch/start` | `{}` | Start (no two-press step; auto-pushes/slices any missing container image or weights) |
 | `POST /v1/launch/stop` | `{}` | Stop |
 | `POST /v1/launch/inference-check` | `{}` | Health check. Get the result with `GET` on the same path |
 

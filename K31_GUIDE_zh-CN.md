@@ -2,7 +2,7 @@
 
 > 本指南译自日文版指南（K31_GUIDE_ja.md），两者如有出入，以日文版为准。面板没有中文显示，请使用英文显示：在地址后加 `?lang=en`（例如 `http://<head>:8141/panel?lang=en`）。
 
-这是在 16 台（或 12 台）DGX Spark 上运行 Kimi K3.1-Pro 的一整套软件包。本指南面向初次拿到软件包的用户，按照准备、安装、准备权重、启动、
+这是在 16 台（或 12 台、8 台 TP8 单体）DGX Spark 上运行 Kimi K3.1-Pro 的一整套软件包。本指南面向初次拿到软件包的用户，按照准备、安装、准备权重、启动、
 通过 API 使用的顺序编写。请从上往下依次操作。
 
 | 节 | 内容 | 所需时间（参考） |
@@ -14,8 +14,8 @@
 | 5 | 安装（bootstrap） | 几分钟到十几分钟 [估计] |
 | 6 | 获取权重（各配置所需的权重） | 下载 1.56 TB（1 Gbps 下约 3.5 小时）。12 台的配置还需另外 1.02 TB |
 | 7 | 什么是切分、为什么需要切分、切分之后 | |
-| 8 | 切分权重（“Weights”页面；也可以用命令；存储空间不足时按顺序进行） | 约 20 分钟 |
-| 9 | 启动（“Inference”页面，或命令 `k31-launch`） | 约 3.5 分钟 |
+| 8 | 启动时自动切分权重与通过 CLI 预先切分（存储空间不足时按顺序进行） | 仅首次 约 20 分钟 |
+| 9 | 启动（“Inference”页面 `[ LAUNCH ]`，或命令 `k31-launch`） | 约 3.5 分钟 |
 | 10 | 使用（API） | |
 | 11 | 日常操作 | |
 | 12 | 故障排除 | |
@@ -30,19 +30,18 @@
 ## 1. 这是什么
 
 本软件包把 Kimi K3.1-Pro（Moonshot AI 出品。92 层、每层 896 个 expert 的 MoE。原始检查点共 1.56 TB），
-运行在 16 台或 12 台 DGX Spark（NVIDIA GB10，1 台有 128 GB 统一内存）上。
+运行在 16 台、12 台或 8 台（TP8 单体 · Slice-8）DGX Spark（NVIDIA GB10，1 台有 128 GB 统一内存）上。
 
-- **8 台 TP 节点**：引擎的主体。它们把 non-expert（attention、KDA 等）分成 8 份各持一份，同时也持有一部分 expert。
+- **8 台 TP 节点**：引擎的主体。它们把 non-expert（attention、KDA 等）分成 8 份各持一份，同时也持有一部分 expert（8 台单体时持有全部 expert）。
   rank 0 的节点称为 **head**。head 还运行 API 的前端（front，API 入口）、操作面板（panel；即启动器，launcher），以及分发镜像的 registry。
-- **8 台 Pendant 节点**（12 台的配置中为 4 台）：持有其余的 expert，只负责这些 expert 的计算。每台 Pendant 用线缆与其中 1 台 TP 节点直连
+- **8 台 Pendant 节点**（12 台的配置中为 4 台，8 台单体中为 0 台；也支持任意 2〜8 台 Pendant）：持有其余的 expert，只负责这些 expert 的计算。每台 Pendant 用线缆与其中 1 台 TP 节点直连
   （1 台 TP 连 1 台 Pendant）。
 
-**运行起来的流程分 3 步。**
+**运行起来的流程非常简洁。**
 
-1. 把源权重（下载得到的权重）下载到 head 上（§6）。
-2. **启动之前，把源权重切分（cut：把权重切分成各节点的部件）成各节点的份额，放到各节点上**（§7、§8）。直接使用源权重无法启动。
-   这一步只在第一次、以及更改配置（Pendant 的台数、节点或线缆）时才需要。
-3. 启动（§9）。每次启动时，各节点只读取放在自己上面的那一份。
+1. 把未切分的基础源权重**只放到 `head` 的 `~/kimi31/source/`** 下（§6；面板顶部的 `Guide` 页面也有目录结构与下载命令示例）。
+2. 在面板的 `[ LAUNCH ]`（或用 `k31-launch`）中先选 **① 使用的节点**、再选 **② 权重格式**，可点击 **`Check`** 单独执行启动前检查，随后点击 **`Start`** 启动（§9）。
+3. **仅在首次启动时**，会自动向缺失镜像的节点推送引擎容器，并从 `source/` 自动切分、通过 200GbE RoCE 分发并校验各节点的权重（约 20 分钟；若 `head` 空间不足，可按 §8 用 CLI 每次放 1 种源权重依次切分）。**第 2 次及之后启动**时，各节点直接以只读方式打开本地文件，零网络重传、零磁盘写入，约 3.5 分钟就绪。
 
 在使用 4 台 Pendant 的 **12 台的配置**中，要事先把 expert 切分成 EXL3 3bit 和 MXFP4（原样的 4bit）2 种形式。
 常用的 expert（全部的 21 %，17,192 个）以 MXFP4 读取，其余以 EXL3 3bit 读取（**3/4 bit 混合**，§7“3/4 bit 混合”）。
@@ -467,40 +466,25 @@ bootstrap 做的事情：
 - 不同配置的 expert 部件可以同时保留（例如 `experts-mxfp4-58d9739e` 和 `experts-exl3-3-<ID>`）。如果各节点的磁盘上
   两者都有，只需在启动时选择即可切换配置，不需要重新切分（§9）。
 
-## 8. 切分权重（“Weights”页面，[ WEIGHTS ]）
+## 8. 启动时自动切分权重与通过 CLI 预先切分
 
-制作、校验、删除部件，**只能在引擎停止时进行**。只要有任何一台节点上引擎在运行、任何一台节点的 GPU 上
-有任务在运行、或者有节点没有响应，工具就会拒绝执行（`the engine (or something on a GPU) runs, or a node does
-not answer`）。这 16 台请只用于此用途，不要同时运行其他 GPU 任务。制作部件的工具在 head 上最多
-使用 96 GB 内存。不用面板而用命令制作时，请按 §9“用命令启动”操作。
+从 R3 起，面板中不再需要单独打开手动“Weights”切分标签页。只要按 §6 把未切分的基础权重和映射放到 `head` 的 `~/kimi31/source/` 下，
+**在 `[ LAUNCH ]` 点击 `Start` 时就会自动切分、分发并校验所选节点上尚未放置的部件（或 8 台 TP8 单体的 `s8_cache/`）**（16 台约发送
+1.6 TB、约 20 分钟，12 台 3/4 bit 混合约 2.7 TB；最初约 4 分钟 `head` 正在将约 114 GB 的 non-expert 切成 8 个 rank，进度保持 `0/8`，
+请耐心等待，随后按 `1/8`、`2/8`…推进）。
 
-1. **① Weights and map files**（权重和映射文件）：确认 §6 中放置的 4 项（如果没有下载 EXL3 5bit，则为 3 项）都显示为“Registered”（已登记）。
-   如果没有 EXL3 5bit，② 中 non-expert EXL3-5 和 head EXL3-6 这两行会显示“(EXL3 not registered)”（EXL3 未登记），无法选择。
-2. **② Make weights for loading**（制作供加载的权重）：引擎读取的每一项各占一行（non-expert BF16 / EXL3-5、输出层 BF16 / EXL3-6、
-   DSA、DSpark、expert）。尚不存在的部件，其“Make（部件名）”复选框已经勾选。expert 需要选择格式（MXFP4）和
-   映射（standard-map · Pendant 8）。第一次请把能选的全部制作。
-   在 12 台的 3/4 bit 混合中，选择格式“EXL3-3 + MXFP4”和映射 pendant4-map。会依次制作 2 个 expert 部件。
-   如果该搭配在软件包的记录（§7）中，就直接使用它。记录中没有的搭配，可以用“Expert combinations”（expert 搭配）
-   卡片中的“Make the combination”（制作搭配）来制作。
-3. **Placement estimate**（配置试算）：显示一张表，列出各节点要放置的数据量和空闲空间。如果有节点空间不足，会显示“Short of space”（空间不足），无法开始。请先在该节点上腾出空间，
-   再重新试算（已有的部件不计入）。
-4. **Start**（开始）：③ Weight distribution（权重分发）中会显示进度（阶段：Weight check（确认权重）→ non-expert → expert → Indexes（创建索引）→ Check（校验）→ Done（完成））。
-   16 台共发送约 1.6 TB，约需 20 分钟（12 台的 3/4 bit 混合约发送 2.7 TB）。中途点“Pause”（中断）后，之后可以用“Resume”（从中断处继续）恢复。制作期间无法启动引擎。
-   **最初约 4 分钟会一直显示“non-expert 0/8”，剩余时间也不变**。这段时间 head 正在把原模型的 non-expert（约 114 GB）1 次读完，
-   并切成 8 个 rank 的份额。并没有卡住，请耐心等待（之后会按 1/8、2/8…推进）。
-5. **④ Parts**（部件）：显示已制作的部件、其状态以及在各节点上的大小。全部显示“Checked”（已校验）并且“Selectable in the launch settings”（可在启动设置中选择）即为成功。
-   当前启动设置中选中的部件会显示“chosen”（已选中）。
-
-制作部件不会改变启动设置。使用哪些部件在 §9 中选择。
+- 仍可在**引擎停止状态**下使用 CLI（`k31-weights`）手工制作、校验或删除部件（若任何节点上引擎或其他 GPU 进程正在运行，或有节点无响应，
+  工具会拒绝执行；切分时 `head` 最多使用 96 GB 内存）。
+- 一旦各节点分发完成，后续启动均以只读方式直接读取本地文件，零网络重传、零磁盘写入；除非切换到尚未分发的新配置，否则即使删除 `head` 上的
+  `source/` 也能直接启动。
 
 ### 存储空间不足时（每次只放 1 种源权重，按顺序切分）
 
 部件可以按源权重分开制作。`base` 等只从原模型制作，EXL3 的 expert 部件只从 EXL3 的源权重和映射制作。
-因此，当 head 上无法同时放下所有源权重时（12 台配置约需 2.7 TB），可以每次放 1 种、按顺序切分。
+因此，当 head 上无法同时放下所有源权重时（12 台配置约需 2.7 TB），可以用 CLI 每次放 1 种、按顺序切分。
 
 1. 放置原模型、DSpark（以及 EXL3 5bit）（§6），制作 expert 以外的部件：
    `~/kimi31/bin/k31-weights make base,ne5,head6,dspark`（如果没有下载 EXL3 5bit，则为 `base,dspark`）。
-   在面板上，则在 ② 中取消勾选 expert 那一行后制作。
    如果采用 3/4 bit 混合，此时也制作 MXFP4 的 expert 部件
    （`~/kimi31/bin/k31-weights make experts --map pendant4-map --format mxfp4`）。
 2. 用 `~/kimi31/bin/k31-launch parts` 确认制作的部件已变为 `verified`。
@@ -515,66 +499,44 @@ not answer`）。这 16 台请只用于此用途，不要同时运行其他 GPU 
 
 ## 9. 启动（“Inference”页面）
 
-在“Inference”页面 [ LAUNCH ] 卡片的“Weights”栏中，决定要使用的部件组合（权重组合，weight set）。
+在“Inference”页面的 `[ LAUNCH ]` 卡片中，按 **① 选择节点（Nodes）** → **② 选择权重格式** 的顺序选择，再点击 **③ `Check` 或 `Start`**
+（顶部栏的 **`Guide`** 标签页也提供了完整的目录结构、所需文件与启动说明）。
 
-- **expert**：从已校验的 expert 部件中选择（例如“MXFP4 · Pendant 8 · 58d9739e”）。这样就决定了使用的 Pendant 台数和具体节点，
-  下方会像“Pendant 8: node-8 · …”这样显示所用节点的名称。
-- **12 台的 3/4 bit 混合**：在 expert 栏中选择搭配（“EXL3-3/4 · Pendant 4”）。在其下方的 **Placement**（放置）中选择
-  `place-p4-25`（coding default）后，**Allocation**（分配表）就会变为该放置的分配表。如果不选择放置，分配表为该搭配的
-  第一个分配表（coding default），expert 按映射放置。
-- **non-expert**：BF16 或 EXL3 5bit。**head**（输出层）：BF16 或 EXL3 6bit。**DSpark**：On（使用）/ Off（不使用）。没有对应部件的选项无法选择。
-  全新安装时的默认值为 non-expert BF16、输出层 BF16、使用 DSpark。如果有 EXL3 5bit（从 Hugging Face 下载的
-  ne-exl3-v3），把 non-expert 设为 EXL3 5bit 可以加快 decode（这是作者集群的设置。差异见 §6
-  “non-expert 用 BF16 还是 EXL3 5bit”）。
-- **Set**（组合）：可以给当前的选择命名并保存（“Save as”，另存为）。选择已保存的组合后，4 项会一起恢复。
-- 如果存在无法启动的原因（缺少部件、部件损坏、与拓扑不符等），会以红字显示，并且启动按钮无法点击
-  （[ LAUNCH ] 和 [ NODE ] 中的“Start”会变灰。[ NODE ] 中的按钮，鼠标悬停时会显示原因）。
+- **① Nodes（`使うノード`）**：8 台固定 TP 节点，外加通过预设按钮（`8n`＝无 Pendant 的 Slice-8 / `12n`＝4 台 Pendant 推荐配置 / `16n`＝全部 8 台 Pendant）或单选复选框（支持任意 2〜8 台 Pendant）选择要使用的 Pendant 节点。
+- **② 权重格式与主要选项**：
+  - **expert**：可选 `EXL3 3-bit + MXFP4 (3/4-bit mixed)`（12 台推荐）、`EXL3 3-bit`、`MXFP4 (4-bit)`（适用于 15〜16 台）、`EXL3 3-bit + ARQ`、`EXL3 2-bit + ARQ (Slice-8)`（8 台 TP8 单体专用）。
+  - **non-expert**：`BF16` 或 `EXL3 5bit`（推荐：decode 约快 20 %，默认 KV 扩大为 1,310,720 token）。**head**（输出层）：`BF16` 或 `EXL3 6bit`。**DSpark**：`On` / `Off`。
+  - **SpecTree**：开启 DSpark 时的草稿树验证模式（`Auto`〔推荐、默认〕/ `By config` / `On` / `Off`；运行中也可在 `[ NODE ]` 实时切换）。
+  - **KV size** 与 **Concurrent inference**：可直接选择共享 KV 池总容量（`Auto` 或指定 token 数）及并发通道数（`1..8`）。
+  - **▸ Advanced**（折叠高级项）：包含 **Set**（命名保存/调用预设）、**Placement**（12 台混合推荐 `place-p4-25`）、**Allocation**、**3/4-bit live swap**（默认 `On`）、**Usage data**（默认 `None`）。
+- **③ `Check` 按钮与 `Start` 按钮**：
+  - **`Check`（`チェック`）**：**在不执行传输与启动的情况下，单独运行点击 `Start` 时执行的同一套启动前检查**。包含配置/端口/KV 规则、节点×权重组合与 **128 GB 内存容量估算**，以及对全部所选节点的并行 SSH 检查（约 0.2 秒：RoCE 线缆链路、GPU 响应及无外部进程占用、实时 `MemAvailable`、引擎容器镜像层/清单校验、已切分权重文件的逐文件大小校验），显示 `Check OK` / `Check NG (cannot start)` 以及可展开的各节点 **`Details`** 明细。
+  - **`Start`（`起動`）**：采用防误触 **连按 2 次**（第 1 次变为红色 `Start (confirm)`，8 秒内再按一次开始）。点击后首先执行完全相同的 `dist_check`；若 `NG` 则给出原因并停止；若 `OK` 则自动向缺失镜像的节点推送引擎容器（`k31:<Version>`）、自动切分并传输缺失权重（`distribute` 阶段），随后启动引擎（若均已就绪则零传输直接启动）。
 
-其他设置（上下文长度、KV、并发推理数、DCP 等）在“Engine settings”页面中修改。设置保存在 `<root>/conf/k31.conf` 中。
-只有启动页面和“Engine settings”页面会写入该文件（权重工具不写入）。请不要手工修改。
-不使用浏览器时，请按本节最后的“用命令启动”操作。
+更多细项可在顶部的“Engine settings”页面修改（保存在 `<root>/conf/k31.conf`，请勿手工编辑）。
 
-点击“Start”（[ LAUNCH ] 的“Start”与 [ NODE ] 的“Start”作用相同）。**启动、停止按钮需要按 2 次**：按 1 次后
-会变成红色的“Start (confirm)”（确认启动），请在几秒内再按一次（不按的话会恢复原状，什么也不会发生）。
+各阶段（`check`〔→ 需分发时 `distribute`〕→ `caches` → `pendant` → `engine` → `drafter` → `front` → `smoke`）依次推进，权重已放置时约 3.5 分钟后 `[ NODE ]` 标签变为“Running”。
 
-各阶段（Check → Caches → Pendant → Weights → DSpark → Front → Test。在日志和 HTTP 的 `phase` 中分别为 check、caches、pendant、
-engine、drafter、front、smoke。DSpark 阶段有时在 Weights 阶段中就已完成，因而不显示）依次推进，约 3.5 分钟后
-[ NODE ] 的状态标签变为“Running”（运行中）。
-变为“Running”即为成功。
-
-点击 [ NODE ] 中的“Health check”（正常性检查），会执行 1 次简短的推理。几秒内显示“Inference OK”（推理正常）即为通过（5 秒后消失。记录为
-`/run/k31/launcher.log` 中的 `inference check: ok`）。失败时会显示“Inference not OK”（推理异常）及原因，一直保留到下次点击。
+点击 `[ NODE ]` 中的“Health check”可执行 1 次简短推理测试（几秒内显示 `Inference OK` 即通过，记录在 `/run/k31/launcher.log`）。
 
 ### 用命令启动（不使用面板）
 
-从 §8 的制作部件到启动，也可以只用 head 上的命令完成。`k31-launch` 调用与面板相同的 HTTP 接口，所以启动检查、
-锁、内存监视都与从面板启动相同（没有“按 2 次”）。以全新安装时的默认值（non-expert BF16、
-输出层 BF16、使用 DSpark）启动的示例：
+只用 `head` 上的 `k31-launch` 命令即可完成节点选择、权重选择、单独预检与启动（含缺失权重的自动切分与分发；调用与面板相同的 HTTP 接口，无需按 2 次）：
 
-    ~/kimi31/bin/k31-weights status                     # ① 源权重是否已登记 4 项（没有 EXL3 5bit 时为 3 项）
-    ~/kimi31/bin/k31-weights plan base,ne5,head6,dspark,experts --map standard-map     # ② 配置试算（space OK）
-    nohup ~/kimi31/bin/k31-weights make base,ne5,head6,dspark,experts --map standard-map > ~/k31-make.log 2>&1 &
-    ~/kimi31/bin/k31-weights status                     # 进度（job 那一行）。约 20 分钟完成
-    ~/kimi31/bin/k31-launch parts                       # ④ 部件是否全部为 verified
-    ~/kimi31/bin/k31-launch choose --experts only       # 选择启动使用的 expert 部件（已校验的只有 1 个时就选它）
-    ~/kimi31/bin/k31-launch start --check               # 启动。逐个阶段跟踪，等到 RUNNING（约 3.5 分钟），接着执行正常性检查
+    # 示例 1：12 台推荐配置（TP8 + 4 台 Pendant、3/4bit 混合、EXL3 5bit、SpecTree Auto、实时替换开启）
+    ~/kimi31/bin/k31-launch choose --pendants pen4 --format exl3-3+mxfp4 \
+      --non-expert exl3-5 --head exl3-6 --dspark 1 --spec-tree auto --live-mix 1
+    ~/kimi31/bin/k31-launch dist-check                  # 单独运行启动前检查（结论、预估内存、各节点状态）
+    ~/kimi31/bin/k31-launch start --check               # 启动（未放置时自动切分分发）→ RUNNING 后执行正常性检查
     ~/kimi31/bin/k31-launch status                      # running (ready)
 
-- 如果没有下载 EXL3 5bit，请从 `plan` 和 `make` 的部件列表中去掉 `ne5,head6`。
-- 12 台的 3/4 bit 混合（放置并登记了 §6“12 台配置需要追加的内容”之后）：`k31-weights plan base,ne5,head6,dspark,experts --map pendant4-map --format exl3-3+mxfp4`，
-  再用相同的参数执行 `make`（依次制作 EXL3 3bit 和 MXFP4 这 2 个 expert 部件）。选择时使用
-  `k31-launch choose --combo combo-2980f3d5 --placement place-p4-25 --non-expert exl3-5`。`k31-launch parts` 中会显示搭配和放置，
-  `k31-launch status` 中会显示所选的分配表和放置。
-- 12 台中把 expert 全部设为 EXL3 3bit 时：`k31-weights plan base,ne5,head6,dspark,experts --map pendant4-map --format exl3-3`，
-  再用相同的参数执行 `make`（如果有 2 个以上的源权重，加上 `--source exl3=<source name>`）。EXL3 expert 的源权重每次读取 1 个文件。
-  选择时使用 `k31-launch choose --experts experts-exl3-3-957a2cfd --non-expert exl3-5`。Pendant 的台数由该部件的映射决定。
-- 使用 EXL3 5bit 时，执行 `choose --experts only --non-expert exl3-5`（输出层也用 EXL3 6bit 时再加 `--head exl3-6`）。
-- 上下文长度、KV、DCP 等用 `k31-launch get` 查看，用 `k31-launch set CONTEXT_LENGTH=262144` 这样的方式修改
-  （与“Engine settings”页面执行相同的检查。标有“From next start”（下次启动起生效）的项，执行 `k31-launch restart` 后生效）。减小 DCP 会
-  增加 1 台上的 KV（如果在 BF16 下把 DCP 设为 2，也要调小 KV 大小。见 §12“中途全部停止”）。
-- 停止用 `k31-launch stop`，重新启动用 `k31-launch restart`。用 Ctrl-C 退出 `start` 后，启动过程仍会继续
-  （用 `k31-launch status` 查看）。
-- 如果存在无法启动的原因，`start` 会输出 `REFUSED <key>: <reason>`，不做任何操作（与面板上显示红字相同）。
+    # 示例 2：切换到 16 台 MXFP4 或 8 台 TP8 单体（Slice-8）
+    ~/kimi31/bin/k31-launch choose --pendants all --format mxfp4 --non-expert exl3-5
+    ~/kimi31/bin/k31-launch choose --pendants none --format exl3-3+mxfp4 --non-expert exl3-5
+
+- 如需事先用 CLI 显式切分部件，`k31-weights plan` / `k31-weights make`（§8、§13）仍可照常使用。
+- 上下文长度、KV、DCP 等用 `k31-launch get` 查看，用 `k31-launch set KEY=VALUE` 修改（“From next start”项在 `k31-launch restart` 后生效）。
+- 停止用 `k31-launch stop`，重新启动用 `k31-launch restart`（Ctrl-C 退出 `start` 不会中断启动，可用 `k31-launch status` 查看）。
 
 ## 10. 使用（API）
 
@@ -856,12 +818,15 @@ stream 时：
     （最適化実行），在无推理时点击即可在线替换（若估算后次数发生变化，会刷新估算并停止）。满意时可用“Save”（保存）保留。
 - **面板内置对话（`[ CHAT ]`）**：点击圆环和平均速度下方的 `[ CHAT ]` 可展开简洁的浏览器流式对话窗口。对话保存在浏览器内存（`localStorage`）中，
   支持折叠思考过程和多轮 KV 缓存续接；点击“Save locally”（ローカル保存）可下载为本地 Markdown（`.md`）文件，连按 2 次“Clear”（クリア）可清空。
-- **学习数据**（各 expert 的使用次数）：在启动页面的“Learning data”（学習データ）一行中选择启动时读取的一个（也可以不选。
-  默认 `seed-ops8`；命令为 `k31-launch choose --learn <名称>`）。圆环的排列（使用顺序）和“Expert optimization”使用读取的学习数据
-  加上本次的次数。停止时不会保存。要保留时，用 [ BITS ] 的“Save learning data”（学習データ保存），把读取的学习数据与本次的
-  次数之和以新名称保存到 `<root>/panel/usage/`（不会覆盖同名的文件）。
-  用 [ BITS ] 的“Reset”（リセット），无需停止服务即可把次数从 0 重新计起。“This run's counts only”（今回の回数だけ）保留读取的
-  学习数据，“Also drop the learning data”（学習データも外す）则与不选学习数据启动相同。不会删除文件，但未保存的次数无法恢复。
+- **SpecTree（实时切换草稿树验证模式）**：开启 DSpark 运行期间，可在 `[ NODE ]` 的 `SpecTree` 单选按钮（`Auto` / `By config` / `On` / `Off`）
+  或通过 `POST /v1/schedule {"spec_tree": "auto"}` 零停顿（0 ms）即时切换。默认的 `Auto` 模式根据配置、温度、思考状态、草稿置信度和采纳长度，
+  逐歩自动在多分支树验证与快速线性验证之间切换。
+- **使用频率数据**（`Usage data` / `使用頻度データ`，各 expert 的调用次数）：可在 `[ LAUNCH ]` 的 `▸ Advanced` → “Usage data”中选择启动时读取的
+  一项（默认 **`None`** 不加载；软件包也随附 `seed-ops8` 可供选择；命令为 `k31-launch choose --usage <名称|none>`）。圆环排列（使用顺序）与手动
+  “Expert optimization”使用读取的数据加上本次的次数。停止时不会自动保存。如需保留，用 `[ BITS ]` 的“Save usage data”（`使用頻度データ保存`）将
+  总次数以新名称保存到 `<root>/panel/usage/`（不会覆盖同名文件）。用 `[ BITS ]` 的“Reset”（`リセット`）无需停止服务即可将次数清零重计：
+  “This run's counts only”（`今回の回数だけ`）保留已读数据，“Also drop usage data”（`使用頻度データも外す`）等同于以 `None` 启动。不会删除文件，
+  但未保存的次数无法恢复。
 - **结构化输出**（`response_format` 的 JSON schema、强制的工具调用）默认关闭。要使用时，在“Engine settings”中打开
   “構造化出力”（结构化输出，`STRUCTURED`）后重新启动（用命令则是先 `k31-launch set STRUCTURED=1`，再 `restart`）。
   接受的格式和拒绝的内容见 §10“结构化输出”。
@@ -890,7 +855,7 @@ stream 时：
 
 | 现象 | 查看什么、怎么做 |
 |---|---|
-| 启动页面显示“Part … is missing”（缺少部件 …）、“… is not checked”（未校验） | 在“Weights”页面的 ④ 中查看部件的状态。如果已损坏，在 ② 中重新制作（只重新制作缺少或损坏的文件） |
+| `Check` 或 `Start` 提示 `head` 的 `source/` 缺少切分源文件 | 所选节点上尚未放置已切分权重，且 `head` 的 `~/kimi31/source/` 中也没有基础权重。请按 §6（或 `Guide` 标签页）把基础权重和映射放好后再试 |
 | 启动页面显示“ランク r は …”（rank r 是 …）、“ケーブルが topology.yaml と違う”（线缆与 topology.yaml 不一致） | 节点、线缆与制作部件时不同。请恢复原状，或重新制作部件 |
 | ① 中显示“Does not match the list” | 复制尚未完成，或 Hugging Face 的 revision 不同（§6） |
 | `k31-weights plan` 或 `make` 报 `ERROR no source for ne` | EXL3 5bit 的源权重（`source/ne-exl3-v3/`）尚未登记（§6）。请下载并放置，或者去掉 ne5 和 head6 后再制作 |
@@ -925,11 +890,12 @@ stream 时：
 | `~/kimi31/bin/k31-weights place build <placement>`、`place check <placement>` | 在各节点上创建、校验放置的文件（启动时也会自动执行） |
 | `~/kimi31/bin/k31-weights verify <part> [--quick]` | 重新读取各节点上的文件并核对 sha256（--quick 只核对文件名和大小） |
 | `~/kimi31/bin/k31-weights remove <part> --confirm <part>` | 把部件移到各节点的 trash 中 |
-| `~/kimi31/bin/k31-launch status` | 引擎的状态、Version、权重组合、无法启动的原因（与面板的 [ LAUNCH ] 和 [ NODE ] 相同） |
+| `~/kimi31/bin/k31-launch status` | 引擎的状态、Version、当前所选节点与权重设置（与面板的 `[ LAUNCH ]` 和 `[ NODE ]` 相同） |
+| `~/kimi31/bin/k31-launch dist-check`（别名 `precheck`） | 单独运行与点击 `Start` 时完全相同的启动前检查（配置、128 GB 内存估算、所选节点链路/GPU/空闲内存及容器/权重放置状态） |
 | `~/kimi31/bin/k31-launch parts` | 部件（是否已校验）以及已保存的权重组合 |
-| `~/kimi31/bin/k31-launch choose --experts <part\|only> [--non-expert bf16\|exl3-5] [--head bf16\|exl3-6] [--dspark 1\|0]` | 选择启动使用的权重（与 [ LAUNCH ] 的“Weights”相同。only 表示：已校验的 expert 部件只有 1 个时就用它。`--set <name>` 表示使用已保存的组合） |
-| `~/kimi31/bin/k31-launch choose --combo <combination> [--placement <placement>\|none] [--mix <allocation>]` | 选择 3/4 bit 混合（与启动页面中的搭配、放置、分配表相同。加上放置时，使用该放置的分配表） |
-| `~/kimi31/bin/k31-launch choose --learn <learning data\|none>` | 选择启动时读取的学习数据（与启动页面的“Learning data”相同。none 为不读取） |
+| `~/kimi31/bin/k31-launch choose --pendants <pen4\|all\|none\|编号,…> --format <exl3-3+mxfp4\|exl3-3\|mxfp4\|exl3-3+arq\|exl3-2+arq> [--non-expert bf16\|exl3-5] [--head bf16\|exl3-6] [--dspark 1\|0] [--spec-tree auto\|config\|on\|off] [--kv-size N] [--lanes 1..8] [--live-mix 1\|0]` | 选择使用的节点与权重格式（与 `[ LAUNCH ]` 相同） |
+| `~/kimi31/bin/k31-launch choose --experts <part\|only>` / `--combo <combination> [--placement <placement>\|none] [--mix <allocation>]` | 直接按具体部件名或搭配、放置、分配表选择（`--set <name>` 使用已保存的预设） |
+| `~/kimi31/bin/k31-launch choose --usage <usage data\|none>` | 选择启动时读取的使用频率数据（默认 `none`；兼容 `--learn`） |
 | `~/kimi31/bin/k31-launch save <name>` | 把当前的选择保存为权重组合（与“Save as”相同） |
 | `~/kimi31/bin/k31-launch get [key …]`、`set key=value …` | 查看、修改设置（与“Engine settings”页面执行相同的检查。例 `set DCP=2`） |
 | `~/kimi31/bin/k31-launch start [--check]` | 启动，并逐个阶段跟踪，直到“Running”（不需要按 2 次。加 `--check` 会接着执行正常性检查。用 Ctrl-C 停止查看后，启动仍会继续） |
@@ -949,8 +915,9 @@ stream 时：
 | HTTP | 请求体 | 作用 |
 |---|---|---|
 | `GET /v1/launch/status` | | 状态（`state`：stopped / starting / running，`phase`：启动的阶段） |
-| `POST /v1/launch/settings` | `{"values": {"EXPERTS": "experts-mxfp4-58d9739e"}}` | 修改启动设置（经过与启动页面、“Engine settings”页面相同的检查。可用的键可以通过 `GET /v1/launch/settings` 查看） |
-| `POST /v1/launch/start` | `{}` | 启动（不需要面板上的“按 2 次”） |
+| `POST /v1/launch/settings` | `{"values": {"PENDANTS": "12,13,14,15", "EXPERT_FMT": "exl3-3+mxfp4"}}` | 修改启动设置（经过与 `[ LAUNCH ]` 及“Engine settings”相同的检查；可用键见 `GET /v1/launch/settings`） |
+| `POST /v1/launch/dist-check` | `{"force": true}` | 单独运行启动前检查（返回 `ok`、`errors`、`memory`、`actions` 及各节点 `nodes`） |
+| `POST /v1/launch/start` | `{}` | 启动（不需要面板上的“按 2 次”；若有缺失的容器或权重会自动分发） |
 | `POST /v1/launch/stop` | `{}` | 停止 |
 | `POST /v1/launch/inference-check` | `{}` | 正常性检查。结果通过同一路径的 `GET` 获取 |
 

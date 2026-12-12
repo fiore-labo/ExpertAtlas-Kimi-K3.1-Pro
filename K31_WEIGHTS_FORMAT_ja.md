@@ -660,3 +660,4 @@ pexd（Pendant）:
 | `experts-mxfp4-58d9739e`（standard-map） | 77.5 GB | 103.3 GB |
 | `experts-exl3-3-957a2cfd`（pendant4-map） | 76.5 GB | 約 106.3 GB |
 | `experts-mxfp4-957a2cfd`（pendant4-map。混成用） | 106.8 GB | 約 148.2 GB |
+| `s8_cache/`（8 台 TP8 単体 Slice-8） | `ne` 約 5.8 GB + `x3` 約 121 GB + `mx4` 約 27〜174 GB（`x2` 約 82 GB、`r1`/`r2` 約 7〜9 GB） | — |
