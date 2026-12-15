@@ -75,7 +75,7 @@ Corporation), 30 crates:
 ## Fetched by the install, not in the package
 
 The package holds no third-party software besides the font and llguidance above. `k31-bootstrap.sh` (through
-`k31-install.sh assemble`) builds the runtime `k31-runtime:r3` on your head from the sources below (the recipe:
+`k31-install.sh assemble`) builds the runtime `k31-runtime:r4` on your head from the sources below (the recipe:
 `runtime_dockerfile` in `k31-install.sh`) and puts the package's files over it. Fiore-lab does not redistribute these
 parts: you get them from their publishers, and their licenses apply to you as you install them. The image then holds
 their texts: `/NGC-DL-CONTAINER-LICENSE`, `/usr/share/doc/<package>/copyright` and the Python packages' `*.dist-info/`.
@@ -94,6 +94,7 @@ their texts: `/NGC-DL-CONTAINER-LICENSE`, `/usr/share/doc/<package>/copyright` a
 | rich, typer, markdown-it-py, mdurl | PyPI | 15.0.0, 0.29.2, 4.3.0, 0.1.2 | MIT |
 | annotated-doc, annotated-types, typing-inspection | PyPI | 0.0.7, 0.8.0, 0.4.5 | MIT |
 | numpy, Jinja2, MarkupSafe, click, fsspec, httpcore, httpx, idna | PyPI | 2.2.6, 3.1.6, 3.0.4, 8.5.1, 2026.9.0, 1.0.9, 0.28.1, 3.20 | BSD-3-Clause |
+| Pillow (`pillow`) | PyPI | 12.3.0 | MIT-CMU |
 | Pygments | PyPI | 2.21.0 | BSD-2-Clause |
 | tqdm | PyPI | 4.70.1 | MPL-2.0 AND MIT |
 | certifi | PyPI | 2026.11.20 | MPL-2.0 |

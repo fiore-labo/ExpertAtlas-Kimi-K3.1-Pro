@@ -2,7 +2,7 @@
 
 > 本指南译自日文版指南（K31_GUIDE_ja.md），两者如有出入，以日文版为准。面板没有中文显示，请使用英文显示：在地址后加 `?lang=en`（例如 `http://<head>:8141/panel?lang=en`）。
 
-这是在 16 台（或 12 台、8 台 TP8 单体）DGX Spark 上运行 Kimi K3.1-Pro 的一整套软件包。本指南面向初次拿到软件包的用户，按照准备、安装、准备权重、启动、
+这是在 16 台（或 12 台、8 台 TP8 单体、4 台 TP4 单体，支持原生 Vision 图像输入）DGX Spark 上运行 Kimi K3.1-Pro 的一整套软件包。本指南面向初次拿到软件包的用户，按照准备、安装、准备权重、启动、
 通过 API 使用的顺序编写。请从上往下依次操作。
 
 | 节 | 内容 | 所需时间（参考） |
@@ -29,8 +29,8 @@
 
 ## 1. 这是什么
 
-本软件包把 Kimi K3.1-Pro（Moonshot AI 出品。92 层、每层 896 个 expert 的 MoE。原始检查点共 1.56 TB），
-运行在 16 台、12 台或 8 台（TP8 单体 · Slice-8）DGX Spark（NVIDIA GB10，1 台有 128 GB 统一内存）上。
+本软件包把 Kimi K3.1-Pro（Moonshot AI 出品。92 层、每层 896 个 expert 的 MoE + 27 层 MoonViT 视觉编码器。原始检查点共 1.56 TB），
+运行在 16 台、12 台、8 台（TP8 单体 · Slice-8）或 **4 台（TP4 单体 · 双半片 Slice-8 `1/2/3/4-bit` 100 % VRAM 常驻 + 在线切换高精度双遍解码）** DGX Spark（NVIDIA GB10，1 台有 128 GB 统一内存）上。
 
 - **8 台 TP 节点**：引擎的主体。它们把 non-expert（attention、KDA 等）分成 8 份各持一份，同时也持有一部分 expert（8 台单体时持有全部 expert）。
   rank 0 的节点称为 **head**。head 还运行 API 的前端（front，API 入口）、操作面板（panel；即启动器，launcher），以及分发镜像的 registry。
@@ -530,9 +530,11 @@ bootstrap 做的事情：
     ~/kimi31/bin/k31-launch start --check               # 启动（未放置时自动切分分发）→ RUNNING 后执行正常性检查
     ~/kimi31/bin/k31-launch status                      # running (ready)
 
-    # 示例 2：切换到 16 台 MXFP4 或 8 台 TP8 单体（Slice-8）
+    # 示例 2：切换到 16 台 MXFP4、8 台 TP8 单体（Slice-8）或 4 台 TP4（1/2/3/4-bit VRAM 常驻）
     ~/kimi31/bin/k31-launch choose --pendants all --format mxfp4 --non-expert exl3-5
     ~/kimi31/bin/k31-launch choose --pendants none --format exl3-3+mxfp4 --non-expert exl3-5
+    # 4 台 TP4 运行期间 0 ms 在线切换单遍 / 高精度双遍解码（无需重启）：
+    curl -X POST http://<head>:8131/v1/schedule -H 'Content-Type: application/json' -d '{"two_pass": true}'
 
 - 如需事先用 CLI 显式切分部件，`k31-weights plan` / `k31-weights make`（§8、§13）仍可照常使用。
 - 上下文长度、KV、DCP 等用 `k31-launch get` 查看，用 `k31-launch set KEY=VALUE` 修改（“From next start”项在 `k31-launch restart` 后生效）。
@@ -562,8 +564,8 @@ bootstrap 做的事情：
 | 路径 | 内容 |
 |---|---|
 | `POST /v1/chat/completions` | 推理（stream 与非 stream）。推理的路径只有这一个（没有 `/v1/completions`、`/v1/responses`、`/v1/embeddings`） |
-| `GET /v1/models` | 模型名称和上下文长度（`max_model_len`） |
-| `GET /health` | 与引擎连接正常时返回 200，否则返回 503。`structured` 中是结构化输出的状态，`clock` 中是 GPU 时钟的状态 |
+| `GET /v1/models` | 模型名称、上下文长度（`max_model_len`）以及多模态视觉启用状态（`"vision": true/false`） |
+| `GET /health` | 与引擎连接正常时返回 200，否则返回 503。`vision` 中是 `MoonViT` 视觉状态，`structured` 中是结构化输出状态，`clock` 中是 GPU 时钟状态 |
 | `GET /v1/clock` | 无推理时的 GPU 时钟（§11）：各节点的状态和时钟、降低和恢复的次数及所用时间 |
 | `POST /v1/tokenize` | 计算 token 数。请求体为 `{"prompt": "…"}`，或带有 `messages` 的 chat 请求体（按与推理相同的方式排列后计数）。返回 `count`、`max_model_len`、`tokens` |
 | `GET /metrics` | Prometheus 格式（名称与 vLLM 相同。如 `vllm:num_requests_running`） |
@@ -586,9 +588,22 @@ bootstrap 做的事情：
 | `thinking_budget` | 仅对该请求生效的思考上限（token 数）。代替 [ REASONING CONTROL ] 的上限使用 |
 | `tools`、`tool_choice`、`parallel_tool_calls` | 工具调用（见下文“工具调用”） |
 | `response_format`、`guided_json`、`structured_outputs` | 结构化输出（见下文“结构化输出”） |
+| `messages[].content` 中的 `image_url` | 多模态图像输入（`{"type": "image_url", "image_url": {"url": "data:image/png;base64,..."}}`；支持多图、透明 RGBA 及与 `json_schema` 组合） |
+| `k31_high_precision` | `true` / `false`：在 4 台 `TP4 1/2/3/4-bit` 下仅针对本请求强制开启或关闭高精度双遍 `Self-SpecTree` 解码 |
 
 `presence_penalty`、`frequency_penalty`、`repetition_penalty`、`logprobs`、`logit_bias`、`user` 等不会被读取（发送了也不会
-报错）。不能读取图片（图片部分只会变成 `<|kimi_image_placeholder|>` 这个字符串）。
+报错）。
+
+### 多模态图像输入（Vision / `MoonViT` + `PatchMergerV2`）
+
+- 当引擎设置 `VISION`（默认 `auto`）启用时，首次启动会自动从 `source/original` 提取未量化 BF16 视觉权重 `weights/parts/vision/vision.safetensors`（`853.3 MiB`）并仅分发至指定视觉编码节点（`TP Rank 1`），通过无 PyTorch 依赖的原生 C++/CUDA 运行（`head`、其余 TP 与 Pendant 额外占用 `0 MB`，纯文本速度零退化 `0.0 %`）。
+- 多轮对话通过 SHA-256 负数合成 token ID 自动命中 `pool` KV 前缀缓存，第 2 轮起 **`0 ms` 跳过 `MoonViT`** 且同分辨率异图不会碰撞。面板 `[ CHAT ]` 也直接支持**图片按钮、拖拽上传与 `Ctrl+V` 剪贴板粘贴**。
+
+    curl http://<head>:8131/v1/chat/completions -H 'Content-Type: application/json' \
+      -d '{"model": "kimi-k3.1-pro", "messages": [{"role": "user", "content": [
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,<BASE64>"}},
+            {"type": "text", "text": "请详细描述这张图片的内容。"}
+          ]}]}'
 
 ### 返回的格式
 

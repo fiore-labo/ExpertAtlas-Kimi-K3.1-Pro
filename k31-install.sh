@@ -72,21 +72,21 @@ while [ $# -gt 0 ]; do case "$1" in -r) ROOT=${2%/}; shift 2 ;; *) break ;; esac
 CMD=${1:-}; [ $# -gt 0 ] && shift
 U=$(id -u) G=$(id -g) UN=$(id -un)
 SSHH="-o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=5 -o ServerAliveCountMax=3"
-RUNTIME=k31-runtime:r3
-RELEASE_SERIES=R3
+RUNTIME=k31-runtime:r4
+RELEASE_SERIES=R4
 # the runtime's sources, pinned (runtime_dockerfile): NVIDIA's CUDA 13.0.1 base image (the manifest list's
 # digest on Docker Hub) and the Python packages at the versions r2 ran (its dist-info); pip, setuptools and wheel are Ubuntu's
 CUDA_BASE="nvidia/cuda:13.0.1-base-ubuntu24.04@sha256:f8ef28f579ea42a44b415d2c5d46f788e6a9b395c6c83f2929416e1fc192c143"
 PIP_PINS_ALL="nvidia-nccl-cu13==2.30.7 transformers==5.15.1 tokenizers==0.22.2 tiktoken==0.14.0 huggingface_hub==1.28.0 hf-xet==1.8.0
- numpy==2.2.6 Jinja2==3.1.6 MarkupSafe==3.0.4 safetensors==0.8.0 regex==2026.7.19 requests==2.34.2 urllib3==2.8.0 idna==3.20
+ numpy==2.2.6 pillow==12.3.0 Jinja2==3.1.6 MarkupSafe==3.0.4 safetensors==0.8.0 regex==2026.7.19 requests==2.34.2 urllib3==2.8.0 idna==3.20
  certifi==2026.11.20 charset-normalizer==3.5.2 packaging==26.3 PyYAML==6.0.4 filelock==4.3.0 fsspec==2026.9.0 tqdm==4.70.1
  httpx==0.28.1 httpcore==1.0.9 h11==0.16.0 anyio==4.16.0 click==8.5.1 typer==0.29.2 rich==15.0.0 Pygments==2.21.0
  markdown-it-py==4.3.0 mdurl==0.1.2 shellingham==1.5.4 typing_extensions==4.16.0 typing-inspection==0.4.5 pydantic==2.14.4
  pydantic_core==2.50.5 annotated-types==0.8.0 annotated-doc==0.0.7"
 REG_IMAGE=registry:2.8.3
-TOOLS_LIST="k31_launcher.py k31_launch.py k31ctl.sh k31_openai.py k31_schema.py k31_llg.py k31_gram.py k31_panel.py k31_think.py k31_cores_live.py k31_mix.py k31_place.py k31_clockd.py k31_panel.html k31-install.sh k31-bootstrap.sh K31_GUIDE_ja.md K31_GUIDE_en.md K31_GUIDE_zh-CN.md K31_WEIGHTS_FORMAT_ja.md K31_WEIGHTS_FORMAT_en.md K31_WEIGHTS_FORMAT_zh-CN.md README.md.in README.ja.md.in README.zh-CN.md.in topology.example.yaml LICENSE NOTICE THIRD_PARTY_NOTICES.md"
+TOOLS_LIST="k31_launcher.py k31_launch.py k31ctl.sh k31_openai.py k31_vision.py k31_schema.py k31_llg.py k31_gram.py k31_panel.py k31_think.py k31_cores_live.py k31_mix.py k31_place.py k31_clockd.py k31_panel.html k31-install.sh k31-bootstrap.sh K31_GUIDE_ja.md K31_GUIDE_en.md K31_GUIDE_zh-CN.md K31_WEIGHTS_FORMAT_ja.md K31_WEIGHTS_FORMAT_en.md K31_WEIGHTS_FORMAT_zh-CN.md README.md.in README.ja.md.in README.zh-CN.md.in topology.example.yaml LICENSE NOTICE THIRD_PARTY_NOTICES.md"
 # the weights tool (tools/weights/: k31_weights.py, its receiver and the cutting tools; it makes parts)
-WEIGHTS_LIST="k31_weights.py k31_wrecv.py tp8_reslice.py tp8_reslice_ne_exl3.py tp8_dsa_indexer.py tp8_latup_all.py latup_bf16.py mx4_pack.py x3_pack.py arq_pack.py"
+WEIGHTS_LIST="k31_weights.py k31_wrecv.py tp8_reslice.py tp8_reslice_ne_exl3.py tp8_dsa_indexer.py tp8_latup_all.py latup_bf16.py mx4_pack.py x3_pack.py arq_pack.py vision_pack.py"
 PKG_MAPS="standard-map pendant4-map"      # the maps shipped as <name>.bin with a release (export), each with its list in tools/weights/sources/
 TRASH=$HOME/trash/$(TZ=Asia/Tokyo date +%F)
 LOCKF=/run/k31/ctl.lock LOCK_HELD=0 INIT_TMP=
@@ -196,6 +196,13 @@ do_stage() {      # do_stage DIR --tools T --k31 K --pexd P [--llg L]
   fetch "$pexd" "$dir/bin/pexd" || die "stage: $pexd"
   if [ -n "$llg" ]; then fetch "$llg" "$dir/bin/libllguidance.so" || die "stage: $llg"; chmod 0644 "$dir/bin/libllguidance.so"
   else say "NOTE stage: no grammar library (--llg or $ROOT/source/libllguidance.so): structured output is off in this release"; fi
+  local bsrc=""
+  if [ -d "$tools/benchmarks" ]; then bsrc="$tools/benchmarks"
+  elif [ -d "$tools/../benchmarks" ]; then bsrc="$tools/../benchmarks"; fi
+  if [ -n "$bsrc" ]; then
+    mkdir -p "$dir/tools/benchmarks"
+    cp -p "$bsrc"/*.md "$bsrc"/*.json "$dir/tools/benchmarks/" || die "stage: $bsrc"
+  fi
   chmod 0755 "$dir/bin/k31" "$dir/bin/pexd" "$dir/tools/k31ctl.sh" "$dir/tools/k31-install.sh" "$dir/tools/k31-bootstrap.sh"
   # SOURCE goes into the image's MANIFEST.json: the files' sha and the day only (no path, user or host);
   # where they came from stays in SOURCE.local here (not in the image)
@@ -208,7 +215,7 @@ stage() { local n=${1:-}; [[ "$n" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || die "stage NAM
 runtime_dockerfile() {      # the runtime's recipe (stdout): the same on every fleet, built where it runs
   local PIP_PINS; PIP_PINS=$(echo ${PIP_PINS_ALL})      # one line (the RUN below)
   cat <<EOF
-# k31-runtime:r3: what bin/k31, bin/pexd and tools/ need at run time, built on each
+# k31-runtime:r4: what bin/k31, bin/pexd and tools/ need at run time, built on each
 # fleet's head from the publishers' own sources (the package carries none of it): NVIDIA's CUDA base image (pinned), the
 # CUDA runtime and cuBLAS from NVIDIA's CUDA repository, rdma-core, ssh / curl / ping and Python 3.12 from Ubuntu, NCCL
 # and the tokenizer's packages from PyPI (pinned). No compiler, no headers: the engine is built elsewhere (r2 had them:
@@ -224,12 +231,12 @@ RUN apt-get update \\
  && apt-get clean && rm -rf /var/lib/apt/lists/*
 RUN printf '%s\\n' $PIP_PINS > /tmp/pins.txt \\
  && pip install --no-cache-dir --break-system-packages -c /tmp/pins.txt \\
-      nvidia-nccl-cu13 transformers tokenizers tiktoken huggingface_hub numpy jinja2 safetensors regex \\
+      nvidia-nccl-cu13 transformers tokenizers tiktoken huggingface_hub numpy pillow jinja2 safetensors regex \\
  && rm -rf /root/.cache /tmp/pins.txt \\
  && test -f /usr/local/lib/python3.12/dist-packages/nvidia/nccl/lib/libnccl.so.2 \\
- && python3 -c "import transformers, tiktoken, tokenizers, numpy, safetensors" && ssh -V && curl --version | head -1
+ && python3 -c "import transformers, tiktoken, tokenizers, numpy, PIL, safetensors" && ssh -V && curl --version | head -1
 ENV PATH=/usr/local/cuda/bin:\${PATH}
-LABEL org.opencontainers.image.title="k31-runtime" k31.runtime="r3"
+LABEL org.opencontainers.image.title="k31-runtime" k31.runtime="r4"
 WORKDIR /w
 EOF
 }

@@ -2,27 +2,45 @@
 
 [English](README.md) | **日本語** | [简体中文](README.zh-CN.md)
 
-Kimi K3.1-Pro（Moonshot AI。92 層、各層 896 個の expert、公開時 1.56 TB）を NVIDIA DGX Spark（GB10、1 台 128 GB の
-統合メモリ）で動かす一式です。expert を公開時のまま（MXFP4）使う **16 台**の構成、Pendant を 4 台にした **12 台**の構成、
-および Pendant なしの **8 台（TP8 単体・Slice-8）**（2〜8 Pendant の任意台数にも対応）があります。12 台では、よく使われる
-expert を MXFP4 で、残りを EXL3 3bit で読み、推論中も裏で自動的に入れ替える **3/4 bit の混成**を勧めます（全部を EXL3 3bit で
-読むより精度が高く、元のモデルとの KL は 0.0286 → 0.0146、ライブ入れ替え時の実質品質は約 4.0 bpw）。パッケージ **R3 · 20261213-de1ff60c**。
+Kimi K3.1-Pro（Moonshot AI。92 層・各層 896 expert・公開時 1.56 TB、および 27 層 MoonViT 画像エンコーダ）を
+NVIDIA DGX Spark（GB10、1 台 128 GB 統合メモリ）で動かす一式です。expert を公開時のまま（MXFP4）使う **16 台**、
+Pendant 4 台の **12 台**、Pendant なしの **8 台（TP8 単体・Slice-8）** に加え、わずか **4 台（TP4 単体・100 % VRAM 常駐
+`1/2/3/4-bit` ＋ ライブ切替式 `高精度 2パス Self-SpecTree Decode`）**、およびネイティブ C++/CUDA マルチモーダル
+**Vision（`MoonViT` BF16）** に対応します。12 台の **3/4 bit 混成**（`EXL3-3 + MXFP4 21 %`）では `8× B300` FP32 教師ロジットに対する
+応答 Top-1 一致率 **`97.54 %`（KLD `0.00712`）**、Prefill **`約 929 tok/s`**、Decode **`35.1〜37.5 tok/s`**（`1.31M` KV）に到達します。
+パッケージ **R4 · 20261216-d5ed943f**。
 
-一式に入っているのは、Fiore-lab が書いたものです（`k31-20261213-de1ff60c.files.tar.zst`）。エンジン、Pendant のデーモン、
+一式に入っているのは、Fiore-lab が書いたものです（`k31-20261216-d5ed943f.files.tar.zst`）。エンジン、Pendant のデーモン、
 OpenAI 互換の API（窓口）、パネル（Expert Atlas）、ランチャー、起動スクリプト、ウェイトの道具です。第三者のものは、
 パネルのフォントと、構造化出力（既定でオフ）の文法エンジン llguidance（MIT、`bin/libllguidance.so`）だけです
-（「ライセンス」の節）。インストールのときに、head でイメージ `k31:20261213-de1ff60c` を組み立てます。その下の runtime
-k31-runtime:r3 は、配布元から直接取って head で作ります（NVIDIA の CUDA のベースイメージと CUDA のリポジトリ、Ubuntu、PyPI）。
+（「ライセンス」の節）。インストールのときに、head でイメージ `k31:20261216-d5ed943f` を組み立てます。その下の runtime
+k31-runtime:r4 は、配布元から直接取って head で作ります（NVIDIA の CUDA のベースイメージと CUDA のリポジトリ、Ubuntu、PyPI）。
 ウェイトも一式に入っていません。Hugging Face から落とします。
 
-## R3 で新しくなったこと（20261211-2184eb3f [R2] から）
+## R4 で新しくなったこと（20261213-de1ff60c [R3] から）
+
+- **4 台 `TP4` 単体構成（`4 × DGX Spark = 512 GB UMA`）— 100 % VRAM 常駐 `1/2/3/4-bit` ＆ ライブ切替式 `高精度 2パス Self-SpecTree Decode`**:
+  - 再変換不要の Dual-Half `Slice-8`（`s(2r)` + `s(2r+1)`）により **Pendant なしの 4 台** で全 `82,432` expert を VRAM に 100 % 常駐（高 KL・境界層の `4,456` 個を 1bit 重複なしの `EXL3 2-bit`、残り `77,976` 個を `EXL3 1-bit` ＋ 動的 `2-bit` ホットプール ＋ `3/4-bit ARQ` バディプール）：5 段パイプライン（先行ルータ `O_DIRECT`、KL 適応 `CAP=64`、`2×(M/2)` 往復 RoCE 重複、直接 BF16 結合、裏 `EXL3` Fold）により **Prefill `465〜568 tok/s`**・**通常 1パス Decode `23.7〜60.9 tok/s`** を実現しました。
+  - **高精度 2パス Self-SpecTree Decode（追加 VRAM `0.0 MB`）**: 実ルーティング頻度（`rcal`）順で各層の最下位 `168` 個の超低頻度 `1-bit` 枠のみをインプレース借用（ヒット率 `93.6 %` の上位枠は無傷で保護）して **`8,696` 個の `>= 2-bit` ＋ `4,726` 個の `4-bit Direct R2` 直行枠** を構築。迷いトークン（`margin < 0.85`）の優先 4bit 昇格、2位/3位候補枝を接ぎ木した `M <= 16` CUDA Graph 単発木検証（採択率 `86.5〜100 %`）、および高確信チャンク（`margin >= 2.40`）の **`0.00 ms` ゼロコスト・バイパス** により、`8× NVIDIA B300` 教師ロジットの応答 KLD を **`1 / 3.57`（`0.09313 → 0.02609`、Top-1 `89.62 % → 94.83 %`、`1.15-bit` の `E8-1.15bpw` 比で誤差 `1 / 2.83`・`+4.29 pt`）** へ劇的に改善し、**`13.5〜14.4 tok/s`（最速 `17.7`）** で動作します（パネルまたはリクエスト単位の `"k31_high_precision": true` で稼働中 **`0 ms` 即時切替**）。
+- **8 台 `TP8` 同時 `2/3/4-bit EXL3 + ARQ` バディプール ＆ `1.31M KV`（`DCP=8`）対応**:
+  - 8 台単体で `EXL3 2-bit` 100 % 常駐 ＋ `ARQ 3-bit R1` / `4-bit Direct R2` 同時バディプール（`5.60 GB/rank`、4bit 比率 `60 %`）に対応し、応答 KLD **`0.01500〜0.01849` / Top-1 `94.74〜95.77 %`**（`E8-1.15bpw` 比 `4.0〜4.9 倍` 低誤差）および **`1.31M` KV（`DCP=8`）** をサポートしました。
+- **`TP8` 単体 ＆ `TP8 + Pen4` のゼロ追加 VRAM 高速化（`K31_TP8_FAST=1` 既定）**:
+  - KDA 69 層 4-way ワイド融合 ＋ `[fa|b]` 融合、MLA 24 層 4-way `[qa|kva|ix_wk|ix_wp]` 融合、Layer 0 Dense MLP ＆ 92 層 MoE `G_FRONT` / `G_LU` 8-way 一括融合、`TP8 + Pen4` のゼロ FP32 バウンス直結 BF16 PEX チャンク加算（`pex_k_scatter_add_y16_chunk`）、および Greedy Decode の毎ステップ 8 台 `AllGather` 撤廃を実装。
+  - 8 台 `TP8` の 8K/16K Prefill を **`+13.8〜14.2 %`（`789〜821 → 901〜934 tok/s`）**・Decode を **`+10.3 %`（`29.3 → 32.3 tok/s`、最速 `33.7`）** 高速化し、12 台 `TP8 + Pen4`（応答 KLD `0.00712` ＝ `E8-1.15bpw` 比 **`1 / 10.39`**、Top-1 **`97.54 %`**）の Decode を **平均 `35.1〜35.4 tok/s`（最速 `37.5 tok/s`）** へ引き上げました（追加 VRAM `0.0 MB`）。
+- **C++/CUDA ネイティブ マルチモーダル Vision（`MoonViT` + `PatchMergerV2` BF16、`VISION=auto`）**:
+  - PyTorch 非依存の 27 層 `MoonViT`（Blackwell `sm_121a` Tensor Core FlashAttention-2、2D RoPE、bilinear `pos_emb`）＋ `PatchMergerV2`（BF16 原重み `853.3 MiB`、PyTorch 参照実装と `cos_sim 0.9989〜0.9994`・前処理 `diff = 0.0` 完全一致）を指定単一ランク（`Rank 1`、`+0.94 GB`；**`head`・他 TP・Pendant は追加 `0 MB`**、warm 約 `33 ms` ＋ RoCE 配信、**テキスト推論への速度劣化 `0.0 %`**）で実行します。
+  - 初回起動時の `source/original` からの `vision.safetensors` 自動抽出・転送、SHA-256 負数合成トークン ID による `pool` KV プレフィックスキャッシュ連携（マルチターン 2 ターン目以降 **`0 ms` で `MoonViT` スキップ**・同解像度別画像の非衝突）、OpenAI `/v1/chat/completions` の `image_url` 対応（複数画像・透過 RGBA・SSE ストリーミング・`json_schema` 構造化出力併用）、およびパネル `[ CHAT ]` の画像ボタン・ドラッグ＆ドロップ・`Ctrl+V` 貼り付け・サムネイルプレビューに対応しました。
+- **方法A（`8× NVIDIA B300` FP32 教師ロジット）＆ 実測速度ベンチマーク集の同梱（`benchmarks/`）**:
+  - 3 言語のベンチマーク報告書（[benchmarks/BENCHMARKS_ja.md](benchmarks/BENCHMARKS_ja.md)、[benchmarks/BENCHMARKS_en.md](benchmarks/BENCHMARKS_en.md)、[benchmarks/BENCHMARKS_zh-CN.md](benchmarks/BENCHMARKS_zh-CN.md)）と全 11 分野の生 JSON データを収録しました。
+
+### R3（20261213-de1ff60c）での主な更新
 
 - **ノード先行の起動画面（8〜16 台）と起動時の自動切り出し・コンテナ転送**:
   - `[ LAUNCH ]`（および `k31-launch choose`）を **① `使うノード`**（`8台` / `12台` / `16台` プリセット、または Pendant 2〜8 台の個別選択）→
     **② `使いたいウェイト`**（`EXL3 3bit + MXFP4`、`EXL3 3bit`、`MXFP4`、`EXL3 3bit + ARQ`、`EXL3 2bit + ARQ (Slice-8)`、
     `non-expert`、`head`、`DSpark`、`SpecTree`、`KV サイズ`、`同時推論`）→ **③ `チェック` / `起動`** の流れに統一しました。
   - 手動の「ウェイト切り分け画面」をなくし、`head` の `~/kimi31/source/` に未切り出しのベースウェイトを置いて `起動` を押すだけで、
-    未転送のエンジン本体コンテナ（`k31:20261213-de1ff60c`）の配布と未配置ウェイトの切り出し・転送・照合を自動で行います。2 回目以降は
+    未転送のエンジン本体コンテナ（`k31:20261216-d5ed943f`）の配布と未配置ウェイトの切り出し・転送・照合を自動で行います。2 回目以降は
     各ノードの分配済みファイルを読み取り専用で開くため、**再配布ゼロ・ディスク書き込みゼロ**で即起動します（分配完了後は `head` の
     `source/` を消しても起動できます）。
 - **起動時チェックを単独実行する `チェック` ボタン（`k31-launch dist-check`）**:
@@ -90,14 +108,13 @@ k31-runtime:r3 は、配布元から直接取って head で作ります（NVIDI
 
 ## 構成
 
-| | 16 台 | 12 台・3/4 bit の混成（推奨） | 12 台・EXL3 3bit だけ | 8 台・TP8 単体（Slice-8） |
+| | 16 台 | 12 台・3/4 bit 混成（推奨） | 8 台・TP8 単体（Slice-8） | 4 台・TP4 単体（Slice-8） |
 |---|---|---|---|---|
-| 台 | TP 8 + Pendant 8 | TP 8 + Pendant 4 | TP 8 + Pendant 4 | TP 8（Pendant なし） |
-| expert | MXFP4（公開時のまま） | 21 %（17,192 個）を MXFP4、残りを EXL3 3bit | EXL3 3bit（[fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit)） | EXL3 3bit（+ MXFP4 混成）または EXL3 2bit + ARQ |
-| expert のマップ | `standard-map.bin` | `pendant4-map.bin`（Pendant は TP ランク 2・5・6・7 に） | 同じ | なし（TP 8 等分 Slice-8） |
-| ダウンロード | 元のモデル 1.56 TB、DSpark 5 GB（+ 推奨 non-expert EXL3 5bit 34 GB） | 左と同じ + EXL3 3bit の expert 1.02 TB | 同じ | 左と同じ（2bit+ARQ は該当ソース） |
-| expert のビット数（保存の平均 / 実効） | 4 / 4 | 3.21 / 約 3.7〜3.8（実質品質 KL 約 4.0） | 3 / 3 | 3〜3.17（または 2 + ARQ） |
-| 元のモデルとの KL（コードと運用の文。計算の順番だけを変えた下限は約 0.011） | 下限のまま | 0.0146（固定時） | 0.0286 | 0.015〜0.0286（3/4bit〜3bit） |
+| 台 | TP 8 + Pendant 8 | TP 8 + Pendant 4 | TP 8（Pendant なし） | TP 4（Pendant なし） |
+| expert | MXFP4（公開時のまま） | 21 %（17,192 個）を MXFP4、残りを EXL3 3bit（ライブ入れ替え） | EXL3 3bit（+ MXFP4 混成）または EXL3 2bit + 3/4bit ARQ | 100 % VRAM 常駐 `EXL3 1/2bit + 3/4bit ARQ`（＋ライブ `2パス Decode`）、または NVMe `2/3/4bit` |
+| expert のマップ | `standard-map.bin` | `pendant4-map.bin`（Pendant は TP ランク 2・5・6・7 に） | なし（TP 8 等分 Slice-8） | なし（Dual-Half Slice-8） |
+| 方法A 応答 KLD / Top-1（対 `8× B300` FP32） | 下限のまま | **`0.00712` / `97.54 %`** | **`0.01500` / `95.77 %`**（`2/3/4bit ARQ`） | **`0.02609` / `94.83 %`**（2パス）・`0.01666` / `95.23 %`（NVMe `2/3/4b`） |
+| Prefill / Decode 速度（`EXL3 5bit` NE, `SpecTree`） | 約 930+ / 約 27+ tok/s | **`約 929` / `35.1〜37.5 tok/s`**（`1.31M` KV） | **`901〜934` / `32.3〜33.7 tok/s`**（最大 `1.31M` KV） | **`465〜568` / `24〜61 tok/s`**（1パス）または **`13.5〜17.7 tok/s`**（2パス） |
 
 すべて同じイメージです。構成の違いは `[ LAUNCH ]` で選ぶノードとウェイト形式だけなので、1 つの艦隊でパネルから自在に
 切り替えられます。non-expert は BF16（公開時のまま）か EXL3 5bit（decode が約 2 割速く、KV に回せるメモリが増える）です。
@@ -122,7 +139,7 @@ k31-runtime:r3 は、配布元から直接取って head で作ります（NVIDI
 
 ## 始め方
 
-    v=20261213-de1ff60c; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
+    v=20261216-d5ed943f; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
     mkdir k31-$v && cd k31-$v && curl -fLO $u/SHA256SUMS
     awk '{print $2}' SHA256SUMS | while read -r f; do curl -fLO "$u/$f"; done
     sha256sum -c SHA256SUMS                                    # 全部 OK
@@ -144,6 +161,7 @@ k31-runtime:r3 は、配布元から直接取って head で作ります（NVIDI
 |---|---|---|---|
 | 手引きの全文（準備、入れる、ウェイト、切り分け、起動、API、困ったとき） | [K31_GUIDE_ja.md](K31_GUIDE_ja.md) | [K31_GUIDE_en.md](K31_GUIDE_en.md) | [K31_GUIDE_zh-CN.md](K31_GUIDE_zh-CN.md) |
 | ウェイトの部品の形式: 元のファイルから部品への切り方、マップ・割り当て・配置の形、エンジンが確かめること（道具を使わずに、または AI と切り分ける・確かめるとき） | [K31_WEIGHTS_FORMAT_ja.md](K31_WEIGHTS_FORMAT_ja.md) | [K31_WEIGHTS_FORMAT_en.md](K31_WEIGHTS_FORMAT_en.md) | [K31_WEIGHTS_FORMAT_zh-CN.md](K31_WEIGHTS_FORMAT_zh-CN.md) |
+| 精度（`8× NVIDIA B300` FP32 教師ロジット方法A・全 11 分野）および 12 / 8 / 4 台・Vision の実測速度ベンチマーク | [benchmarks/BENCHMARKS_ja.md](benchmarks/BENCHMARKS_ja.md) | [benchmarks/BENCHMARKS_en.md](benchmarks/BENCHMARKS_en.md) | [benchmarks/BENCHMARKS_zh-CN.md](benchmarks/BENCHMARKS_zh-CN.md) |
 
 日本語が元で、英語と中国語はその訳です。ウェイトの道具、ランチャー、窓口のソース（Python とシェル）は、リリースの
 `k31-<Version>.files.tar.zst` の中の `k31/tools/` にあります（エンジンと Pendant のデーモンはバイナリだけです）。

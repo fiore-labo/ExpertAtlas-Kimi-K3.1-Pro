@@ -1,6 +1,6 @@
 # K3.1 パッケージの手引き
 
-Kimi K3.1-Pro を DGX Spark 16 台（または 12 台・8 台 TP8 単体）で動かすための一式です。初めて受け取った人が、準備・入れる・ウェイトを用意する・起動する・
+Kimi K3.1-Pro を DGX Spark 16 台（または 12 台・8 台 TP8 単体・4 台 TP4 単体、ネイティブ Vision 画像入力対応）で動かすための一式です。初めて受け取った人が、準備・入れる・ウェイトを用意する・起動する・
 API で使う、の順に進められるように書いています。上から順に進めてください。
 
 | 節 | 中身 | かかる時間の目安 |
@@ -27,8 +27,8 @@ API で使う、の順に進められるように書いています。上から�
 
 ## 1. これは何か
 
-Kimi K3.1-Pro（Moonshot AI。92 層、各層 896 個の expert をもつ MoE。元のチェックポイントで 1.56 TB）を、
-DGX Spark（NVIDIA GB10、1 台 128 GB の統合メモリ）16 台、12 台、または 8 台（TP8 単体・Slice-8）で動かします。
+Kimi K3.1-Pro（Moonshot AI。92 層、各層 896 個の expert をもつ MoE ＋ 27 層 MoonViT 画像エンコーダ。元のチェックポイントで 1.56 TB）を、
+DGX Spark（NVIDIA GB10、1 台 128 GB の統合メモリ）16 台、12 台、8 台（TP8 単体・Slice-8）、または **4 台（TP4 単体・Dual-Half Slice-8 `1/2/3/4-bit` 100 % VRAM 常駐 ＋ ライブ切替 `高精度 2パス Decode`）** で動かします。
 
 - **TP の 8 台**: エンジンの本体です。non-expert（attention、KDA など）を 8 つに分けて持ち、expert の一部（8 台単体では全部）も持ちます。
   ランク 0 の台を **head** と呼びます。head は、API の窓口、操作パネル（ランチャー）、イメージの配布役（registry）も動かします。
@@ -528,9 +528,11 @@ R3 からは、手動の「ウェイト」切り分けタブを開く必要は�
     ~/kimi31/bin/k31-launch start --check               # 起動（未配置なら自動で切り出し・転送）→ RUNNING 後に正常性確認
     ~/kimi31/bin/k31-launch status                      # running (ready)
 
-    # 例 2: 16 台 MXFP4 構成 / 8 台 TP8 単体（Slice-8）構成への切り替え
+    # 例 2: 16 台 MXFP4 / 8 台 TP8 単体（Slice-8）/ 4 台 TP4 単体（1/2/3/4-bit VRAM 常駐）への切り替え
     ~/kimi31/bin/k31-launch choose --pendants all --format mxfp4 --non-expert exl3-5
     ~/kimi31/bin/k31-launch choose --pendants none --format exl3-3+mxfp4 --non-expert exl3-5
+    # 4 台 TP4 の稼働中 1パス / 高精度 2パス Decode 即時切替（0 ms・再起動不要）:
+    curl -X POST http://<head>:8131/v1/schedule -H 'Content-Type: application/json' -d '{"two_pass": true}'
 
 - 事前に CLI で明示的に部品を切り分けておきたい場合は、`k31-weights plan` / `k31-weights make`（§8、§13）もそのまま使えます。
 - 文脈の長さ・KV・DCP などは `k31-launch get` で見て、`k31-launch set CONTEXT_LENGTH=262144` のように変えます（「次の起動から」のものは `k31-launch restart` で効きます）。
@@ -560,8 +562,8 @@ OpenAI 互換の API です。head の 8131 番（窓口）に送ります。
 | 道 | 中身 |
 |---|---|
 | `POST /v1/chat/completions` | 推論（stream あり・なし）。推論の道はこれだけです（`/v1/completions`、`/v1/responses`、`/v1/embeddings` はありません） |
-| `GET /v1/models` | モデル名と文脈の長さ（`max_model_len`） |
-| `GET /health` | エンジンとつながっていれば 200、いなければ 503。`structured` に構造化出力の状態、`clock` に GPU クロックの状態 |
+| `GET /v1/models` | モデル名、文脈の長さ（`max_model_len`）、および画像入力の有効状態（`"vision": true/false`） |
+| `GET /health` | エンジンとつながっていれば 200、いなければ 503。`vision` に画像エンコーダ（`MoonViT`）の状態、`structured` に構造化出力の状態、`clock` に GPU クロックの状態 |
 | `GET /v1/clock` | 推論がないときの GPU クロック（§11）: 全台の状態とクロック、上げ下げの回数とかかった時間 |
 | `POST /v1/tokenize` | トークンを数える。`{"prompt": "…"}`、または `messages` を持つ chat の本文（推論と同じ形に並べて数える）。答えは `count`、`max_model_len`、`tokens` |
 | `GET /metrics` | Prometheus の形（vLLM と同じ名前。`vllm:num_requests_running` など） |
@@ -584,9 +586,22 @@ OpenAI 互換の API です。head の 8131 番（窓口）に送ります。
 | `thinking_budget` | この要求だけの思考の上限（トークン）。[ REASONING CONTROL ] の上限の代わりに使う |
 | `tools`、`tool_choice`、`parallel_tool_calls` | ツール呼び出し（下の「ツール呼び出し」） |
 | `response_format`、`guided_json`、`structured_outputs` | 構造化出力（下の「構造化出力」） |
+| `messages[].content` 内の `image_url` | マルチモーダル画像入力（`{"type": "image_url", "image_url": {"url": "data:image/png;base64,..."}}`。複数画像・透過 RGBA・`json_schema` 併用可） |
+| `k31_high_precision` | `true` / `false`。4 台 `TP4 1/2/3/4-bit` 稼働時に、この要求だけ高精度 2パス `Self-SpecTree` Decode を強制オン/オフ |
 
 `presence_penalty`、`frequency_penalty`、`repetition_penalty`、`logprobs`、`logit_bias`、`user` などは読みません（送っても誤りには
-なりません）。画像は読めません（画像の部分は `<|kimi_image_placeholder|>` という文字列になるだけです）。
+なりません）。
+
+### 画像入力（Vision / `MoonViT` + `PatchMergerV2`）
+
+- エンジン設定の `VISION`（既定 `auto`）が有効なとき、`source/original` から BF16 原重み `weights/parts/vision/vision.safetensors`（`853.3 MiB`）が初回起動時に自動抽出・指定エンコーダランク（`TP Rank 1`）へ自動配置され、PyTorch 非依存のネイティブ C++/CUDA で実行されます（`head`・他 TP・Pendant の追加メモリは `0 MB`、テキスト推論速度への悪影響 `0.0 %`）。
+- マルチターン会話では画像 SHA-256 由来の合成トークン ID により KV プレフィックスキャッシュが自動ヒットし、2 ターン目以降は **`MoonViT` を `0 ms` でスキップ** します（同解像度の別画像でも衝突しません）。パネルの `[ CHAT ]` でも **`画像` ボタン・ドラッグ＆ドロップ・`Ctrl+V` 貼り付け** がそのまま使えます。
+
+    curl http://<head>:8131/v1/chat/completions -H 'Content-Type: application/json' \
+      -d '{"model": "kimi-k3.1-pro", "messages": [{"role": "user", "content": [
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,<BASE64>"}},
+            {"type": "text", "text": "この画像の内容を説明してください"}
+          ]}]}'
 
 ### 返ってくる形
 

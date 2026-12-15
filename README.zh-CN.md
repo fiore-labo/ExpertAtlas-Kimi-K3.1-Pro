@@ -3,25 +3,42 @@
 [English](README.md) | [日本語](README.ja.md) | **简体中文**
 
 在 NVIDIA DGX Spark（GB10，每台 128 GB 统一内存）上运行 Kimi K3.1-Pro（Moonshot AI：92 层，每层 896 个 expert，发布时
-1.56 TB）的软件包。支持使用原样（MXFP4）expert 的 **16 台**配置、使用 4 台 Pendant 的 **12 台**配置，以及不使用 Pendant 的
-**8 台（TP8 单体 · Slice-8）**配置（也支持任意 2〜8 台 Pendant）。12 台时推荐 **3/4 bit 混合**：常用的 expert 以 MXFP4 读取，
-其余以 EXL3 3bit 读取，并在推理期间于后台自动动态替换（比全部使用 EXL3 3bit 精度更高，与原始模型的 KL 从 0.0286 降到 0.0146，
-动态替换下实际质量约达 4.0 bpw）。软件包版本 **R3 · 20261213-de1ff60c**。
+1.56 TB，含 27 层 MoonViT 视觉编码器）的软件包。支持使用原样（MXFP4）expert 的 **16 台**配置、使用 4 台 Pendant 的 **12 台**配置、
+不使用 Pendant 的 **8 台（TP8 单体 · Slice-8）**配置，以及仅需 **4 台（TP4 单体 · 100 % VRAM 常驻 `1/2/3/4-bit` + 在线切换
+高精度双遍 `Self-SpecTree` 解码）**配置，并原生内置无 PyTorch 依赖的 C++/CUDA 多模态 **Vision（`MoonViT` BF16）**。在 12 台
+**3/4 bit 混合**（`EXL3-3 + MXFP4 21 %`）下，相对 `8× B300` FP32 教师 logits 的回答 Top-1 一致率达 **`97.54 %`（KLD `0.00712`）**，
+Prefill **`约 929 tok/s`**，Decode **`35.1–37.5 tok/s`**（`1.31M` KV）。软件包版本 **R4 · 20261216-d5ed943f**。
 
-软件包包含 Fiore-lab 编写的文件（`k31-20261213-de1ff60c.files.tar.zst`）：推理引擎、Pendant 守护进程、OpenAI 兼容的 API
+软件包包含 Fiore-lab 编写的文件（`k31-20261216-d5ed943f.files.tar.zst`）：推理引擎、Pendant 守护进程、OpenAI 兼容的 API
 （前端）、面板（Expert Atlas）、启动器（launcher）、启动脚本和权重工具。软件包中的第三方部分只有面板的字体和结构化输出
 （默认关闭）的语法引擎 llguidance（MIT，`bin/libllguidance.so`，见“许可”）。安装时在 head 上组装镜像
-`k31:20261213-de1ff60c`；其下的运行时 k31-runtime:r3 在 head 上直接从各发布方的来源构建（NVIDIA 的 CUDA 基础镜像与 CUDA 软件源、
+`k31:20261216-d5ed943f`；其下的运行时 k31-runtime:r4 在 head 上直接从各发布方的来源构建（NVIDIA 的 CUDA 基础镜像与 CUDA 软件源、
 Ubuntu、PyPI）。软件包中也不含权重，权重从 Hugging Face 下载。
 
-## R3 新增内容（相对 20261211-2184eb3f [R2]）
+## R4 新增内容（相对 20261213-de1ff60c [R3]）
+
+- **4 台 `TP4` 单体配置（`4 × DGX Spark = 512 GB UMA`）—— 100 % VRAM 常驻 `1/2/3/4-bit` 与在线切换高精度双遍 `Self-SpecTree` 解码**：
+  - 通过无需重切分的双半片 `Slice-8`（`s(2r)` + `s(2r+1)`）在**无 Pendant 的 4 台节点**上使全部 `82,432` 个 expert 100 % 常驻显存（`4,456` 个高 KL 与边界层 expert 直接以无 1-bit 冗余的 `EXL3 2-bit` 常驻 + `77,976` 个 `EXL3 1-bit` + 动态 `2-bit` 热池 + `3/4-bit ARQ` 伙伴池）：配合 5 级 Prefill 流水线（提前路由 `O_DIRECT`、KL 自适应 `CAP=64`、`2×(M/2)` 乒乓 RoCE 重叠、直接 BF16 多 MoE 归并、后台 `EXL3` 预展开）实现 **Prefill `465–568 tok/s`** 与 **常规单遍解码 `23.7–60.9 tok/s`**。
+  - **高精度双遍 `Self-SpecTree` 解码（额外显存 `0.0 MB`）**：按真实路由频率（`rcal`）仅原地借用每层最冷门的 `168` 个 `1-bit` 槽位（覆盖 `93.6 %` 命中的高频槽位完整保留），构建 **`8,696` 个 `>= 2-bit` + `4,726` 个 `4-bit Direct R2` 直通槽位**；对临界犹豫 token（`margin < 0.85`）优先升级 4-bit，嫁接第 2/第 3 候选 `DSpark` 分支并在单次 `M <= 16` CUDA Graph 中完成树验证（采纳率 `86.5–100 %`），对高置信块（`margin >= 2.40`）以 **`0.00 ms` 零开销直通跳过**。将 `8× NVIDIA B300` 教师 logits 回答 KLD 降低 **`3.57×`（`0.09313 → 0.02609`，Top-1 `89.62 % → 94.83 %`，较 `1.15-bit` `E8-1.15bpw` 的 `0.07391 / 90.54 %` 误差降低 `2.83×` / `+4.29 pt`）**，速度达 **`13.5–14.4 tok/s`（峰值 `17.7`）**，可在面板或按请求（`"k31_high_precision": true`）**`0 ms` 在线切换**。
+- **8 台 `TP8` 同步 `2/3/4-bit EXL3 + ARQ` 伙伴池与 `1.31M KV`（`DCP=8`）**：
+  - 在 8 台单体 TP 节点上支持 `EXL3 2-bit` 100 % 常驻 + `ARQ 3-bit R1` / `4-bit Direct R2` 同步伙伴池（每 rank `5.60 GB`，4-bit 占比 `60 %`），回答 KLD 达 **`0.01500–0.01849` / Top-1 `94.74–95.77 %`**（较 `E8-1.15bpw` 降低 `4.0–4.9×`），并支持 **`1.31M` KV（`DCP=8`）**。
+- **`TP8` 单体与 `TP8 + Pen4` 零额外显存提速（默认 `K31_TP8_FAST=1`）**：
+  - 实装 KDA 69 层 4 路宽融合 + `[fa|b]` 融合、MLA 24 层 4 路 `[qa|kva|ix_wk|ix_wp]` 融合、第 0 层 Dense MLP 与 92 层 MoE `G_FRONT` / `G_LU` 8 路宽融合、`TP8 + Pen4` 零 FP32 中转直接 BF16 分块 PEX 归并（`pex_k_scatter_add_y16_chunk`）及贪婪解码零 `AllGather` 取消传播。
+  - 8 台 `TP8` 的 8K/16K Prefill 提升 **`+13.8–14.2 %`（`789–821 → 901–934 tok/s`）**、解码提升 **`+10.3 %`（`29.3 → 32.3 tok/s`，峰值 `33.7`）**；12 台 `TP8 + Pen4`（回答 KLD `0.00712` = 较 `E8-1.15bpw` 降低 **`10.39×`**，Top-1 **`97.54 %`**）解码提升至 **平均 `35.1–35.4 tok/s`（峰值 `37.5 tok/s`）**，额外显存 **`0.0 MB`**。
+- **原生 C++/CUDA 多模态视觉（`MoonViT` + `PatchMergerV2` BF16，`VISION=auto`）**：
+  - 无 PyTorch 依赖的 27 层 `MoonViT`（Blackwell `sm_121a` Tensor Core FlashAttention-2、2D RoPE、双线性 `pos_emb`）+ `PatchMergerV2`（未量化 BF16 原权重 `853.3 MiB`，与 PyTorch 参考基准 `cos_sim 0.9989–0.9994`、预处理 `diff = 0.0` 逐位一致），仅在指定单一节点（`Rank 1`，`+0.94 GB`；**`head`、其余 TP 与 Pendant 额外占用 `0 MB`**，热态约 `33 ms` + RoCE 广播，**纯文本速度零退化 `0.0 %`**）上运行。
+  - 支持首次启动自动从 `source/original` 提取并分发 `vision.safetensors`、基于 SHA-256 负数合成 token ID 的 `pool` KV 前缀缓存零改动复用（多轮追问 **`0 ms` 跳过 `MoonViT`** 且同分辨率异图零碰撞）、OpenAI `/v1/chat/completions` `image_url` 多模态接口（多图、透明 RGBA、SSE 流式、可与 `json_schema` 组合）以及面板 `[ CHAT ]` 图片按钮、拖拽、`Ctrl+V` 粘贴与缩略图预览。
+- **公开方法 A（`8× NVIDIA B300` FP32 教师 logits）与吞吐基准套件（`benchmarks/`）**：
+  - 随附三语基准测试报告（[benchmarks/BENCHMARKS_zh-CN.md](benchmarks/BENCHMARKS_zh-CN.md)、[benchmarks/BENCHMARKS_ja.md](benchmarks/BENCHMARKS_ja.md)、[benchmarks/BENCHMARKS_en.md](benchmarks/BENCHMARKS_en.md)）及全部 11 个领域的原始 JSON 数据。
+
+### R3（20261213-de1ff60c）要点
 
 - **先选节点再选权重的启动流程（8〜16 台）与启动时自动切分/容器分发**：
   - `[ LAUNCH ]`（以及 `k31-launch choose`）统一为 **① 选择节点**（`8n` / `12n` / `16n` 预设，或任意勾选 2〜8 台 Pendant）→
     **② 选择权重格式**（`EXL3 3bit + MXFP4`、`EXL3 3bit`、`MXFP4`、`EXL3 3bit + ARQ`、`EXL3 2bit + ARQ (Slice-8)`、
     `non-expert`、`head`、`DSpark`、`SpecTree`、`KV 大小`、`并发推理数`）→ **③ `Check` / `Start`**。
   - 取消了单独的手动切分标签页：只需在 `head` 的 `~/kimi31/source/` 中放入未切分的基础权重并点击 `Start`，缺少引擎容器镜像
-    （`k31:20261213-de1ff60c`）的节点会自动接收镜像，未放置的权重切片会自动从 `source/` 切分、校验并通过 200GbE RoCE 分发。第 2 次及之后启动
+    （`k31:20261216-d5ed943f`）的节点会自动接收镜像，未放置的权重切片会自动从 `source/` 切分、校验并通过 200GbE RoCE 分发。第 2 次及之后启动
     直接以只读方式打开各节点本地文件，**零网络重传、零磁盘写入**（分发完成后即使删除 `head` 上的 `source/` 也可照常启动）。
 - **单独执行启动前检查的 `Check` 按钮（`k31-launch dist-check`）**：
   - 点击 `Check` 即可在不执行任何传输或启动的情况下，以约 0.2 秒**单独执行与点击 `Start` 时完全相同的启动前检查**——包括配置/端口/KV
@@ -78,14 +95,13 @@ Ubuntu、PyPI）。软件包中也不含权重，权重从 Hugging Face 下载�
 
 ## 配置
 
-| | 16 台 | 12 台 · 3/4 bit 混合（推荐） | 12 台 · 仅 EXL3 3bit | 8 台 · TP8 单体（Slice-8） |
+| | 16 台 | 12 台 · 3/4 bit 混合（推荐） | 8 台 · TP8 单体（Slice-8） | 4 台 · TP4 单体（Slice-8） |
 |---|---|---|---|---|
-| 节点 | 8 TP + 8 Pendant | 8 TP + 4 Pendant | 8 TP + 4 Pendant | 8 TP（无 Pendant） |
-| expert | MXFP4（发布时原样） | 21 %（17,192 个）为 MXFP4，其余为 EXL3 3bit | EXL3 3bit（[fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit)） | EXL3 3bit（+ MXFP4 混合）或 EXL3 2bit + ARQ |
-| expert 映射（map） | `standard-map.bin` | `pendant4-map.bin`（Pendant 接在 TP rank 2、5、6、7 上） | 同左 | 无（TP 8 等分 Slice-8） |
-| 下载 | 原模型 1.56 TB，DSpark 5 GB（+ 推荐 non-expert EXL3 5bit 34 GB） | 同左 + EXL3 3bit 的 expert 1.02 TB | 同左 | 同左（2bit+ARQ 需对应源权重） |
-| expert 位数（存储平均 / 有效） | 4 / 4 | 3.21 / 约 3.7–3.8（KL 质量约 4.0） | 3 / 3 | 3–3.17（或 2 + ARQ） |
-| 与原模型的 KL（代码与运维类文本。下限约 0.011） | 即下限 | 0.0146（静态） | 0.0286 | 0.015–0.0286（3/4bit 至 3bit） |
+| 节点 | 8 TP + 8 Pendant | 8 TP + 4 Pendant | 8 TP（无 Pendant） | 4 TP（无 Pendant） |
+| expert | MXFP4（发布时原样） | 21 %（17,192 个）为 MXFP4，其余为 EXL3 3bit（实时替换） | EXL3 3bit（+ MXFP4 混合）或 EXL3 2bit + 3/4bit ARQ | 100 % VRAM 常驻 `EXL3 1/2bit + 3/4bit ARQ`（+ 在线双遍解码），或 NVMe `2/3/4bit` |
+| expert 映射（map） | `standard-map.bin` | `pendant4-map.bin`（Pendant 接在 TP rank 2、5、6、7 上） | 无（TP 8 等分 Slice-8） | 无（双半片 Slice-8） |
+| 方法 A 回答 KLD / Top-1（对 `8× B300` FP32） | 即下限 | **`0.00712` / `97.54 %`** | **`0.01500` / `95.77 %`**（`2/3/4bit ARQ`） | **`0.02609` / `94.83 %`**（双遍）· `0.01666` / `95.23 %`（NVMe `2/3/4b`） |
+| Prefill / Decode 速度（`EXL3 5bit` NE, `SpecTree`） | 约 930+ / 约 27+ tok/s | **`约 929` / `35.1–37.5 tok/s`**（`1.31M` KV） | **`901–934` / `32.3–33.7 tok/s`**（最高 `1.31M` KV） | **`465–568` / `24–61 tok/s`**（单遍）或 **`13.5–17.7 tok/s`**（双遍） |
 
 所有配置均使用同一个镜像：只需在 `[ LAUNCH ]` 中选择所用节点与权重格式，即可在同一集群上面板自由切换。
 non-expert 可以用 BF16（发布时原样）或 EXL3 5bit（decode 约快 20 %，可给 KV 留出更多内存）。
@@ -108,7 +124,7 @@ MXFP4 与 EXL3 3bit 而无需暂停推理（也可关闭实时替换，按使用
 
 ## 开始
 
-    v=20261213-de1ff60c; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
+    v=20261216-d5ed943f; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
     mkdir k31-$v && cd k31-$v && curl -fLO $u/SHA256SUMS
     awk '{print $2}' SHA256SUMS | while read -r f; do curl -fLO "$u/$f"; done
     sha256sum -c SHA256SUMS                                    # 全部 OK
@@ -130,6 +146,7 @@ MXFP4 与 EXL3 3bit 而无需暂停推理（也可关闭实时替换，按使用
 |---|---|---|---|
 | 完整指南：准备、安装、权重、切分、启动、API、故障排除 | [K31_GUIDE_ja.md](K31_GUIDE_ja.md) | [K31_GUIDE_en.md](K31_GUIDE_en.md) | [K31_GUIDE_zh-CN.md](K31_GUIDE_zh-CN.md) |
 | 权重部件的格式：如何把原始文件切成部件，映射、分配表、放置的格式，引擎检查的内容（不用工具、手工或借助 AI 切分或核对时） | [K31_WEIGHTS_FORMAT_ja.md](K31_WEIGHTS_FORMAT_ja.md) | [K31_WEIGHTS_FORMAT_en.md](K31_WEIGHTS_FORMAT_en.md) | [K31_WEIGHTS_FORMAT_zh-CN.md](K31_WEIGHTS_FORMAT_zh-CN.md) |
+| 精度（`8× NVIDIA B300` FP32 教师 logits 方法 A · 全部 11 领域）及 12 / 8 / 4 台与 Vision 实测吞吐基准 | [benchmarks/BENCHMARKS_ja.md](benchmarks/BENCHMARKS_ja.md) | [benchmarks/BENCHMARKS_en.md](benchmarks/BENCHMARKS_en.md) | [benchmarks/BENCHMARKS_zh-CN.md](benchmarks/BENCHMARKS_zh-CN.md) |
 
 日文文档为原文，英文和中文是其翻译。权重工具、启动器和前端的源代码（Python 和 shell）在发布的
 `k31-<Version>.files.tar.zst` 中的 `k31/tools/` 下（引擎和 Pendant 守护进程只有二进制）。
