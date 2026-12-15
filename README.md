@@ -2,21 +2,37 @@
 
 **English** | [日本語](README.ja.md) | [简体中文](README.zh-CN.md)
 
-Kimi K3.1-Pro (Moonshot AI: 92 layers, 896 experts a layer, 1.56 TB as released) on NVIDIA DGX Spark (GB10, 128 GB of
-unified memory each): **16 nodes** with the experts as released (MXFP4), **12 nodes** with 4 Pendants, or **8 TP nodes
-alone (Slice-8)** (as well as any 2–8 Pendant subset). On 12 nodes, **3/4-bit mixing** is recommended: frequently used
-experts are read in MXFP4 and the rest in EXL3 3-bit, with live background swapping while inference runs (more accurate
-than all EXL3 3-bit: KL to the original model 0.0286 → 0.0146, reaching ~4.0 quality bpw under live swapping). Package
-**R3 · 20261213-de1ff60c**.
+Kimi K3.1-Pro (Moonshot AI: 92 layers, 896 experts a layer, 1.56 TB as released, plus 27-layer MoonViT vision) on NVIDIA
+DGX Spark (GB10, 128 GB of unified memory each): **16 nodes** with the experts as released (MXFP4), **12 nodes** with 4
+Pendants, **8 TP nodes alone (Slice-8)**, or **4 TP nodes alone (`TP4` 100 % VRAM-resident `1/2/3/4-bit` with live
+high-precision `2-Pass Self-SpecTree Decode`)**, with native C++/CUDA multimodal **Vision (`MoonViT` BF16)**. On 12
+nodes, **3/4-bit mixing** (`EXL3-3 + MXFP4 21 %`) reaches **`97.54 %` Assistant Top-1 (`0.00712` KLD vs `8× B300` FP32
+teacher logits)** at **`~929 tok/s` prefill** and **`~35.1–37.5 tok/s` decode** (`1.31M` KV). Package **R4 · 20261216-d5ed943f**.
 
-The package holds what Fiore-lab wrote (`k31-20261213-de1ff60c.files.tar.zst`): the engine, the Pendant daemon, the
+The package holds what Fiore-lab wrote (`k31-20261216-d5ed943f.files.tar.zst`): the engine, the Pendant daemon, the
 OpenAI-compatible API (the front), the panel (Expert Atlas), the launcher, the start script and the weights tool. Its
 only third-party parts are the panel's font and llguidance (MIT, `bin/libllguidance.so`, the grammar engine of the
-structured output, which is off by default; see License). The install assembles the image `k31:20261213-de1ff60c` on your head
-over the runtime k31-runtime:r3, which it builds there from its publishers' own sources: NVIDIA's CUDA base image and CUDA
+structured output, which is off by default; see License). The install assembles the image `k31:20261216-d5ed943f` on your head
+over the runtime k31-runtime:r4, which it builds there from its publishers' own sources: NVIDIA's CUDA base image and CUDA
 repository, Ubuntu and PyPI. The weights are not in the package either: they come from Hugging Face.
 
-## What is new in R3 (since 20261211-2184eb3f [R2])
+## What is new in R4 (since 20261213-de1ff60c [R3])
+
+- **4-node `TP4` standalone (`4 × DGX Spark = 512 GB UMA`) — 100 % VRAM-resident `1/2/3/4-bit` & live `2-Pass Self-SpecTree Decode`**:
+  - Runs Kimi K3.1-Pro on **4 nodes without Pendants** via zero-reconversion Dual-Half `Slice-8` (`s(2r)` + `s(2r+1)`), keeping all `82,432` experts resident in VRAM (`4,456` top-KL/boundary experts directly in `EXL3 2-bit` + `77,976` `EXL3 1-bit` + dynamic `2-bit` hot pool + `3/4-bit ARQ` buddy pool): **`465–568 tok/s` prefill** (5-stage pipeline: early-router `O_DIRECT`, KL-adaptive `CAP=64`, `2×(M/2)` ping-pong RoCE overlap, direct-BF16 multi-MoE combine, background `EXL3` fold) and **`23.7–60.9 tok/s` 1-Pass decode**.
+  - **High-Precision `2-Pass Self-SpecTree Decode` (`0.0 MB` extra VRAM)**: borrows only the rarest-routed `168` `1-bit` tail slots per layer (`rcal` frequency order, leaving `93.6 %` of routed hits untouched) to form **`8,696` `>= 2-bit` + `4,726` `4-bit Direct R2` slots**, boosts near-tie decision tokens (`margin < 0.85`), grafts 2nd/3rd-place `DSpark` branches into a single `M <= 16` CUDA-Graph tree verification (`86.5–100 %` acceptance), and bypasses high-confidence chunks (`margin >= 2.40`) in **`0.00 ms`**. Cuts `8× NVIDIA B300` teacher-logits Assistant KLD by **`3.57×` (`0.09313 → 0.02609`, Top-1 `89.62 % → 94.83 %`, outperforming `1.15-bit` `E8-1.15bpw`'s `0.07391 / 90.54 %` by `2.83×` / `+4.29 pt`)** at **`13.5–14.4 tok/s` (peak `17.7`)**, toggleable in **`0 ms` live** on the panel or per request (`"k31_high_precision": true`).
+- **8-node `TP8` simultaneous `2/3/4-bit EXL3 + ARQ` buddy pool & `1.31M KV` (`DCP=8`)**:
+  - Simultaneous 3-tier `EXL3 2-bit` (100 % VRAM-resident) + `ARQ 3-bit R1` & `4-bit Direct R2` buddy pool (`5.60 GB/rank`, `60 %` 4-bit share) on 8 standalone TP nodes, achieving **`0.01500`–`0.01849` Assistant KLD / `94.74–95.77 %` Top-1** (`4.0–4.9×` lower KLD than `E8-1.15bpw`) and full **`1.31M` KV (`DCP=8`)** support.
+- **Zero-VRAM kernel & collective speedups across `TP8` & `TP8 + Pen4` (`K31_TP8_FAST=1`, default)**:
+  - KDA 69-layer 4-way wide `EXL3` fold + 2-way `[fa|b]` BF16 GEMM; MLA 24-layer 4-way `[qa|kva|ix_wk|ix_wp]` BF16 GEMM; Layer-0 Dense MLP 2-way fold + 92-layer `G_FRONT` / `G_LU` 8-way wide fold; `TP8 + Pen4` zero-`FP32`-bounce direct `BF16` `AS_M(c)` combine + binary-searched `pex_k_scatter_add_y16_chunk`; and zero-`AllGather` greedy decode.
+  - Accelerates 8-node `TP8` 8K/16K prefill by **`+13.8–14.2 %` (`789–821 → 901–934 tok/s`)** and greedy decode by **`+10.3 %` (`29.3 → 32.3 tok/s`, peak `33.7`)**, and raises 12-node `TP8 + Pen4` (`0.00712` Assistant KLD = **`10.39×` lower than `E8-1.15bpw`**, `97.54 %` Top-1) greedy decode to **`35.1–35.4 tok/s` mean (`37.5 tok/s` peak)** with **`0.0 MB` extra VRAM**.
+- **Native C++/CUDA Multimodal Vision (`MoonViT` + `PatchMergerV2` BF16, `VISION=auto`)**:
+  - Zero-PyTorch 27-layer `MoonViT` (Blackwell `sm_121a` Tensor Core FlashAttention-2, 2D RoPE, bilinear `pos_emb`) + `PatchMergerV2` (`853.3 MiB` unquantized BF16, `cos_sim 0.9989–0.9994` to PyTorch reference, bit-exact `0.0` preprocessing diff) executed on a single designated rank (`Rank 1`, `+0.94 GB`; **`+0 MB` on `head`, other TP ranks, and Pendants**; `~33 ms` warm encode + RoCE broadcast; **`0.0 %` text speed impact**).
+  - Automatic `vision.safetensors` extraction & distribution at startup from `source/original`, SHA-256 negative synthetic token IDs for zero-change `pool` KV prefix caching (**`0 ms` `MoonViT` skip** on multi-turn follow-ups with zero same-resolution collision), OpenAI `/v1/chat/completions` `image_url` support (single/multi-image, RGBA, SSE streaming, composable with `json_schema`), and panel `[ CHAT ]` image button, drag & drop, `Ctrl+V` paste, and thumbnail preview.
+- **Public Method A (`8× NVIDIA B300` FP32 teacher-logits) & throughput benchmark suite (`benchmarks/`)**:
+  - Trilingual reports ([benchmarks/BENCHMARKS_en.md](benchmarks/BENCHMARKS_en.md), [benchmarks/BENCHMARKS_ja.md](benchmarks/BENCHMARKS_ja.md), [benchmarks/BENCHMARKS_zh-CN.md](benchmarks/BENCHMARKS_zh-CN.md)) and raw 11-domain JSON results (`163,840`-vocab IEEE-754 `float64` `log_softmax` KLD & Top-1 across `TP8 + Pen4`, `TP8`, `TP4 1/2/3/4-bit` 1-Pass & 2-Pass Decode, `TP4 2/3/4-bit`, and Vision).
+
+### Highlights from R3 (20261213-de1ff60c)
 
 - **Node-first launch workflow (8–16 nodes) & automatic startup weight cutting / container push**:
   - `[ LAUNCH ]` (and `k31-launch choose`) now follows a clean **1) Select Nodes** (`8n` / `12n` / `16n` presets or any
@@ -24,7 +40,7 @@ repository, Ubuntu and PyPI. The weights are not in the package either: they com
     `EXL3 2-bit + ARQ (Slice-8)`, `non-expert`, `head`, `DSpark`, `SpecTree`, `KV size`, `Concurrent inference`) →
     **3) `Check` / `Start`** flow.
   - The separate manual weight-cutting tab has been removed: place un-sliced base weights under `~/kimi31/source/` on
-    `head` only and press `Start`. Any missing engine container image (`k31:20261213-de1ff60c`) is pushed automatically, and any
+    `head` only and press `Start`. Any missing engine container image (`k31:20261216-d5ed943f`) is pushed automatically, and any
     missing weight slices are cut, verified, and distributed over 200GbE RoCE. Subsequent starts open each node's local
     files read-only with **zero network transfers and zero disk writes** (even if `source/` on `head` is deleted afterwards).
 - **Standalone pre-launch `Check` button (`k31-launch dist-check`)**:
@@ -100,14 +116,13 @@ repository, Ubuntu and PyPI. The weights are not in the package either: they com
 
 ## Setups
 
-| | 16 nodes | 12 nodes, 3/4-bit mixing (recommended) | 12 nodes, EXL3 3-bit only | 8 nodes, TP8 standalone (Slice-8) |
+| | 16 nodes | 12 nodes, 3/4-bit mixing (recommended) | 8 nodes, TP8 standalone (Slice-8) | 4 nodes, TP4 standalone (Slice-8) |
 |---|---|---|---|---|
-| Nodes | 8 TP + 8 Pendant | 8 TP + 4 Pendant | 8 TP + 4 Pendant | 8 TP (no Pendant) |
-| Experts | MXFP4, as released | 21 % (17,192) in MXFP4, the rest in EXL3 3-bit | EXL3 3-bit ([fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit)) | EXL3 3-bit (+ MXFP4 mix) or EXL3 2-bit + ARQ |
-| Expert map | `standard-map.bin` | `pendant4-map.bin` (Pendants on TP ranks 2, 5, 6, 7) | the same | none (TP 8-way Slice-8) |
-| Download | the model 1.56 TB, DSpark 5 GB (+ EXL3 5-bit non-experts 34 GB, rec.) | the same + EXL3 3-bit experts 1.02 TB | the same | the same (2-bit+ARQ uses its sources) |
-| Expert bits, stored mean / effective | 4 / 4 | 3.21 / ~3.7–3.8 (KL quality ~4.0) | 3 / 3 | 3–3.17 (or 2 + ARQ) |
-| KL against the original model, code and operations text (floor: ~0.011) | the floor | 0.0146 (static) | 0.0286 | 0.015–0.0286 (3/4-bit to 3-bit) |
+| Nodes | 8 TP + 8 Pendant | 8 TP + 4 Pendant | 8 TP (no Pendant) | 4 TP (no Pendant) |
+| Experts | MXFP4, as released | 21 % (17,192) in MXFP4, rest EXL3 3-bit (live swap) | EXL3 3-bit (+ MXFP4 mix) or EXL3 2-bit + 3/4-bit ARQ | 100 % VRAM `EXL3 1/2-bit + 3/4-bit ARQ` (+ live `2-Pass Decode`), or NVMe `2/3/4-bit` |
+| Expert map | `standard-map.bin` | `pendant4-map.bin` (Pendants on TP ranks 2, 5, 6, 7) | none (TP 8-way Slice-8) | none (Dual-Half Slice-8) |
+| Method A Assistant KLD / Top-1 (vs `8× B300` FP32) | ~floor | **`0.00712` / `97.54 %`** | **`0.01500` / `95.77 %`** (`2/3/4-bit ARQ`) | **`0.02609` / `94.83 %`** (2-Pass) · `0.01666` / `95.23 %` (NVMe `2/3/4b`) |
+| Prefill / Decode speed (`EXL3 5-bit` NE, `SpecTree`) | ~930+ / ~27+ tok/s | **`~929` / `35.1–37.5 tok/s`** (`1.31M` KV) | **`901–934` / `32.3–33.7 tok/s`** (up to `1.31M` KV) | **`465–568` / `24–61 tok/s`** (1-Pass) or **`13.5–17.7 tok/s`** (2-Pass) |
 
 All setups run from the same image: you simply pick the nodes and weight format on `[ LAUNCH ]`, so one fleet can switch
 freely on the panel. The non-experts run in BF16 (as released) or EXL3 5-bit (decode about 20 % faster, more room for KV).
@@ -133,7 +148,7 @@ sustained decode 25–27 tok/s, a step 59.7 ms (1 row) to 121.65 ms (8 rows).
 
 ## Getting started
 
-    v=20261213-de1ff60c; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
+    v=20261216-d5ed943f; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
     mkdir k31-$v && cd k31-$v && curl -fLO $u/SHA256SUMS
     awk '{print $2}' SHA256SUMS | while read -r f; do curl -fLO "$u/$f"; done
     sha256sum -c SHA256SUMS                                    # every file OK
@@ -155,6 +170,7 @@ Each step, the screens and the commands are in the guide.
 |---|---|---|---|
 | The full guide: preparing, installing, the weights, cutting, starting, the API, troubles | [K31_GUIDE_ja.md](K31_GUIDE_ja.md) | [K31_GUIDE_en.md](K31_GUIDE_en.md) | [K31_GUIDE_zh-CN.md](K31_GUIDE_zh-CN.md) |
 | The format of the weight parts: how the original files are cut into parts, the formats of the maps, tables and placements, what the engine checks (for cutting or checking by hand, or with an AI, without the tool) | [K31_WEIGHTS_FORMAT_ja.md](K31_WEIGHTS_FORMAT_ja.md) | [K31_WEIGHTS_FORMAT_en.md](K31_WEIGHTS_FORMAT_en.md) | [K31_WEIGHTS_FORMAT_zh-CN.md](K31_WEIGHTS_FORMAT_zh-CN.md) |
+| Accuracy (`8× NVIDIA B300` FP32 teacher-logits Method A across 11 domains) & throughput benchmarks across 12 / 8 / 4 nodes and Vision | [benchmarks/BENCHMARKS_ja.md](benchmarks/BENCHMARKS_ja.md) | [benchmarks/BENCHMARKS_en.md](benchmarks/BENCHMARKS_en.md) | [benchmarks/BENCHMARKS_zh-CN.md](benchmarks/BENCHMARKS_zh-CN.md) |
 
 The Japanese documents are the originals; the English and Chinese ones are their translations. The sources of the weights tool,
 the launcher and the front (Python and shell) are in the release's `k31-<Version>.files.tar.zst`, under `k31/tools/` (the

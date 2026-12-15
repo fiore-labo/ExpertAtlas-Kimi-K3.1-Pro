@@ -650,8 +650,8 @@ This procedure has not been tested on the maker's fleet.
 
 ## 12. What the engine cannot do
 
-- TP is 8 only (the slice width 384 is fixed). Pendants up to 8. 2 Pendants on one cable are not accepted by the tool and the topology.
-- EXL3 K is 2–4 (experts). Different K cannot be mixed in one (layer, node). Mixing is only MXFP4 paired with EXL3 of one K.
+- In standard Pendant-capable parts mode (`parts/`), TP is 8 (Pendants up to 8; 2 Pendants on one cable are not accepted). In canonical `Slice-8` mode (`s8_cache/`), both **8-node TP8 standalone** and **4-node TP4 standalone via Dual-Half `Slice-8` (each rank loading `s(2r)` + `s(2r+1)`)** are supported.
+- In standard parts mode, EXL3 K is 2–4 (mixing pairs MXFP4 with EXL3 of one K). In `Slice-8` mode, **`EXL3 K=1 / K=2 / K=3`** plus simultaneous **`ARQ 3-bit (R1) / 4-bit (Direct R2)` buddy pools** (including 4-node `TP4 1/2/3/4-bit` 100 % VRAM residency and live 2-Pass Decode arena) are supported.
 - MXFP4 scales 1 and 253–255.
 - Changing the number of MXFP4 experts per node with the 3/4-bit swap while running. Moving experts between TP and the Pendants while
   running ("Expert move" (expert移動) in the panel) works only when all are MXFP4.
@@ -669,4 +669,6 @@ This procedure has not been tested on the maker's fleet.
 | `experts-mxfp4-58d9739e` (standard-map) | 77.5 GB | 103.3 GB |
 | `experts-exl3-3-957a2cfd` (pendant4-map) | 76.5 GB | about 106.3 GB |
 | `experts-mxfp4-957a2cfd` (pendant4-map; for mixing) | 106.8 GB | about 148.2 GB |
-| `s8_cache/` (8-node TP8 standalone Slice-8) | `ne` ~5.8 GB + `x3` ~121 GB + `mx4` ~27–174 GB (`x2` ~82 GB, `r1`/`r2` ~7–9 GB) | — |
+| `vision` (`parts/vision/vision.safetensors`, `MoonViT + PatchMergerV2` 168 BF16 tensors, 64B-aligned) | `0.89 GB` (loaded on designated encoder `TP Rank 1` only; `0 B` on other TP ranks) | — |
+| `s8_cache/` (8-node TP8 standalone Slice-8) | `ne` ~5.8 GB + `x3` ~121 GB + `mx4` ~27–174 GB (or `x2` ~82 GB + `r1`/`r2` ~7–9 GB) | — |
+| `s8_cache/` (4-node TP4 standalone Dual-Half Slice-8) | `1/2/3/4-bit` 100 % VRAM-resident: ~96.6 GB/node resident (`x1` + `x2` + `r1`/`r2` + `ne` + `dspark`) | — |

@@ -640,8 +640,8 @@ pexd（Pendant）：
 
 ## 12. 引擎做不到的事
 
-- TP 只能为 8（切片宽度 384 固定）。Pendant 最多 8 台。1 条线缆连 2 台 Pendant，工具和拓扑都不接受。
-- EXL3 的 K 为 2〜4（expert）。1 个（层、节点）中不能混用不同的 K。混合只能是 MXFP4 与 EXL3 的某 1 种 K 的组合。
+- 在带 Pendant 的标准部件模式（`parts/`）下 TP 固定为 8（Pendant 最多 8 台，1 条线缆不可连 2 台 Pendant）。而在通用 `Slice-8` 模式（`s8_cache/`）下，同时支持 **8 台 TP8 单体** 与 **基于双半片 `Slice-8`（每个 rank 加载 `s(2r)` + `s(2r+1)`）的 4 台 TP4 单体**。
+- 标准部件模式下 EXL3 的 K 为 2〜4（混合为 MXFP4 与某一种 K 的 EXL3 组合）。`Slice-8` 模式下支持 **`EXL3 K=1 / K=2 / K=3`** 与 **`ARQ 3-bit (R1) / 4-bit (Direct R2)` 同步伙伴池**（含 4 台 `TP4 1/2/3/4-bit` 全显存常驻与在线双遍解码竞技场）。
 - MXFP4 的 scale 1、253〜255。
 - 在运行中的 3/4 bit 替换中改变每台节点的 MXFP4 数量。在运行中把 expert 在 TP 与 Pendant 之间移动（面板的
   “expert 移动”（expert移動）），只能在全部为 MXFP4 时进行。
@@ -659,4 +659,6 @@ pexd（Pendant）：
 | `experts-mxfp4-58d9739e`（standard-map） | 77.5 GB | 103.3 GB |
 | `experts-exl3-3-957a2cfd`（pendant4-map） | 76.5 GB | 约 106.3 GB |
 | `experts-mxfp4-957a2cfd`（pendant4-map。用于混合） | 106.8 GB | 约 148.2 GB |
-| `s8_cache/`（8 台 TP8 单体 Slice-8） | `ne` 约 5.8 GB + `x3` 约 121 GB + `mx4` 约 27〜174 GB（`x2` 约 82 GB，`r1`/`r2` 约 7〜9 GB） | — |
+| `vision`（`parts/vision/vision.safetensors`、`MoonViT + PatchMergerV2` 168 个 BF16 张量、64B 对齐） | `0.89 GB`（仅指定视觉编码节点 `TP Rank 1` 加载；其余 TP 节点为 `0 B`） | — |
+| `s8_cache/`（8 台 TP8 单体 Slice-8） | `ne` 约 5.8 GB + `x3` 约 121 GB + `mx4` 约 27〜174 GB（或 `x2` 约 82 GB + `r1`/`r2` 约 7〜9 GB） | — |
+| `s8_cache/`（4 台 TP4 单体双半片 Slice-8） | `1/2/3/4-bit` 全显存常驻时：每台显存常驻约 96.6 GB（`x1` + `x2` + `r1`/`r2` + `ne` + `dspark`） | — |

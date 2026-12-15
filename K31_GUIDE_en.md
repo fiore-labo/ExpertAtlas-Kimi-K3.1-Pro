@@ -2,7 +2,7 @@
 
 This guide is translated from the Japanese guide (K31_GUIDE_ja.md); if they differ, the Japanese one is authoritative. The panel shows English with `?lang=en` (e.g. `http://<head>:8141/panel?lang=en`).
 
-This is the package for running Kimi K3.1-Pro on 16 DGX Spark nodes (or 12, or 8 TP8 standalone). It is written so that someone who has just received it can go
+This is the package for running Kimi K3.1-Pro on 16 DGX Spark nodes (or 12, 8 TP8 standalone, or 4 TP4 standalone, with native Vision image input). It is written so that someone who has just received it can go
 through it in this order: prepare, install, get the weights ready, start, and use it through the API. Follow it from the top.
 
 | Section | Contents | Rough time |
@@ -29,8 +29,8 @@ Estimated figures are marked [est.].
 
 ## 1. What this is
 
-This runs Kimi K3.1-Pro (Moonshot AI; an MoE with 92 layers and 896 experts per layer; 1.56 TB as the original checkpoint)
-on 16, 12, or 8 (TP8 standalone · Slice-8) DGX Spark nodes (NVIDIA GB10, 128 GB of unified memory per node).
+This runs Kimi K3.1-Pro (Moonshot AI; an MoE with 92 layers and 896 experts per layer + 27-layer MoonViT vision encoder; 1.56 TB as the original checkpoint)
+on 16, 12, 8 (TP8 standalone · Slice-8), or **4 (TP4 standalone · Dual-Half Slice-8 `1/2/3/4-bit` 100 % VRAM-resident + live `High-Precision 2-Pass Decode`)** DGX Spark nodes (NVIDIA GB10, 128 GB of unified memory per node).
 
 - **The 8 TP nodes**: the core of the engine. They hold the non-expert part (attention, KDA, and so on) split 8 ways, and also hold some of the experts (or all of them in 8-node standalone mode).
   The rank-0 node is called the **head**. The head also runs the API front, the control panel (the launcher), and the image distributor (registry).
@@ -534,9 +534,11 @@ Node selection, weight selection, standalone pre-check, and startup (including a
     ~/kimi31/bin/k31-launch start --check               # start (auto-slices/transfers if missing) -> wait for RUNNING -> health check
     ~/kimi31/bin/k31-launch status                      # running (ready)
 
-    # Example 2: Switch to 16-node MXFP4 or 8-node TP8 standalone (Slice-8)
+    # Example 2: Switch to 16-node MXFP4, 8-node TP8 standalone (Slice-8), or 4-node TP4 (1/2/3/4-bit VRAM-resident)
     ~/kimi31/bin/k31-launch choose --pendants all --format mxfp4 --non-expert exl3-5
     ~/kimi31/bin/k31-launch choose --pendants none --format exl3-3+mxfp4 --non-expert exl3-5
+    # Live 0 ms toggle between 1-Pass and High-Precision 2-Pass Decode on 4-node TP4 without restart:
+    curl -X POST http://<head>:8131/v1/schedule -H 'Content-Type: application/json' -d '{"two_pass": true}'
 
 - Explicit CLI pre-cutting with `k31-weights plan` / `k31-weights make` (§8, §13) also remains available.
 - View or change settings such as `CONTEXT_LENGTH` or `DCP` via `k31-launch get` and `k31-launch set KEY=VALUE` ("From next start" items apply on `k31-launch restart`).
@@ -568,8 +570,8 @@ It is an OpenAI-compatible API. Send requests to port 8131 on the head (the fron
 | Path | Contents |
 |---|---|
 | `POST /v1/chat/completions` | Inference (with or without stream). This is the only path for inference (there is no `/v1/completions`, `/v1/responses` or `/v1/embeddings`) |
-| `GET /v1/models` | The model name and the context length (`max_model_len`) |
-| `GET /health` | 200 if it is connected to the engine, 503 if not. `structured` holds the state of the structured output, `clock` that of the GPU clock |
+| `GET /v1/models` | The model name, context length (`max_model_len`), and multimodal vision readiness (`"vision": true/false`) |
+| `GET /health` | 200 if it is connected to the engine, 503 if not. `vision` holds the `MoonViT` encoder state, `structured` that of structured output, `clock` that of the GPU clock |
 | `GET /v1/clock` | The idle GPU clock (§11): every node's state and clock, how many times and how long the clocks went down and up |
 | `POST /v1/tokenize` | Counts tokens. `{"prompt": "…"}`, or a chat body with `messages` (laid out in the same form as for inference, then counted). The answer has `count`, `max_model_len` and `tokens` |
 | `GET /metrics` | Prometheus format (the same names as vLLM, such as `vllm:num_requests_running`) |
@@ -592,9 +594,22 @@ It is an OpenAI-compatible API. Send requests to port 8131 on the head (the fron
 | `thinking_budget` | The reasoning limit (in tokens) for this request only. It is used instead of the limit in [ REASONING CONTROL ] |
 | `tools`, `tool_choice`, `parallel_tool_calls` | Tool calls ("Tool calls" below) |
 | `response_format`, `guided_json`, `structured_outputs` | Structured output ("Structured output" below) |
+| `image_url` inside `messages[].content` | Multimodal image input (`{"type": "image_url", "image_url": {"url": "data:image/png;base64,..."}}`; supports multiple images, RGBA PNG/JPEG/WebP, and `json_schema`) |
+| `k31_high_precision` | `true` / `false`: forces High-Precision 2-Pass `Self-SpecTree` Decode on or off for this request on 4-node `TP4 1/2/3/4-bit` |
 
 `presence_penalty`, `frequency_penalty`, `repetition_penalty`, `logprobs`, `logit_bias`, `user` and the like are not read (sending them is not
-an error). Images cannot be read (an image part only becomes the string `<|kimi_image_placeholder|>`).
+an error).
+
+### Multimodal image input (Vision / `MoonViT` + `PatchMergerV2`)
+
+- With `VISION=auto` (default), `weights/parts/vision/vision.safetensors` (`853.3 MiB` unquantized BF16) is extracted automatically on first start from `source/original` and loaded only on the designated encoder rank (`TP Rank 1`), running in zero-PyTorch native C++/CUDA (`+0 MB` on `head`, other TP ranks, and Pendants; `0.0 %` text throughput impact).
+- Multi-turn conversations use SHA-256 negative synthetic token IDs so `pool` KV prefix caching hits automatically, **skipping `MoonViT` in `0 ms`** on follow-up turns while preventing same-resolution collisions. On the panel's `[ CHAT ]`, use the **`Image` button, drag & drop, or `Ctrl+V` clipboard paste**.
+
+    curl http://<head>:8131/v1/chat/completions -H 'Content-Type: application/json' \
+      -d '{"model": "kimi-k3.1-pro", "messages": [{"role": "user", "content": [
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,<BASE64>"}},
+            {"type": "text", "text": "Describe this image in detail."}
+          ]}]}'
 
 ### What comes back
 

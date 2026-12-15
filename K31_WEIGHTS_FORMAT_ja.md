@@ -641,8 +641,8 @@ pexd（Pendant）:
 
 ## 12. エンジンにできないこと
 
-- TP は 8 だけ（スライスの幅 384 は固定）。Pendant は 8 台まで。1 本のケーブルに Pendant 2 台は、道具とトポロジーが受けません。
-- EXL3 の K は 2〜4（expert）。1 つの（層、台）に違う K を混ぜられません。混成は MXFP4 と EXL3 の 1 つの K の組だけです。
+- Pendant 付き標準部品モード（`parts/`）では TP は 8 固定（Pendant は 8 台まで。1 本のケーブルに Pendant 2 台は不可）。一方、共通最小単位 `Slice-8` モード（`s8_cache/`）では **TP 8 単体（8 台）** および **Dual-Half `Slice-8` による TP 4 単体（4 台、各ランクが `s(2r)` と `s(2r+1)` を担当）** に対応します。
+- 標準部品モードの EXL3 K は 2〜4（混成は MXFP4 と EXL3 の 1 つの K の組）。`Slice-8` モードでは **`EXL3 K=1 / K=2 / K=3`** と **`ARQ 3-bit (R1) / 4-bit (Direct R2)` 同時バディプール**（TP4 の `1/2/3/4-bit` 全常駐および 2パス Decode アリーナを含む）に対応します。
 - MXFP4 の scale 1・253〜255。
 - 稼働中の 3/4 bit の入れ替えで、台ごとの MXFP4 の数を変えること。稼働中に TP と Pendant の間で動かすこと（パネルの
   「expert移動」）は、全部 MXFP4 のときだけです。
@@ -660,4 +660,6 @@ pexd（Pendant）:
 | `experts-mxfp4-58d9739e`（standard-map） | 77.5 GB | 103.3 GB |
 | `experts-exl3-3-957a2cfd`（pendant4-map） | 76.5 GB | 約 106.3 GB |
 | `experts-mxfp4-957a2cfd`（pendant4-map。混成用） | 106.8 GB | 約 148.2 GB |
-| `s8_cache/`（8 台 TP8 単体 Slice-8） | `ne` 約 5.8 GB + `x3` 約 121 GB + `mx4` 約 27〜174 GB（`x2` 約 82 GB、`r1`/`r2` 約 7〜9 GB） | — |
+| `vision`（`parts/vision/vision.safetensors`、`MoonViT + PatchMergerV2` 168 BF16 テンソル、64B 整列） | `0.89 GB`（指定エンコーダ `TP Rank 1` と `head` 抽出元のみ。他 TP は `0 B`） | — |
+| `s8_cache/`（8 台 TP8 単体 Slice-8） | `ne` 約 5.8 GB + `x3` 約 121 GB + `mx4` 約 27〜174 GB（または `x2` 約 82 GB + `r1`/`r2` 約 7〜9 GB） | — |
+| `s8_cache/`（4 台 TP4 単体 Dual-Half Slice-8） | `1/2/3/4-bit` 全常駐時: VRAM 常駐 約 96.6 GB/台（`x1` + `x2` + `r1`/`r2` + `ne` + `dspark`） | — |
