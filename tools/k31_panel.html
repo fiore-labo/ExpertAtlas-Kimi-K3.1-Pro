@@ -614,8 +614,9 @@ h3{margin:0 0 10px;font-size:15px;font-weight:600;letter-spacing:-.01em}
 .es-hd{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px}
 .es-hd h2{margin:0;font-size:16px;letter-spacing:.06em}
 .es-hd .ln-t{margin-right:auto}
-.es-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:16px;align-items:start}
-@media (max-width:600px){.es-grid{grid-template-columns:minmax(0,1fr)}}
+.es-grid{display:grid;grid-template-columns:repeat(var(--es-cols,1),minmax(0,1fr));gap:16px;align-items:start}
+.es-col{display:grid;gap:16px;align-content:start;min-width:0}
+.es-grid .alloc .fhead h3{white-space:normal}
 .es-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;padding:6px 2px;border-bottom:1px dashed rgba(var(--acc-rgb),.14)}
 .es-row:last-child{border-bottom:0}
 .es-row .k{font-size:13px}
@@ -5770,7 +5771,11 @@ async function lnAct(id) {
 // the engine settings screen: groups of rows from the launcher (label, ⓘ, the control by its rule, 変更 while edited, the key
 // and when it takes effect); 保存 writes the edited keys (the thinking ones apply at once while the engine runs, the rest at
 // the next start); 保存して再起動 saves, then restarts; 元に戻す drops the edits. Values checked here first, then by the launcher
-const ES = { d: null, edit: {}, custom: {}, on: false, errs: {}, help: {}, msg: '', bad: false };
+const ES = { d: null, edit: {}, custom: {}, on: false, cols: 0, errs: {}, help: {}, msg: '', bad: false };
+function esCols() {
+  const g = $('es-grid'), w = (g && g.clientWidth) || Math.min((window.innerWidth || 1280) - 40, 1840);
+  return Math.max(1, Math.floor((w + 16) / (420 + 16)));
+}
 const ES_WHEN = { start: tl('次の起動から'), live: tl('すぐ効く'), now: tl('すぐ効く'), launcher: tl('ランチャーの再起動で'), readonly: tl('変えられない') };
 async function esLoad() { const r = await lnReq('/v1/launch/settings'); if (r.ok && r.j && r.j.keys && (!r.unchanged || ES.d !== r.j)) { ES.d = r.j; if (ES.on) esRender(); esInfo(); if (LN.st) lnShow(); } }
 function esVal(k) { return k.key in ES.edit ? ES.edit[k.key] : k.value; }
@@ -5808,14 +5813,19 @@ function esInfo() {
 function esRender() {
   const d = ES.d; if (!d) return;
   const ne = d.keys.find((x) => x.key === 'NON_EXPERT'), neV = ne ? String(esVal(ne)) : 'bf16';
-  let h = '';
+  const grid = $('es-grid'), nCols = esCols();
+  ES.cols = nCols; grid.style.setProperty('--es-cols', String(nCols));
+  const cols = new Array(nCols).fill(''), hs = new Array(nCols).fill(0);
   for (const g of d.groups) {
     const ks = d.keys.filter((k) => k.group === g && !k.es_hide); if (!ks.length) continue;
+    let ci = 0; for (let i = 1; i < nCols; i++) if (hs[i] < hs[ci]) ci = i;
     const gh = d.group_help && d.group_help[g], ghk = 'G:' + g;
-    h += '<div class="card alloc"><div class="fhead"><h3>' + esc(tls(g)) + (gh && gh.length ? '<button type="button" class="qi" data-esh="' + esc(ghk) + '" aria-expanded="' + !!ES.help[ghk] + '" aria-label="' + esc(tl('{0}について', tls(g))) + '">i</button>' : '') + '</h3></div>'
+    let ch = '<div class="card alloc"><div class="fhead"><h3>' + esc(tls(g)) + (gh && gh.length ? '<button type="button" class="qi" data-esh="' + esc(ghk) + '" aria-expanded="' + !!ES.help[ghk] + '" aria-label="' + esc(tl('{0}について', tls(g))) + '">i</button>' : '') + '</h3></div>'
       + (gh && gh.length && ES.help[ghk] ? '<div class="sch-hint" style="margin-bottom:6px">' + gh.map((t) => '<p>' + esc(tls(t)) + '</p>').join('') + '</div>' : '');
+    let wRows = 1.2;
     for (const k of ks) {
       const v = esVal(k), ro = k.when === 'readonly', ed = k.key in ES.edit, wide = (k.rule.type === 'text' && k.rule.max > 120) || (k.rule.type === 'enum' && k.rule.options.length > 4), id = 'es-' + k.key;
+      wRows += wide ? 1.35 : 1;
       const isAi = !!k.auto_int, aiOn = isAi && esIsAuto(k, v), av = isAi ? esAutoVal(k, d) : null;
       let c;
       if (k.rule.type === 'bool') c = '<button type="button" class="sch-sw" role="switch" data-es="' + k.key + '" aria-checked="' + (Number(v) === 1) + '"' + (ro ? ' disabled' : '') + '><span></span></button>';
@@ -5829,14 +5839,15 @@ function esRender() {
         + (k.resolved != null && !k.auto ? ' placeholder="' + esc(String(k.resolved)) + '"' : '') + (ro ? ' disabled' : '') + '>';      // a blank one shows the value in use
       const autoSub = isAi ? (!aiOn && av != null ? '<em>' + tl('自動') + ' ' + fmt(av) + '</em>' : '')
         : (k.auto && Number(v) === 0 ? '<em>' + tl('自動') + ' ' + fmt(k.auto[neV] != null ? k.auto[neV] : k.auto.bf16) + '</em>' : k.resolved != null && String(v) === '' ? '<em>' + tl('自動') + '</em>' : '');
-      h += '<div class="es-row' + (wide ? ' wide' : '') + (ro ? ' ro' : '') + '"><span class="k">' + esc(tls(k.label)) + (k.help && k.help.length ? '<button type="button" class="qi" data-esh="' + k.key + '" aria-expanded="' + !!ES.help[k.key] + '" aria-label="' + esc(tl('{0}について', tls(k.label))) + '">i</button>' : '') + '</span>'
+      ch += '<div class="es-row' + (wide ? ' wide' : '') + (ro ? ' ro' : '') + '"><span class="k">' + esc(tls(k.label)) + (k.help && k.help.length ? '<button type="button" class="qi" data-esh="' + k.key + '" aria-expanded="' + !!ES.help[k.key] + '" aria-label="' + esc(tl('{0}について', tls(k.label))) + '">i</button>' : '') + '</span>'
         + c + '<span class="key">' + k.key + '<em>' + ES_WHEN[k.when] + '</em>' + autoSub + (ed ? '<b>' + tl('変更') + '</b>' : '') + (d.pending.includes(k.key) ? '<b>' + tl('再起動で反映') + '</b>' : '') + '</span>'
         + (ES.errs[k.key] ? '<span class="err">' + esc(tls(ES.errs[k.key])) + '</span>' : '')
         + (ES.help[k.key] ? '<div class="sch-hint">' + k.help.map((t) => '<p>' + esc(tls(t)) + '</p>').join('') + '</div>' : '') + '</div>';
     }
-    h += '</div>';
+    ch += '</div>';
+    cols[ci] += ch; hs[ci] += wRows;
   }
-  setHTML($('es-grid'), h);
+  setHTML(grid, cols.map((c) => '<div class="es-col">' + c + '</div>').join(''));
   const m = $('es-msg'); m.hidden = !ES.msg; setText(m, ES.msg); m.style.color = ES.bad ? '' : 'var(--acc)';
   esInfo();
 }
@@ -6757,6 +6768,9 @@ function lnInit() {
   $('es-grid').addEventListener('keydown', (ev) => { const i = ev.target.closest('input[data-es]'); if (i && ev.key === 'Enter') i.blur(); });
   $('es-save').addEventListener('click', () => esSave(false));
   $('es-revert').addEventListener('click', () => { ES.edit = {}; ES.custom = {}; ES.errs = {}; ES.msg = ''; esRender(); });
+  window.addEventListener('resize', () => {
+    if (ES.on && ES.d && esCols() !== ES.cols && !($('es-grid').contains(document.activeElement) && document.activeElement.tagName === 'INPUT')) esRender();
+  });
   let armT = 0;
   $('es-restart').addEventListener('click', (ev) => {
     const b = ev.currentTarget;
