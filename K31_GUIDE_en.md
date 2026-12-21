@@ -39,7 +39,7 @@ on 16, 12, 8 (TP8 standalone · Slice-8), or **4 (TP4 standalone · Dual-Half Sl
 
 **Getting it running is straightforward.**
 
-1. Place the un-sliced base weights **only on `head` under `~/kimi31/source/`** (§6; the panel's `Guide` tab also lists exact paths and commands).
+1. Place the un-sliced base weights **only on `head` under `~/expertatlas/kimi31/source/`** (§6; the panel's `Guide` tab also lists exact paths and commands).
 2. On `[ LAUNCH ]` (or with `k31-launch`), pick **1) Nodes to use** and **2) Weight format**, optionally press **`Check`** to run the startup check standalone, and press **`Start`** (§9).
 3. **On the first start only**, any missing engine container image is pushed and missing weight slices (parts or Slice-8) are automatically cut from `source/`, distributed over 200GbE RoCE, and verified (about 20 minutes; if `head` storage is tight, you can pre-cut one source at a time by CLI as in §8). **Subsequent starts** open each node's local files read-only in about 3.5 minutes with zero network transfers and zero disk writes.
 
@@ -127,9 +127,9 @@ In the sample fleet (`topology.example.yaml`), NCCL uses `enp1s0f1np1` (RDMA dev
 
 bootstrap only checks these; it does not fix them. If something is missing, it prints that node's name and the reason after `NG:`, and stops.
 
-1. **Create the root on every node**. Use the same absolute path on every node (the default is `/home/<user>/kimi31`).
+1. **Create the root on every node**. Use the same absolute path on every node (the default is `/home/<user>/expertatlas/kimi31`).
 
-       mkdir -p ~/kimi31          # on all 16 nodes
+       mkdir -p ~/expertatlas/kimi31          # on all 16 nodes
 
 2. **docker without sudo**: run `sudo usermod -aG docker <user>`, then log in again.
 3. **Passwordless sudo**: `sudo -n true` must work (for example, `<user> ALL=(ALL) NOPASSWD: ALL` in `/etc/sudoers.d/`).
@@ -155,7 +155,7 @@ Meaning of the entries (a sample with comments; the names and addresses are fict
 ```yaml
 schema: 1                         # always 1
 user: k31                         # the user name on every node
-host_root: /home/k31/kimi31       # the root. An absolute path without ~ (the same as bootstrap's --root)
+host_root: /home/k31/expertatlas/kimi31       # the root. An absolute path without ~ (the same as bootstrap's --root)
 tz: UTC                           # time zone for the times in the logs (an IANA name; see below)
 head: 0                           # id of the head node (one of the TP nodes; it becomes rank 0)
 nccl: {hca: rocep1s0f1, socket_ifname: enp1s0f1np1}      # RDMA device and network names between the TP nodes
@@ -191,15 +191,43 @@ nodes:                            # all 16 nodes
 - If your sample has `roles.pendant_links`, it is left over from an older format. It is no longer used (you may delete it).
   Which Pendants are used is decided by the expert part you choose at start (§9).
 
+### 4.1 Switchless 4-Node DGX Spark Direct Ring (`TOPOLOGY=auto` / `ring4`)
+
+The 4-node configuration (`TP4` standalone Slice-8) also runs **without a 200GbE switch** on 4 NVIDIA DGX Sparks cabled directly in a 200 Gb/s ring (same engine, weights, High-Precision 2-Pass Decode, Vision, and Control Panel; RoCE decode collectives and prefill all-to-all relay the opposite rank's halves across both neighbors).
+
+1. **Crossed Cabling & Per-Half `/24` Subnets**:
+   - Connect **port 0 (`enp1s0f0np0` / `enP2p1s0f0np0`) of each node to port 1 (`enp1s0f1np1` / `enP2p1s0f1np1`) of the next node** around the ring (never port 0-to-0 or 1-to-1, which breaks NCCL subnet-aware routing).
+   - Assign one distinct `/24` per cable and PCIe half (4 cables × 2 halves = 8 `/24` subnets, MTU 9000), and install `lldpd` (`sudo apt install lldpd`) on all 4 nodes. SSH and TCP rendezvous use the management LAN (`addr`), so opposite nodes need no direct cable.
+2. **Ring `topology.yaml`**:
+   - Set `topology: auto` (or `ring4`) and `tp: true` on each node (`nccl` and `pendant_link` may be omitted). Under `auto`, every `check`, `topology-check`, and start validates cabling via LLDP + `/24` subnets and automatically orders the 4 ranks around the ring keeping `head` at rank 0 (`~/expertatlas/kimi31/bin/k31ctl.sh topology` prints the verdict).
+
+```yaml
+schema: 1
+user: k31
+host_root: /home/k31/expertatlas/kimi31
+tz: UTC
+head: 0
+topology: auto
+roles: {tp_nodes: "0 1 2 3"}
+nodes:
+  - {id: 0, name: node-0, addr: 10.0.0.10, tp: true}
+  - {id: 1, name: node-1, addr: 10.0.0.11, tp: true}
+  - {id: 2, name: node-2, addr: 10.0.0.12, tp: true}
+  - {id: 3, name: node-3, addr: 10.0.0.13, tp: true}
+```
+
+3. **AArch64 Acquire-Fenced NCCL (Recommended on Ring)**:
+   - Placing `libnccl.so.2.30.7` built from `v2.30.7-1` + `NVIDIA/nccl#2393` (`05d026f4`, `-gencode=arch=compute_121,code=sm_121`) at `~/fenced-nccl/libnccl.so.2.30.7` on all 4 nodes causes `k31ctl.sh` to bind-mount and preload it automatically on `ring4`.
+
 ## 5. Install (bootstrap)
 
 On the head, run it as the user from §3 (without sudo).
 
     sha256sum -c SHA256SUMS                       # every file must show OK (it fails if even one is missing)
     bash k31-bootstrap.sh k31-<Version>.files.tar.zst --topology my-topology.yaml      # if you changed the root, add --root <root>
-    ~/kimi31/bin/k31-install.sh topology-check    # check the topology against the actual nodes
+    ~/expertatlas/kimi31/bin/k31-install.sh topology-check    # check the topology against the actual nodes
 
-If you changed the root from `~/kimi31`, read every `~/kimi31` in this guide as your root (the commands in `<root>/bin/`
+If you changed the root from `~/expertatlas/kimi31`, read every `~/expertatlas/kimi31` in this guide as your root (the commands in `<root>/bin/`
 act on their own root).
 
 What bootstrap does:
@@ -242,7 +270,7 @@ It passes if `TOPOLOGY OK` appears at the end. What `NG:` means:
 | `cable … NG:no-answer` | Ping does not reach the other end of the cable (check the wiring, the addresses and `peer`) |
 | `NG:ssh`, `NG:no-answer` | Cannot ssh into that node |
 
-To fix the topology after installing, edit `~/kimi31/conf/topology.yaml` directly and run topology-check again
+To fix the topology after installing, edit `~/expertatlas/kimi31/conf/topology.yaml` directly and run topology-check again
 (if you pass a different my-topology.yaml to bootstrap, it prints "is there and differs" and stops).
 
 For the panel, open `http://<head management address>:8141/panel` in a browser. Use the switch at the top to choose the "Inference", "Links", "Weights"
@@ -254,13 +282,17 @@ and "Engine settings" screens. For English, use `http://<head>:8141/panel?lang=e
 
 **Weights each configuration needs**
 
-| Weights | 16 nodes (TP 8 + Pendant 8, experts in MXFP4) | 12 nodes, 3/4-bit mixing (TP 8 + Pendant 4; recommended) | 12 nodes, EXL3 3bit only |
-|---|---|---|---|
-| Original model (1.56 TB) | Needed (the non-expert part, output layer, router, DSA and all the experts are cut from it) | Needed (the non-expert part, output layer, router, DSA and the MXFP4 experts are cut from it) | Needed (the non-expert part, output layer, router and DSA are cut from it; its experts are not used) |
-| DSpark (5 GB) | Needed (not needed if you run without DSpark) | Same | Same |
-| Non-expert EXL3 5bit (34 GB) | Optional (decode about 20 % faster; see "Non-expert: BF16 or EXL3 5bit" below) | Same | Same |
-| EXL3 3bit experts (1.02 TB) | Not needed | Needed (Hugging Face [`fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit`](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit)) | Needed (the same) |
-| Map | `standard-map.bin` (this package) | `pendant4-map.bin` (this package) | `pendant4-map.bin` (this package) |
+| Weights | 16 nodes (TP 8 + Pendant 8, experts in MXFP4) | 12 nodes, 3/4-bit mixing (TP 8 + Pendant 4; recommended) | 8 nodes, TP8 standalone (`exl3-2+arq`) | 4 nodes, TP4 standalone (`exl3-1+2+arq`) |
+|---|---|---|---|---|
+| Original model (1.56 TB) | Needed (non-expert, output layer, router, DSA, Vision and all experts) | Needed (non-expert, output layer, router, DSA, Vision and MXFP4 experts) | Needed (non-expert, output layer, router, DSA and Vision are cut from it) | Needed (same) |
+| DSpark (5 GB) | Needed (not needed if you run without DSpark) | Same | Same | Same |
+| Non-expert EXL3 5bit (34 GB) | Optional (decode about 20 % faster) | Recommended | Required (to fit in memory) | Required (to fit in memory) |
+| EXL3 3bit experts (1.02 TB) | Not needed | Needed ([`fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit`](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit)) | Not needed (only for standalone EXL3 3bit) | Not needed |
+| EXL3 2bit experts (684 GB) | Not needed | Not needed | Needed ([`fiore-lab/Kimi-K3.1-Pro-experts-EXL3-2bit`](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-2bit)) | Needed (same) |
+| EXL3 1bit experts (344 GB) | Not needed | Not needed | Not needed | Needed ([`fiore-lab/Kimi-K3.1-Pro-experts-EXL3-1bit`](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-1bit)) |
+| ARQ R1 3bit residuals (341 GB) | Not needed | Not needed | Needed ([`fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R1-3bit`](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R1-3bit)) | Needed (same) |
+| ARQ R2 4bit residuals (681 GB) | Not needed | Not needed | Needed ([`fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R2-4bit`](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R2-4bit)) | Needed (same) |
+| Map | `standard-map.bin` (this package) | `pendant4-map.bin` (this package) | Not needed (even Slice-8) | Not needed (Dual-Half Slice-8) |
 
 - Even the 12-node configuration needs the whole original model. In the original model, each layer's experts and non-expert part are in one
   file (92 of the 96 safetensors; each holds about 15.7 GB of experts and about 1.3 GB of non-expert), so you cannot choose to download only
@@ -283,12 +315,12 @@ alongside other work). On the head, put the following under `<root>/source/` at 
 
     sudo apt install pipx && pipx install huggingface_hub && pipx ensurepath   # a plain pip install does not work on DGX OS; if hf is not found, log in again
     hf download moonshotai/Kimi-K3.1-Pro --revision d9e99b0792a5e93b78ea9bea62a68167e36ddd9e \
-      --local-dir ~/kimi31/source/original/Kimi-K3.1-Pro
+      --local-dir ~/expertatlas/kimi31/source/original/Kimi-K3.1-Pro
     hf download Inferact/Kimi-K3.1-Pro-DSpark --revision e4e6e6261e9f8b6d5f249f9627eb6b109d762d5f \
-      --local-dir ~/kimi31/source/dspark/Kimi-K3.1-Pro-DSpark
+      --local-dir ~/expertatlas/kimi31/source/dspark/Kimi-K3.1-Pro-DSpark
     # non-expert EXL3 5bit (only if you use it): download to a separate place, verify, then move ne-exl3-v3 into the root
     hf download fiore-lab/Kimi-K3.1-Pro-non-expert-EXL3-5bit --local-dir ~/k31-ne5
-    (cd ~/k31-ne5 && sha256sum -c SHA256SUMS) && mv ~/k31-ne5/ne-exl3-v3 ~/kimi31/source/
+    (cd ~/k31-ne5 && sha256sum -c SHA256SUMS) && mv ~/k31-ne5/ne-exl3-v3 ~/expertatlas/kimi31/source/
 
 - If the model page asks you to log in (`hf auth login`) or to accept terms of use, follow it.
 - On a node that already has another `hf`, pipx may not create the `hf` link (it prints "symlink missing or pointing to
@@ -304,17 +336,32 @@ alongside other work). On the head, put the following under `<root>/source/` at 
 
 **Place the maps** (in the package folder; you may place both):
 
-    mkdir -p ~/kimi31/source/maps && cp standard-map.bin pendant4-map.bin ~/kimi31/source/maps/
+    mkdir -p ~/expertatlas/kimi31/source/maps && cp standard-map.bin pendant4-map.bin ~/expertatlas/kimi31/source/maps/
 
 **Additions for the 12-node configuration** (3/4-bit mixing, or all the experts in EXL3 3bit, running with 4 Pendants):
 
     # EXL3 3bit experts (1.02 TB): download to a separate place, verify, then move exl3-3-v3 into the root
     hf download fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit --local-dir ~/k31-x3
-    (cd ~/k31-x3 && sha256sum -c SHA256SUMS) && mv ~/k31-x3/exl3-3-v3 ~/kimi31/source/
+    (cd ~/k31-x3 && sha256sum -c SHA256SUMS) && mv ~/k31-x3/exl3-3-v3 ~/expertatlas/kimi31/source/
 
 - The location is `source/exl3-3-v3/` (1,472 files). The package has the list of names and sizes, so it is registered once you place it.
 - Use the map `pendant4-map.bin` ("Place the maps" above).
 - If you cannot place it on the head together with the original model, follow the order in §8 "When storage is short".
+
+**Additions for 8-node (`TP8` `exl3-2+arq`) and 4-node (`TP4` `exl3-1+2+arq`), or automated download with `pull-weights`**:
+
+With `k31-install.sh pull-weights`, you can download and SHA256-verify all required weights directly into `<root>/source/` on your designated storage node(s) (`--source-nodes`, folder-level distribution across multiple nodes supported) without installing `pipx` on the host:
+
+    ~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp8 --source-nodes "0"   # 8-node TP8 (--profile tp4 for 4-node TP4, tp8-pen4 for 12-node)
+
+Or manually with `hf download` (1,472 files each, moved under `<root>/source/` after verification):
+
+    # Both 8-node TP8 and 4-node TP4: exl3-2-v3 (684 GB), arq-k2r1 (341 GB), arq-k2r2 (681 GB)
+    hf download fiore-lab/Kimi-K3.1-Pro-experts-EXL3-2bit --local-dir ~/k31-x2 && (cd ~/k31-x2 && sha256sum -c SHA256SUMS) && mv ~/k31-x2/exl3-2-v3 ~/expertatlas/kimi31/source/
+    hf download fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R1-3bit --local-dir ~/k31-r1 && (cd ~/k31-r1 && sha256sum -c SHA256SUMS) && mv ~/k31-r1/arq-k2r1 ~/expertatlas/kimi31/source/
+    hf download fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R2-4bit --local-dir ~/k31-r2 && (cd ~/k31-r2 && sha256sum -c SHA256SUMS) && mv ~/k31-r2/arq-k2r2 ~/expertatlas/kimi31/source/
+    # 4-node TP4 only: exl3-1-v3 (344 GB)
+    hf download fiore-lab/Kimi-K3.1-Pro-experts-EXL3-1bit --local-dir ~/k31-x1 && (cd ~/k31-x1 && sha256sum -c SHA256SUMS) && mv ~/k31-x1/exl3-1-v3 ~/expertatlas/kimi31/source/
 
 If you received an extra weights package from the maker (`k31-weights-extra-<date>/`), run `sha256sum -c SHA256SUMS`, then
 put its `ne-exl3-v3/` and `maps/standard-map.bin` at the same paths; then you do not need to download EXL3 5bit from Hugging Face.
@@ -342,7 +389,7 @@ hardly changes between BF16 and EXL3 6bit. Using EXL3 6bit also needs ne-exl3-v3
 
 **How to check**: the package has a list of the names and sizes of these 4. When you put them at the paths above, the launcher checks them in
 the background and registers them (about 1 minute after you place them, even without opening the panel). You can see the result in
-① Weights and map files on the "Weights" screen, or with `~/kimi31/bin/k31-weights status` (if nothing is registered yet, status prints nothing).
+① Weights and map files on the "Weights" screen, or with `~/expertatlas/kimi31/bin/k31-weights status` (if nothing is registered yet, status prints nothing).
 
 - Anything that matches the list becomes "Registered" right away, without being read again.
 - Anything at the paths above that does not match (a copy in progress, a different revision) shows "Does not match the list" and is not used. Check that
@@ -471,7 +518,7 @@ A guide to quality and speed (the maker's fleet: TP 8 + Pendant 4, non-expert EX
 ## 8. Automatic weight cutting at start and pre-cutting by CLI
 
 Starting in R3, there is no separate manual "Weights" cutting tab in the panel. Once the un-sliced base weights and maps
-from §6 are placed in `~/kimi31/source/` on `head`, **pressing `Start` on `[ LAUNCH ]` automatically cuts, transfers, and
+from §6 are placed in `~/expertatlas/kimi31/source/` on `head`, **pressing `Start` on `[ LAUNCH ]` automatically cuts, transfers, and
 verifies any weight slices (`weights/parts/` or 8-node TP8 `s8_cache/`) not yet placed on the selected nodes** (sending
 about 1.6 TB in ~20 minutes for 16 nodes, or ~2.7 TB for 12-node 3/4-bit mixing; during the first ~4 minutes progress
 stays at `0/8` while `head` cuts the ~114 GB non-expert tensors across 8 ranks—just wait and it proceeds `1/8`, `2/8`, …).
@@ -488,13 +535,13 @@ Parts can be made separately per source. `base` and the like are made only from 
 So when you cannot place the sources on the head at the same time (about 2.7 TB for the 12-node configuration), place them one at a time and cut in order by CLI.
 
 1. Place the original model and DSpark (and EXL3 5bit) (§6), and make the parts other than the experts.
-   `~/kimi31/bin/k31-weights make base,ne5,head6,dspark` (`base,dspark` if you did not download EXL3 5bit).
+   `~/expertatlas/kimi31/bin/k31-weights make base,ne5,head6,dspark` (`base,dspark` if you did not download EXL3 5bit).
    For 3/4-bit mixing, also make the MXFP4 expert part here
-   (`~/kimi31/bin/k31-weights make experts --map pendant4-map --format mxfp4`).
-2. With `~/kimi31/bin/k31-launch parts`, check that the parts you made are `verified`.
-3. Delete the original model's folder `~/kimi31/source/original/Kimi-K3.1-Pro/`. You may also delete the DSpark and EXL3 5bit sources.
+   (`~/expertatlas/kimi31/bin/k31-weights make experts --map pendant4-map --format mxfp4`).
+2. With `~/expertatlas/kimi31/bin/k31-launch parts`, check that the parts you made are `verified`.
+3. Delete the original model's folder `~/expertatlas/kimi31/source/original/Kimi-K3.1-Pro/`. You may also delete the DSpark and EXL3 5bit sources.
 4. Place the EXL3 expert source and the map in `source/`, and once they are registered (`k31-weights status`), make the expert part.
-   `~/kimi31/bin/k31-weights make experts --map pendant4-map --format exl3-3`
+   `~/expertatlas/kimi31/bin/k31-weights make experts --map pendant4-map --format exl3-3`
 5. When it is done, you may also delete the EXL3 expert source (you need it again to cut again with a different map).
    The combination for 3/4-bit mixing is in the package's records, so once the two parts exist it can be used as it is (see `k31-launch parts`).
 
@@ -512,6 +559,7 @@ On the "Inference" screen's `[ LAUNCH ]` card, pick **1) Nodes** → **2) Weight
   - **non-expert**: `BF16` or `EXL3 5bit` (recommended: ~20 % faster decode, expands default KV to 1,310,720 tokens). **head** (output layer): `BF16` or `EXL3 6bit`. **DSpark**: `On` / `Off`.
   - **SpecTree**: tree draft verification mode when DSpark is on (`Auto` [recommended, default] / `By config` / `On` / `Off`; also switchable live on `[ NODE ]`).
   - **KV size** & **Concurrent inference**: pick total shared KV pool capacity (`Auto` or explicit tokens) and parallel lanes (`1..8`) directly.
+  - **Promotion slots**: for each configuration you can set, before starting, how many experts are promoted to the higher bit width and kept there. The field is pre-filled with the default: the number that leaves about 3 GB of memory (`MemAvailable`) free once the engine is up (`0` = default). More slots keep more experts at the higher bit width and leave less free memory (the whole fleet stops if any node falls below the stop threshold, 2 GB by default). The setting names are `PROMO_TP4_X2` (2-bit) and `PROMO_TP4_ARQ` (3/4-bit) for 4 nodes, `PROMO_TP8_ARQ` (3/4-bit) for 8 nodes standalone, and `PROMO_MIX_TP` (4-bit on the TP side) and `PROMO_MIX_PEN` (4-bit per Pendant) for the 12-node mix.
   - **▸ Advanced** (collapsible): **Set** (save/load named presets), **Placement** (`place-p4-25` recommended on 12-node mixing), **Allocation**, **3/4-bit live swap** (default `On`), and **Usage data** (default `None`).
 - **3) `Check` button and `Start` button**:
   - **`Check` (`チェック`)**: **runs standalone the exact same pre-flight check executed when `Start` is pressed** (no transfers and no start). It validates settings/ports/KV rules, node×weight compatibility and **128 GB memory fit**, and probes all selected nodes over parallel SSH in ~0.2 s (RoCE link carrier, GPU health & no foreign GPU processes, live `MemAvailable`, Docker image layers/manifest, and exact byte-size verification of sliced weight files), showing `Check OK` / `Check NG (cannot start)` plus a toggleable per-node **`Details`** breakdown.
@@ -528,15 +576,15 @@ Press "Health check" on `[ NODE ]` to run one short inference (`Inference OK` wi
 Node selection, weight selection, standalone pre-check, and startup (including automatic slicing & distribution when missing) can all be run from the `head` CLI via `k31-launch` (same HTTP routes, checks, locks, and memory watch as the panel, without the two-press step):
 
     # Example 1: Recommended 12-node setup (TP8 + 4 Pendants, 3/4-bit mixed, EXL3 5-bit, SpecTree Auto, live swap On)
-    ~/kimi31/bin/k31-launch choose --pendants pen4 --format exl3-3+mxfp4 \
+    ~/expertatlas/kimi31/bin/k31-launch choose --pendants pen4 --format exl3-3+mxfp4 \
       --non-expert exl3-5 --head exl3-6 --dspark 1 --spec-tree auto --live-mix 1
-    ~/kimi31/bin/k31-launch dist-check                  # standalone pre-launch check (verdict, est. RAM, per-node status)
-    ~/kimi31/bin/k31-launch start --check               # start (auto-slices/transfers if missing) -> wait for RUNNING -> health check
-    ~/kimi31/bin/k31-launch status                      # running (ready)
+    ~/expertatlas/kimi31/bin/k31-launch dist-check                  # standalone pre-launch check (verdict, est. RAM, per-node status)
+    ~/expertatlas/kimi31/bin/k31-launch start --check               # start (auto-slices/transfers if missing) -> wait for RUNNING -> health check
+    ~/expertatlas/kimi31/bin/k31-launch status                      # running (ready)
 
     # Example 2: Switch to 16-node MXFP4, 8-node TP8 standalone (Slice-8), or 4-node TP4 (1/2/3/4-bit VRAM-resident)
-    ~/kimi31/bin/k31-launch choose --pendants all --format mxfp4 --non-expert exl3-5
-    ~/kimi31/bin/k31-launch choose --pendants none --format exl3-3+mxfp4 --non-expert exl3-5
+    ~/expertatlas/kimi31/bin/k31-launch choose --pendants all --format mxfp4 --non-expert exl3-5
+    ~/expertatlas/kimi31/bin/k31-launch choose --pendants none --format exl3-3+mxfp4 --non-expert exl3-5
     # Live 0 ms toggle between 1-Pass and High-Precision 2-Pass Decode on 4-node TP4 without restart:
     curl -X POST http://<head>:8131/v1/schedule -H 'Content-Type: application/json' -d '{"two_pass": true}'
 
@@ -817,14 +865,14 @@ Example (always call one of the tools / call a chosen tool once; add one of the 
 ## 11. Daily operation
 
 - **Stop / restart**: "Stop" and "Start" on [ NODE ] (both take two presses: the first press changes the button to "… (confirm)" (〜する（確認）), and the second press runs it).
-  By command: `~/kimi31/bin/k31-launch stop`, `start`, `restart`.
+  By command: `~/expertatlas/kimi31/bin/k31-launch stop`, `start`, `restart`.
 - **Change settings**: the "Engine settings" screen. Items marked "From next start" (次の起動から) take effect after a restart.
 - **Updating the Version (program)** (when a new Version appears in the GitHub releases; download and verify it as in §1, then on the head):
 
-      ~/kimi31/bin/k31-install.sh assemble k31-<new Version>.files.tar.zst   # assemble it on the head
-      ~/kimi31/bin/k31-install.sh push <new Version>              # distribute to every node and verify
-      ~/kimi31/bin/k31-install.sh upgrade <new Version>           # replace the launcher (the engine at the next start; --restart restarts it now)
-      ~/kimi31/bin/k31-install.sh rollback                     # go back to the previous Version (--restart can be added too)
+      ~/expertatlas/kimi31/bin/k31-install.sh assemble k31-<new Version>.files.tar.zst   # assemble it on the head
+      ~/expertatlas/kimi31/bin/k31-install.sh push <new Version>              # distribute to every node and verify
+      ~/expertatlas/kimi31/bin/k31-install.sh upgrade <new Version>           # replace the launcher (the engine at the next start; --restart restarts it now)
+      ~/expertatlas/kimi31/bin/k31-install.sh rollback                     # go back to the previous Version (--restart can be added too)
 
   A Version name is "the date it was first built - the first 8 digits of the content's sha". It is the program only and contains no weights (the parts stay
   usable when you change the Version). upgrade puts in place the records of that Version for 3/4-bit mixing (§7) that are not in the root yet. If you changed the root from the default, use `<root>/bin/k31-install.sh` (it acts on that root; to call it from another path, use `-r <root>`).
@@ -861,9 +909,9 @@ Example (always call one of the tools / call a chosen tool once; add one of the 
   A small daemon (`k31_clockd`, a systemd service run as root) is put on every node once; each node's sudo must work without a
   password:
 
-      ~/kimi31/bin/k31-install.sh clockd install      # on every node (--nodes "ids ..." for some)
-      ~/kimi31/bin/k31-install.sh clockd status       # each node's state and clock
-      ~/kimi31/bin/k31-install.sh clockd remove       # remove it (the clock back up, the files to each node's ~/trash/<date>/)
+      ~/expertatlas/kimi31/bin/k31-install.sh clockd install      # on every node (--nodes "ids ..." for some)
+      ~/expertatlas/kimi31/bin/k31-install.sh clockd status       # each node's state and clock
+      ~/expertatlas/kimi31/bin/k31-install.sh clockd remove       # remove it (the clock back up, the files to each node's ~/trash/<date>/)
 
   The clock it goes back to is the node's `gpu-clock-cap.service` (`nvidia-smi -lgc low,high`) if there is one, else no lock
   (or give it, e.g. `--up 300,2200`). The daemon takes requests from the head only. If the GPU is used while the clock is down
@@ -876,14 +924,14 @@ Example (always call one of the tools / call a chosen tool once; add one of the 
   grey when no node has it or it is off. A node with a problem gets a "!" before its name; its row's tooltip says why. "Older"
   means the node's `k31_clockd.py` differs from this Version's: an upgrade does not replace the daemon, so run
   `clockd install` again.
-- **Remove a part** (not in the panel; stop the engine first): `~/kimi31/bin/k31-weights remove <part> --confirm <part>`.
+- **Remove a part** (not in the panel; stop the engine first): `~/expertatlas/kimi31/bin/k31-weights remove <part> --confirm <part>`.
   A part used in the current launch settings cannot be removed. Removed parts are only moved to `~/trash/<date>/` on each node, so delete that to free space.
 
 ## 12. Troubleshooting
 
 | Problem | Where to look / what to do |
 |---|---|
-| `Check` or `Start` reports base weights missing in `head`'s `source/` | Slices are not yet placed on the selected nodes and `~/kimi31/source/` on `head` lacks the base files. Place the required folders/maps as in §6 (or the `Guide` tab) and run again |
+| `Check` or `Start` reports base weights missing in `head`'s `source/` | Slices are not yet placed on the selected nodes and `~/expertatlas/kimi31/source/` on `head` lacks the base files. Place the required folders/maps as in §6 (or the `Guide` tab) and run again |
 | The launch screen says "rank r is …" (ランク r は …) or "the cable differs from topology.yaml" (ケーブルが topology.yaml と違う) | The nodes or cables differ from when the parts were made. Put them back, or make the parts again |
 | ① shows "Does not match the list" | The copy is incomplete, or the Hugging Face revision is different (§6) |
 | `ERROR no source for ne` from `k31-weights plan` or `make` | The EXL3 5bit source (`source/ne-exl3-v3/`) is not registered yet (§6). Download and place it, or make the parts without ne5 and head6 |
@@ -892,47 +940,47 @@ Example (always call one of the tools / call a chosen tool once; add one of the 
 | Everything stopped midway | The free memory (MemAvailable) on some node fell below the "Min free memory" setting (止める空きメモリ; default 2 GB). Lower the KV or the number of concurrent inferences |
 | A Pendant node broke | Put in a replacement node with the same wiring (connected to the same TP node), fix the topology, and make the expert part again |
 | Inference seems stuck | Save the state with "Dump" on [ NODE ], and give it to the maker |
-| The panel does not open | Check with `~/kimi31/bin/k31-install.sh status`. Restart it with `~/kimi31/bin/k31-install.sh launcher restart`. The log is `/run/k31/launcher.log` |
+| The panel does not open | Check with `~/expertatlas/kimi31/bin/k31-install.sh status`. Restart it with `~/expertatlas/kimi31/bin/k31-install.sh launcher restart`. The log is `/run/k31/launcher.log` |
 
 **Logs**: by default, logs are kept in memory (`/run/k31/<start time>/` on each node; lost at OS reboot). The "Logs" (ログ) setting can put them on disk as well.
 
-    ~/kimi31/bin/k31ctl logs <node id>                  # list of the logs of that node's latest start
-    ~/kimi31/bin/k31ctl logs <node id> engine           # the engine / pexd / front / launcher log
+    ~/expertatlas/kimi31/bin/k31ctl logs <node id>                  # list of the logs of that node's latest start
+    ~/expertatlas/kimi31/bin/k31ctl logs <node id> engine           # the engine / pexd / front / launcher log
 
 ## 13. Command list (on the head)
 
 | Command | What it does |
 |---|---|
-| `~/kimi31/bin/k31-install.sh status` | Version, launcher and registry state |
-| `~/kimi31/bin/k31-install.sh topology-check` | Check the topology against the actual nodes |
-| `~/kimi31/bin/k31-install.sh push <Version> [--nodes "ids …"]` | Distribute a Version to every node (or specified nodes) and verify it |
-| `~/kimi31/bin/k31-install.sh upgrade <Version> [--restart] [--nodes "ids …"]` | Switch to a Version |
-| `~/kimi31/bin/k31-install.sh rollback [--restart]` | Go back to the previous Version |
-| `~/kimi31/bin/k31-install.sh launcher restart [<Version>]` | Restart the launcher |
-| `~/kimi31/bin/k31-install.sh clockd install\|status\|remove` | Put on, look at or remove the idle GPU clock's daemon on every node (§11) |
-| `~/kimi31/bin/k31-weights status` | List of source weights, parts and jobs |
-| `~/kimi31/bin/k31-weights plan base,ne5,head6,dspark,experts --map standard-map` | Placement estimate (same as the screen) |
-| `~/kimi31/bin/k31-weights make base,ne5,head6,dspark,experts --map standard-map` | Make parts (same as the screen) |
-| `~/kimi31/bin/k31-weights make base,ne5,head6,dspark,experts --map pendant4-map --format exl3-3+mxfp4` | Make the parts for 3/4-bit mixing on 12 nodes (the EXL3 3bit and MXFP4 expert parts; makes the combination if it is not in the records) |
-| `~/kimi31/bin/k31-weights combo list` | List of the expert combinations |
-| `~/kimi31/bin/k31-weights place build <placement>`, `place check <placement>` | Make / check the placement's files on each node (also done automatically at start) |
-| `~/kimi31/bin/k31-weights verify <part> [--quick]` | Re-read the files on each node and check their sha256 (--quick checks only names and sizes) |
-| `~/kimi31/bin/k31-weights remove <part> --confirm <part>` | Move a part to the trash on each node |
-| `~/kimi31/bin/k31-launch status` | Engine state, Version, and selected node & weight settings (same as `[ LAUNCH ]` and `[ NODE ]`) |
-| `~/kimi31/bin/k31-launch dist-check` (alias `precheck`) | Run standalone the exact pre-launch check performed on `Start` (config, 128 GB RAM estimate, per-node link/GPU/RAM, and container/weight placement) |
-| `~/kimi31/bin/k31-launch parts` | Parts (verified or not) and saved weight sets |
-| `~/kimi31/bin/k31-launch choose --pendants <pen4\|all\|none\|id,…> --format <exl3-3+mxfp4\|exl3-3\|mxfp4\|exl3-3+arq\|exl3-2+arq> [--non-expert bf16\|exl3-5] [--head bf16\|exl3-6] [--dspark 1\|0] [--spec-tree auto\|config\|on\|off] [--kv-size N] [--lanes 1..8] [--live-mix 1\|0]` | Select nodes to use and weight format (same as `[ LAUNCH ]`) |
-| `~/kimi31/bin/k31-launch choose --experts <part\|only>` / `--combo <combination> [--placement <placement>\|none] [--mix <table>]` | Directly select a specific part, combination, placement, or allocation (`--set <name>` applies a saved set) |
-| `~/kimi31/bin/k31-launch choose --usage <usage data\|none>` | Choose the usage data read at start (default `none`; `--learn` also accepted) |
-| `~/kimi31/bin/k31-launch save <name>` | Save the current choice as a weight set (same as "Save as") |
-| `~/kimi31/bin/k31-launch get [key …]`, `set key=value …` | View or change settings (the same checks as the Engine settings screen. Example: `set DCP=2`) |
-| `~/kimi31/bin/k31-launch start [--check]` | Start, follow the stages, and wait until "Running" (no two-press step. `--check` runs the health check right after. If you stop watching with Ctrl-C, the start continues) |
-| `~/kimi31/bin/k31-launch stop`, `restart [--check]` | Stop, restart |
-| `~/kimi31/bin/k31-launch check` | Health check (one short inference) |
-| `~/kimi31/bin/k31ctl check` | Pre-start check (every node and the parts) |
-| `~/kimi31/bin/k31ctl nodes` | State of the containers on each node |
-| `~/kimi31/bin/k31ctl down` | Stop the engine (same as "Stop" in the panel) |
-| `~/kimi31/bin/k31ctl logs <node id> [engine\|pexd\|front\|launcher]` | Logs |
+| `~/expertatlas/kimi31/bin/k31-install.sh status` | Version, launcher and registry state |
+| `~/expertatlas/kimi31/bin/k31-install.sh topology-check` | Check the topology against the actual nodes |
+| `~/expertatlas/kimi31/bin/k31-install.sh push <Version> [--nodes "ids …"]` | Distribute a Version to every node (or specified nodes) and verify it |
+| `~/expertatlas/kimi31/bin/k31-install.sh upgrade <Version> [--restart] [--nodes "ids …"]` | Switch to a Version |
+| `~/expertatlas/kimi31/bin/k31-install.sh rollback [--restart]` | Go back to the previous Version |
+| `~/expertatlas/kimi31/bin/k31-install.sh launcher restart [<Version>]` | Restart the launcher |
+| `~/expertatlas/kimi31/bin/k31-install.sh clockd install\|status\|remove` | Put on, look at or remove the idle GPU clock's daemon on every node (§11) |
+| `~/expertatlas/kimi31/bin/k31-weights status` | List of source weights, parts and jobs |
+| `~/expertatlas/kimi31/bin/k31-weights plan base,ne5,head6,dspark,experts --map standard-map` | Placement estimate (same as the screen) |
+| `~/expertatlas/kimi31/bin/k31-weights make base,ne5,head6,dspark,experts --map standard-map` | Make parts (same as the screen) |
+| `~/expertatlas/kimi31/bin/k31-weights make base,ne5,head6,dspark,experts --map pendant4-map --format exl3-3+mxfp4` | Make the parts for 3/4-bit mixing on 12 nodes (the EXL3 3bit and MXFP4 expert parts; makes the combination if it is not in the records) |
+| `~/expertatlas/kimi31/bin/k31-weights combo list` | List of the expert combinations |
+| `~/expertatlas/kimi31/bin/k31-weights place build <placement>`, `place check <placement>` | Make / check the placement's files on each node (also done automatically at start) |
+| `~/expertatlas/kimi31/bin/k31-weights verify <part> [--quick]` | Re-read the files on each node and check their sha256 (--quick checks only names and sizes) |
+| `~/expertatlas/kimi31/bin/k31-weights remove <part> --confirm <part>` | Move a part to the trash on each node |
+| `~/expertatlas/kimi31/bin/k31-launch status` | Engine state, Version, and selected node & weight settings (same as `[ LAUNCH ]` and `[ NODE ]`) |
+| `~/expertatlas/kimi31/bin/k31-launch dist-check` (alias `precheck`) | Run standalone the exact pre-launch check performed on `Start` (config, 128 GB RAM estimate, per-node link/GPU/RAM, and container/weight placement) |
+| `~/expertatlas/kimi31/bin/k31-launch parts` | Parts (verified or not) and saved weight sets |
+| `~/expertatlas/kimi31/bin/k31-launch choose --pendants <pen4\|all\|none\|id,…> --format <exl3-3+mxfp4\|exl3-3\|mxfp4\|exl3-3+arq\|exl3-2+arq> [--non-expert bf16\|exl3-5] [--head bf16\|exl3-6] [--dspark 1\|0] [--spec-tree auto\|config\|on\|off] [--kv-size N] [--lanes 1..8] [--live-mix 1\|0]` | Select nodes to use and weight format (same as `[ LAUNCH ]`) |
+| `~/expertatlas/kimi31/bin/k31-launch choose --experts <part\|only>` / `--combo <combination> [--placement <placement>\|none] [--mix <table>]` | Directly select a specific part, combination, placement, or allocation (`--set <name>` applies a saved set) |
+| `~/expertatlas/kimi31/bin/k31-launch choose --usage <usage data\|none>` | Choose the usage data read at start (default `none`; `--learn` also accepted) |
+| `~/expertatlas/kimi31/bin/k31-launch save <name>` | Save the current choice as a weight set (same as "Save as") |
+| `~/expertatlas/kimi31/bin/k31-launch get [key …]`, `set key=value …` | View or change settings (the same checks as the Engine settings screen. Example: `set DCP=2`) |
+| `~/expertatlas/kimi31/bin/k31-launch start [--check]` | Start, follow the stages, and wait until "Running" (no two-press step. `--check` runs the health check right after. If you stop watching with Ctrl-C, the start continues) |
+| `~/expertatlas/kimi31/bin/k31-launch stop`, `restart [--check]` | Stop, restart |
+| `~/expertatlas/kimi31/bin/k31-launch check` | Health check (one short inference) |
+| `~/expertatlas/kimi31/bin/k31ctl check` | Pre-start check (every node and the parts) |
+| `~/expertatlas/kimi31/bin/k31ctl nodes` | State of the containers on each node |
+| `~/expertatlas/kimi31/bin/k31ctl down` | Stop the engine (same as "Stop" in the panel) |
+| `~/expertatlas/kimi31/bin/k31ctl logs <node id> [engine\|pexd\|front\|launcher]` | Logs |
 
 - `k31-weights make` takes about 20 minutes and does not return until it is done. Run it in tmux or with `nohup` so that it does not stop if ssh disconnects.
   You can see the progress with `k31-weights status` (the `job` line) in another terminal. When you make parts from the panel, you do not need to worry about this.

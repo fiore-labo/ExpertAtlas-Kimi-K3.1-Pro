@@ -7,14 +7,44 @@ DGX Spark (GB10, 128 GB of unified memory each): **16 nodes** with the experts a
 Pendants, **8 TP nodes alone (Slice-8)**, or **4 TP nodes alone (`TP4` 100 % VRAM-resident `1/2/3/4-bit` with live
 high-precision `2-Pass Self-SpecTree Decode`)**, with native C++/CUDA multimodal **Vision (`MoonViT` BF16)**. On 12
 nodes, **3/4-bit mixing** (`EXL3-3 + MXFP4 21 %`) reaches **`97.54 %` Assistant Top-1 (`0.00712` KLD vs `8× B300` FP32
-teacher logits)** at **`~929 tok/s` prefill** and **`~35.1–37.5 tok/s` decode** (`1.31M` KV). Package **R4 · 20261216-d5ed943f**.
+teacher logits)** at **`~929 tok/s` prefill** and **`~35.1–37.5 tok/s` decode** (`1.31M` KV). Package **R4 · 20261221-e01bee34**.
 
-The package holds what Fiore-lab wrote (`k31-20261216-d5ed943f.files.tar.zst`): the engine, the Pendant daemon, the
+The package holds what Fiore-lab wrote (`k31-20261221-e01bee34.files.tar.zst`): the engine, the Pendant daemon, the
 OpenAI-compatible API (the front), the panel (Expert Atlas), the launcher, the start script and the weights tool. Its
 only third-party parts are the panel's font and llguidance (MIT, `bin/libllguidance.so`, the grammar engine of the
-structured output, which is off by default; see License). The install assembles the image `k31:20261216-d5ed943f` on your head
+structured output, which is off by default; see License). The install assembles the image `k31:20261221-e01bee34` on your head
 over the runtime k31-runtime:r4, which it builds there from its publishers' own sources: NVIDIA's CUDA base image and CUDA
 repository, Ubuntu and PyPI. The weights are not in the package either: they come from Hugging Face.
+
+## Who this is for
+
+This engine is for people to whom running Kimi K3.1-Pro on a DGX Spark cluster matters in itself. That is a narrow
+audience.
+
+It fits you if:
+
+- your data cannot leave your site, and you need a model of this size on your own machines;
+- a data-center GPU server is out of reach, but 4 to 16 DGX Sparks are not;
+- you are one person or a small team working with long contexts (up to `1.31M` tokens of KV on 8 nodes or more);
+- you care about quantization and distributed inference, and about how they were measured
+  ([benchmarks/BENCHMARKS_en.md](benchmarks/BENCHMARKS_en.md)).
+
+It does not fit you if:
+
+- an API is enough;
+- you want to serve many people at once: at most 8 requests run concurrently;
+- you want to run on other GPUs: the engine is for GB10 (DGX Spark) only.
+
+Before you install, know that:
+
+- **Long inputs take time.** A 128K-token input takes a little over 2 minutes to the first token on 8 to 12 nodes, and
+  about 4.5 to 5.5 minutes on 4 (measured: benchmarks/BENCHMARKS_ja.md, section 7.1). A follow-up turn reuses the KV,
+  so it is short.
+- **Memory headroom is small.** A running node has about 3 to 5 GB free, and the engine stops when any node falls
+  under 2 GB (the default). Run nothing else heavy on the engine's nodes.
+- **One node down stops the whole engine.** Every node holds its share of the one model.
+- **The output is not identical to the original model's.** Setups of 12 nodes or fewer quantize the experts. How close
+  they come is in the Setups table and in benchmarks/.
 
 ## What is new in R4 (since 20261213-de1ff60c [R3])
 
@@ -39,8 +69,8 @@ repository, Ubuntu and PyPI. The weights are not in the package either: they com
     2–8 Pendant checkboxes) → **2) Select Weights** (`EXL3 3-bit + MXFP4`, `EXL3 3-bit`, `MXFP4`, `EXL3 3-bit + ARQ`,
     `EXL3 2-bit + ARQ (Slice-8)`, `non-expert`, `head`, `DSpark`, `SpecTree`, `KV size`, `Concurrent inference`) →
     **3) `Check` / `Start`** flow.
-  - The separate manual weight-cutting tab has been removed: place un-sliced base weights under `~/kimi31/source/` on
-    `head` only and press `Start`. Any missing engine container image (`k31:20261216-d5ed943f`) is pushed automatically, and any
+  - The separate manual weight-cutting tab has been removed: place un-sliced base weights under `~/expertatlas/kimi31/source/` on
+    `head` only and press `Start`. Any missing engine container image (`k31:20261221-e01bee34`) is pushed automatically, and any
     missing weight slices are cut, verified, and distributed over 200GbE RoCE. Subsequent starts open each node's local
     files read-only with **zero network transfers and zero disk writes** (even if `source/` on `head` is deleted afterwards).
 - **Standalone pre-launch `Check` button (`k31-launch dist-check`)**:
@@ -55,7 +85,7 @@ repository, Ubuntu and PyPI. The weights are not in the package either: they com
     acceptance length (also switchable live on `[ NODE ]` or via `POST /v1/schedule`).
 - **8-node TP8 standalone (`Slice-8`), built-in `Guide` tab, and `Usage data` (default `None`)**:
   - Supports running on **8 TP nodes without Pendants** via 4K-aligned CRC64 + SHA-256 verified **Slice-8** records
-    (`~/kimi31/s8_cache/`).
+    (`~/expertatlas/kimi31/s8_cache/`).
   - Added a built-in **`Guide`** (`使い方`) tab in the panel header with directory trees, disk requirements, Hugging Face
     download commands, and API/CLI examples. Renamed "Learning data" to **`Usage data`** (`使用頻度データ`) and changed its
     startup default to `None` (since live swapping adapts dynamically without pre-loaded usage history).
@@ -78,7 +108,7 @@ repository, Ubuntu and PyPI. The weights are not in the package either: they com
   sustained decode).
 - **Idle GPU clock power saving (`k31_clockd`, `IDLE_CLOCK=1`)**: after 30 seconds with no request or swap, the front drops
   every node's GPU clock to 300 MHz and raises it automatically before the next request (install once via
-  `~/kimi31/bin/k31-install.sh clockd install`; `[ NODE ]` shows `Clock control ● running/all` and a moon icon while resting).
+  `~/expertatlas/kimi31/bin/k31-install.sh clockd install`; `[ NODE ]` shows `Clock control ● running/all` and a moon icon while resting).
 - **Expert Atlas panel upgrades**:
   - **Live concentric-ring swap animation & clean 4/3-bit partitioning**: promoted 4-bit experts fly counter-clockwise
     toward 9 o'clock and demoted 3-bit experts fly clockwise along each layer's ring, keeping 4-bit and 3-bit arcs cleanly
@@ -122,7 +152,10 @@ repository, Ubuntu and PyPI. The weights are not in the package either: they com
 | Experts | MXFP4, as released | 21 % (17,192) in MXFP4, rest EXL3 3-bit (live swap) | EXL3 3-bit (+ MXFP4 mix) or EXL3 2-bit + 3/4-bit ARQ | 100 % VRAM `EXL3 1/2-bit + 3/4-bit ARQ` (+ live `2-Pass Decode`), or NVMe `2/3/4-bit` |
 | Expert map | `standard-map.bin` | `pendant4-map.bin` (Pendants on TP ranks 2, 5, 6, 7) | none (TP 8-way Slice-8) | none (Dual-Half Slice-8) |
 | Method A Assistant KLD / Top-1 (vs `8× B300` FP32) | ~floor | **`0.00712` / `97.54 %`** | **`0.01500` / `95.77 %`** (`2/3/4-bit ARQ`) | **`0.02609` / `94.83 %`** (2-Pass) · `0.01666` / `95.23 %` (NVMe `2/3/4b`) |
+| Method A, all `512` cuts, counted as on the `E8-1.15bpw` card (Assistant KLD / Top-1, prefill path) | not measured | **`0.01501` / `96.78 %`** | **`0.03145` / `94.43 %`** | `0.06596` / `91.08 %` |
 | Prefill / Decode speed (`EXL3 5-bit` NE, `SpecTree`) | ~930+ / ~27+ tok/s | **`~929` / `35.1–37.5 tok/s`** (`1.31M` KV) | **`901–934` / `32.3–33.7 tok/s`** (up to `1.31M` KV) | **`465–568` / `24–61 tok/s`** (1-Pass) or **`13.5–17.7 tok/s`** (2-Pass) |
+
+The two Method A rows use different conditions. The upper row is a subset of `11` cuts, counted without the header tokens of a reply; the lower row is all `512` cuts counted as on the `E8-1.15bpw` card (Assistant KLD `0.07391` / Top-1 `90.54 %`). Use the lower row when comparing with the card (details in §7 of [benchmarks/BENCHMARKS_en.md](benchmarks/BENCHMARKS_en.md)).
 
 All setups run from the same image: you simply pick the nodes and weight format on `[ LAUNCH ]`, so one fleet can switch
 freely on the panel. The non-experts run in BF16 (as released) or EXL3 5-bit (decode about 20 % faster, more room for KV).
@@ -148,17 +181,17 @@ sustained decode 25–27 tok/s, a step 59.7 ms (1 row) to 121.65 ms (8 rows).
 
 ## Getting started
 
-    v=20261216-d5ed943f; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
+    v=20261221-e01bee34; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
     mkdir k31-$v && cd k31-$v && curl -fLO $u/SHA256SUMS
     awk '{print $2}' SHA256SUMS | while read -r f; do curl -fLO "$u/$f"; done
     sha256sum -c SHA256SUMS                                    # every file OK
     cp topology.example.yaml my-topology.yaml                  # write your fleet: nodes, addresses, devices
     bash k31-bootstrap.sh k31-$v.files.tar.zst --topology my-topology.yaml   # assembles the image here, then installs
-    ~/kimi31/bin/k31-install.sh topology-check                 # TOPOLOGY OK
+    ~/expertatlas/kimi31/bin/k31-install.sh topology-check                 # TOPOLOGY OK
 
 Then, on the head:
 
-1. **Place base weights** under `~/kimi31/source/` on `head` only (from Hugging Face; maps from this package; see the panel's `Guide` tab for exact paths and commands).
+1. **Place base weights** under `~/expertatlas/kimi31/source/` on `head` or designated storage nodes (`~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp4|tp8|tp8-pen4|tp8-pen8 --source-nodes "<node_id,...>"` downloads and SHA256-verifies them from Hugging Face automatically; maps come from this package; see the panel's `Guide` tab for exact paths and commands).
 2. **Select nodes & weights, then Start**: on the panel (`http://<head>:8141/panel?lang=en`), pick **Nodes** (`8n` / `12n` / `16n`, etc.) and **Weight format** on `[ LAUNCH ]`, optionally press **`Check`** to run the pre-flight check standalone, and press **`Start`** (or via CLI: `k31-launch choose --pendants pen4 --format exl3-3+mxfp4 --non-expert exl3-5`, `k31-launch dist-check`, `k31-launch start --check`). The first start cuts & distributes slices automatically (~20 min); subsequent starts boot directly (~3.5 min) with zero transfers (if `head` disk space is tight, `k31-weights make` can still cut one source at a time).
 3. **Use the API / `[ CHAT ]`**: OpenAI-compatible at `http://<head>:8131/v1` (model `kimi-k3.1-pro`) or `[ CHAT ]` on the panel.
 
@@ -172,18 +205,23 @@ Each step, the screens and the commands are in the guide.
 | The format of the weight parts: how the original files are cut into parts, the formats of the maps, tables and placements, what the engine checks (for cutting or checking by hand, or with an AI, without the tool) | [K31_WEIGHTS_FORMAT_ja.md](K31_WEIGHTS_FORMAT_ja.md) | [K31_WEIGHTS_FORMAT_en.md](K31_WEIGHTS_FORMAT_en.md) | [K31_WEIGHTS_FORMAT_zh-CN.md](K31_WEIGHTS_FORMAT_zh-CN.md) |
 | Accuracy (`8× NVIDIA B300` FP32 teacher-logits Method A across 11 domains) & throughput benchmarks across 12 / 8 / 4 nodes and Vision | [benchmarks/BENCHMARKS_ja.md](benchmarks/BENCHMARKS_ja.md) | [benchmarks/BENCHMARKS_en.md](benchmarks/BENCHMARKS_en.md) | [benchmarks/BENCHMARKS_zh-CN.md](benchmarks/BENCHMARKS_zh-CN.md) |
 
-The Japanese documents are the originals; the English and Chinese ones are their translations. The sources of the weights tool,
-the launcher and the front (Python and shell) are in the release's `k31-<Version>.files.tar.zst`, under `k31/tools/` (the
-engine and the Pendant daemon are binaries only).
+The Japanese documents are the originals; the English and Chinese ones are their translations. The full C++/CUDA sources of
+the engine (`k31`) and Pendant daemon (`pexd`) (`include/`, `kernels/`, `host/`, `tests/pex/`, `Makefile`), together with the
+Python and shell sources of the weights tool, launcher and front (`tools/`), are published in this repository (release archives
+`k31-<Version>.files.tar.zst` bundle prebuilt `k31/bin/` and `k31/tools/`).
 
 ## The weights
 
-| What | Hugging Face |
-|---|---|
-| The model | [moonshotai/Kimi-K3.1-Pro](https://huggingface.co/moonshotai/Kimi-K3.1-Pro), revision `d9e99b0792a5e93b78ea9bea62a68167e36ddd9e` |
-| DSpark (the draft model) | [Inferact/Kimi-K3.1-Pro-DSpark](https://huggingface.co/Inferact/Kimi-K3.1-Pro-DSpark), revision `e4e6e6261e9f8b6d5f249f9627eb6b109d762d5f` |
-| Non-experts in EXL3 5-bit (optional) | [fiore-lab/Kimi-K3.1-Pro-non-expert-EXL3-5bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-non-expert-EXL3-5bit) |
-| Experts in EXL3 3-bit (12 nodes) | [fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit) |
+| What | Path under `source/` | Used by | Hugging Face |
+|---|---|---|---|
+| The original model (BF16 NE + MXFP4 experts + Vision) | `original/Kimi-K3.1-Pro/` | All configurations (required) | [moonshotai/Kimi-K3.1-Pro](https://huggingface.co/moonshotai/Kimi-K3.1-Pro), revision `d9e99b0792a5e93b78ea9bea62a68167e36ddd9e` |
+| DSpark (the draft model) | `dspark/Kimi-K3.1-Pro-DSpark/` | All configurations (recommended) | [Inferact/Kimi-K3.1-Pro-DSpark](https://huggingface.co/Inferact/Kimi-K3.1-Pro-DSpark), revision `e4e6e6261e9f8b6d5f249f9627eb6b109d762d5f` |
+| Non-experts EXL3 5-bit + head EXL3 6-bit | `ne-exl3-v3/` | All configurations (recommended) | [fiore-lab/Kimi-K3.1-Pro-non-expert-EXL3-5bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-non-expert-EXL3-5bit) |
+| Experts in EXL3 3-bit | `exl3-3-v3/` | 12 nodes (`TP8 + Pen4`) | [fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit) |
+| Experts in EXL3 2-bit | `exl3-2-v3/` | 8 nodes (`TP8`), 4 nodes (`TP4`) | [fiore-lab/Kimi-K3.1-Pro-experts-EXL3-2bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-2bit) |
+| Experts in EXL3 1-bit | `exl3-1-v3/` | 4 nodes (`TP4`) | [fiore-lab/Kimi-K3.1-Pro-experts-EXL3-1bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-1bit) |
+| Experts ARQ R1 residuals (3-bit) | `arq-k2r1/` | 8 nodes (`TP8`), 4 nodes (`TP4`) | [fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R1-3bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R1-3bit) |
+| Experts ARQ R2 residuals (4-bit) | `arq-k2r2/` | 8 nodes (`TP8`), 4 nodes (`TP4`) | [fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R2-4bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R2-4bit) |
 
 ## Security
 

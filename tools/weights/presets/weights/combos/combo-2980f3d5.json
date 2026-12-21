@@ -1,0 +1,17 @@
+{
+ "schema": 1,
+ "id": "combo-2980f3d5",
+ "kind": "combo",
+ "label": "EXL3-3/4 · Pendant 4",
+ "base": "experts-exl3-3-957a2cfd",
+ "mx": "experts-mxfp4-957a2cfd",
+ "aid": "957a2cfd",
+ "map_src": "pendant4-map",
+ "n_pex": 4,
+ "first": "mix-17192-5c2a2313",
+ "first_how": {
+  "set": "mix-17192-5c2a2313",
+  "unix": 1796308345
+ },
+ "made_unix": 1796307164
+}

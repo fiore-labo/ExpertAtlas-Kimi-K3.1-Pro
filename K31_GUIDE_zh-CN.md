@@ -39,7 +39,7 @@
 
 **运行起来的流程非常简洁。**
 
-1. 把未切分的基础源权重**只放到 `head` 的 `~/kimi31/source/`** 下（§6；面板顶部的 `Guide` 页面也有目录结构与下载命令示例）。
+1. 把未切分的基础源权重**只放到 `head` 的 `~/expertatlas/kimi31/source/`** 下（§6；面板顶部的 `Guide` 页面也有目录结构与下载命令示例）。
 2. 在面板的 `[ LAUNCH ]`（或用 `k31-launch`）中先选 **① 使用的节点**、再选 **② 权重格式**，可点击 **`Check`** 单独执行启动前检查，随后点击 **`Start`** 启动（§9）。
 3. **仅在首次启动时**，会自动向缺失镜像的节点推送引擎容器，并从 `source/` 自动切分、通过 200GbE RoCE 分发并校验各节点的权重（约 20 分钟；若 `head` 空间不足，可按 §8 用 CLI 每次放 1 种源权重依次切分）。**第 2 次及之后启动**时，各节点直接以只读方式打开本地文件，零网络重传、零磁盘写入，约 3.5 分钟就绪。
 
@@ -126,9 +126,9 @@ non-expert 的 EXL3 5bit（作者（Fiore-lab）为本软件包量化的权重�
 
 bootstrap 只检查这些项目，不会替你修复。如有不满足的项目，它会输出该节点的名称和 `NG:` 后的原因，然后停止。
 
-1. **在所有节点上创建根目录（root）**。所有节点使用相同的绝对路径（默认是 `/home/<user>/kimi31`）。
+1. **在所有节点上创建根目录（root）**。所有节点使用相同的绝对路径（默认是 `/home/<user>/expertatlas/kimi31`）。
 
-       mkdir -p ~/kimi31          # 在全部 16 台上执行
+       mkdir -p ~/expertatlas/kimi31          # 在全部 16 台上执行
 
 2. **让 docker 无需 sudo**：执行 `sudo usermod -aG docker <user>` 后，重新登录。
 3. **免密码 sudo**：`sudo -n true` 必须能成功（例如在 `/etc/sudoers.d/` 中写入 `<user> ALL=(ALL) NOPASSWD: ALL`）。
@@ -154,7 +154,7 @@ bootstrap 只检查这些项目，不会替你修复。如有不满足的项目�
 ```yaml
 schema: 1                         # 必须为 1
 user: k31                         # 所有节点的用户名
-host_root: /home/k31/kimi31       # 根目录。不要用 ~，写绝对路径（与 bootstrap 的 --root 相同）
+host_root: /home/k31/expertatlas/kimi31       # 根目录。不要用 ~，写绝对路径（与 bootstrap 的 --root 相同）
 tz: UTC                           # 日志时间所用的时区（IANA 名称。见下文）
 head: 0                           # head 节点的 id（TP 中的 1 台，即 rank 0）
 nccl: {hca: rocep1s0f1, socket_ifname: enp1s0f1np1}      # TP 之间的 RDMA 设备和网络接口的名称
@@ -190,15 +190,43 @@ nodes:                            # 全部 16 台
 - 如果示例中有 `roles.pendant_links`，那是旧格式的遗留，现在不再使用（可以删除）。
   使用哪些 Pendant，由启动时选择的 expert 部件决定（§9）。
 
+### 4.1 无交换机 4 台 DGX Spark 直连环网（`TOPOLOGY=auto` / `ring4`）
+
+4 台配置（`TP4` 单体 Slice-8）同样支持**不使用 200GbE 交换机**、以 4 根 200 Gb/s 线缆将 4 台 NVIDIA DGX Spark 直连成环运行（引擎、权重、高精度双遍解码、原生视觉与控制面板完全一致；RoCE 解码集合通信与 Prefill all-to-all 自动通过两侧相邻节点以双条带两跳中继对向节点的数据）。
+
+1. **交叉布线与每半边独立 `/24` 网段**：
+   - 将每台节点的**端口 0（`enp1s0f0np0` / `enP2p1s0f0np0`）连接到下一台节点的端口 1（`enp1s0f1np1` / `enP2p1s0f1np1`）**（不可 0 对 0 或 1 对 1，否则 NCCL 子网感知路由无法匹配设备）。
+   - 每根线缆的每个 PCIe 半边分配独立的 `/24` 网段（4 根线 × 2 半边 = 8 个 `/24`，MTU 9000），并在全部 4 台节点安装 `lldpd`（`sudo apt install lldpd`）。SSH 与 TCP 握手通过管理网（`addr`）进行，对向节点之间无需直连线缆。
+2. **环网 `topology.yaml`**：
+   - 设置 `topology: auto`（或 `ring4`）并将各节点设为 `tp: true`（可省略 `nccl` 与 `pendant_link`）。在 `auto` 模式下，每次 `check`、`topology-check` 与启动都会通过 LLDP 与 `/24` 自动校验环网布线，并在保持 `head` 为 rank 0 的前提下按物理环顺序自动排列节点（可通过 `~/expertatlas/kimi31/bin/k31ctl.sh topology` 查看判定结果）。
+
+```yaml
+schema: 1
+user: k31
+host_root: /home/k31/expertatlas/kimi31
+tz: UTC
+head: 0
+topology: auto
+roles: {tp_nodes: "0 1 2 3"}
+nodes:
+  - {id: 0, name: node-0, addr: 10.0.0.10, tp: true}
+  - {id: 1, name: node-1, addr: 10.0.0.11, tp: true}
+  - {id: 2, name: node-2, addr: 10.0.0.12, tp: true}
+  - {id: 3, name: node-3, addr: 10.0.0.13, tp: true}
+```
+
+3. **带 Arm 获取栅栏（Acquire Fence）的 NCCL（环网推荐）**：
+   - 在全部 4 台节点的 `~/fenced-nccl/libnccl.so.2.30.7` 放置合入 `NVIDIA/nccl#2393`（commit `05d026f4`，针对 `sm_121` 编译的 `v2.30.7-1`）的 `libnccl.so.2.30.7` 后，`k31ctl.sh` 会在 `ring4` 启动时自动挂载并预加载。
+
 ## 5. 安装（bootstrap）
 
 在 head 上，以 §3 中的用户身份（不加 sudo）运行。
 
     sha256sum -c SHA256SUMS                       # 应全部为 OK（缺少任何 1 个文件都会失败）
     bash k31-bootstrap.sh k31-<Version>.files.tar.zst --topology my-topology.yaml      # 更改了根目录时，加上 --root <root>
-    ~/kimi31/bin/k31-install.sh topology-check    # 把拓扑与实际节点进行核对
+    ~/expertatlas/kimi31/bin/k31-install.sh topology-check    # 把拓扑与实际节点进行核对
 
-如果把根目录从 `~/kimi31` 改到了其他位置，请把本指南中的 `~/kimi31` 全部换成该根目录（`<root>/bin/` 下的命令
+如果把根目录从 `~/expertatlas/kimi31` 改到了其他位置，请把本指南中的 `~/expertatlas/kimi31` 全部换成该根目录（`<root>/bin/` 下的命令
 作用于它自己所在的根目录）。
 
 bootstrap 做的事情：
@@ -241,7 +269,7 @@ bootstrap 做的事情：
 | `cable … NG:no-answer` | ping 不到线缆的另一端（检查布线、地址、`peer`） |
 | `NG:ssh`、`NG:no-answer` | 无法通过 ssh 登录该节点 |
 
-安装后如需修改拓扑，请直接修改 `~/kimi31/conf/topology.yaml`，然后重新运行 topology-check
+安装后如需修改拓扑，请直接修改 `~/expertatlas/kimi31/conf/topology.yaml`，然后重新运行 topology-check
 （如果给 bootstrap 传入另一个 my-topology.yaml，它会显示“is there and differs”并停止）。
 
 打开面板：在浏览器中打开 `http://<head management address>:8141/panel`。用顶部的切换按钮选择“Inference”（推理）、“Links”（连接）、“Weights”（权重）、
@@ -253,13 +281,17 @@ bootstrap 做的事情：
 
 **各配置所需的权重**
 
-| 权重 | 16 台（TP 8 + Pendant 8，expert 为 MXFP4） | 12 台 · 3/4 bit 混合（TP 8 + Pendant 4。推荐） | 12 台 · 仅 EXL3 3bit |
-|---|---|---|---|
-| 原模型（1.56 TB） | 需要（non-expert、输出层、路由器（router）、DSA、expert 全部从这里切分） | 需要（non-expert、输出层、路由器、DSA 以及 MXFP4 的 expert 从这里切分） | 需要（non-expert、输出层、路由器、DSA 从这里切分。不使用其中的 expert） |
-| DSpark（5 GB） | 需要（不使用 DSpark 运行时不需要） | 同左 | 同左 |
-| non-expert 的 EXL3 5bit（34 GB） | 可选（decode 约快 20 %。见下文“non-expert 用 BF16 还是 EXL3 5bit”） | 同左 | 同左 |
-| EXL3 3bit 的 expert（1.02 TB） | 不需要 | 需要（Hugging Face [`fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit`](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit)） | 需要（同左） |
-| 映射 | `standard-map.bin`（本软件包） | `pendant4-map.bin`（本软件包） | `pendant4-map.bin`（本软件包） |
+| 权重 | 16 台（TP 8 + Pendant 8，expert 为 MXFP4） | 12 台 · 3/4 bit 混合（TP 8 + Pendant 4。推荐） | 8 台 · TP8 单体（`exl3-2+arq`） | 4 台 · TP4 单体（`exl3-1+2+arq`） |
+|---|---|---|---|---|
+| 原模型（1.56 TB） | 需要（non-expert、输出层、路由器、DSA、Vision、expert 全部） | 需要（non-expert、输出层、路由器、DSA、Vision 及 MXFP4 的 expert） | 需要（non-expert、输出层、路由器、DSA、Vision 从这里切分） | 需要（同左） |
+| DSpark（5 GB） | 需要（不使用 DSpark 运行时不需要） | 同左 | 同左 | 同左 |
+| non-expert EXL3 5bit（34 GB） | 可选（decode 约快 20 %） | 推荐 | 必需（满足内存容量） | 必需（满足内存容量） |
+| EXL3 3bit expert（1.02 TB） | 不需要 | 需要（[`fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit`](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit)） | 不需要（仅单用 EXL3 3bit 时需要） | 不需要 |
+| EXL3 2bit expert（684 GB） | 不需要 | 不需要 | 需要（[`fiore-lab/Kimi-K3.1-Pro-experts-EXL3-2bit`](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-2bit)） | 需要（同左） |
+| EXL3 1bit expert（344 GB） | 不需要 | 不需要 | 不需要 | 需要（[`fiore-lab/Kimi-K3.1-Pro-experts-EXL3-1bit`](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-1bit)） |
+| ARQ R1 3bit 残差（341 GB） | 不需要 | 不需要 | 需要（[`fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R1-3bit`](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R1-3bit)） | 需要（同左） |
+| ARQ R2 4bit 残差（681 GB） | 不需要 | 不需要 | 需要（[`fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R2-4bit`](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R2-4bit)） | 需要（同左） |
+| 映射 | `standard-map.bin`（本软件包） | `pendant4-map.bin`（本软件包） | 不需要（Slice-8 等分） | 不需要（Dual-Half Slice-8） |
 
 - 即使是 12 台的配置，也需要完整的原模型。原模型的文件按层把 expert 和 non-expert 放在同 1 个文件中
   （96 个 safetensors 中的 92 个。1 个文件中含 expert 约 15.7 GB、non-expert 约 1.3 GB），无法只挑出 non-expert
@@ -282,12 +314,12 @@ bootstrap 做的事情：
 
     sudo apt install pipx && pipx install huggingface_hub && pipx ensurepath   # DGX OS 上不能直接使用 pip install。如果找不到 hf，请重新登录
     hf download moonshotai/Kimi-K3.1-Pro --revision d9e99b0792a5e93b78ea9bea62a68167e36ddd9e \
-      --local-dir ~/kimi31/source/original/Kimi-K3.1-Pro
+      --local-dir ~/expertatlas/kimi31/source/original/Kimi-K3.1-Pro
     hf download Inferact/Kimi-K3.1-Pro-DSpark --revision e4e6e6261e9f8b6d5f249f9627eb6b109d762d5f \
-      --local-dir ~/kimi31/source/dspark/Kimi-K3.1-Pro-DSpark
+      --local-dir ~/expertatlas/kimi31/source/dspark/Kimi-K3.1-Pro-DSpark
     # non-expert 的 EXL3 5bit（仅在使用时）：先下载到别处并校验，再把 ne-exl3-v3 移到根目录下
     hf download fiore-lab/Kimi-K3.1-Pro-non-expert-EXL3-5bit --local-dir ~/k31-ne5
-    (cd ~/k31-ne5 && sha256sum -c SHA256SUMS) && mv ~/k31-ne5/ne-exl3-v3 ~/kimi31/source/
+    (cd ~/k31-ne5 && sha256sum -c SHA256SUMS) && mv ~/k31-ne5/ne-exl3-v3 ~/expertatlas/kimi31/source/
 
 - 如果模型页面要求登录（`hf auth login`）或同意使用条款，请照做。
 - 在之前已装有其他 `hf` 的节点上，pipx 可能不会创建 `hf` 的链接（会显示“symlink missing or pointing to
@@ -303,17 +335,32 @@ bootstrap 做的事情：
 
 **放置映射**（在软件包所在的文件夹中执行。2 个都放也可以）：
 
-    mkdir -p ~/kimi31/source/maps && cp standard-map.bin pendant4-map.bin ~/kimi31/source/maps/
+    mkdir -p ~/expertatlas/kimi31/source/maps && cp standard-map.bin pendant4-map.bin ~/expertatlas/kimi31/source/maps/
 
 **12 台配置需要追加的内容**（3/4 bit 混合，或 expert 全部使用 EXL3 3bit，用 4 台 Pendant 运行）：
 
     # EXL3 3bit 的 expert（1.02 TB）：先下载到别处并校验，再把 exl3-3-v3 移到根目录下
     hf download fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit --local-dir ~/k31-x3
-    (cd ~/k31-x3 && sha256sum -c SHA256SUMS) && mv ~/k31-x3/exl3-3-v3 ~/kimi31/source/
+    (cd ~/k31-x3 && sha256sum -c SHA256SUMS) && mv ~/k31-x3/exl3-3-v3 ~/expertatlas/kimi31/source/
 
 - 放置位置为 `source/exl3-3-v3/`（1,472 个文件）。软件包内置了文件名和大小的列表，放好后就会被登记。
 - 映射使用 `pendant4-map.bin`（见上文“放置映射”）。
 - 如果 head 上无法与原模型同时放置，请按 §8“存储空间不足时”的顺序进行。
+
+**8 台（TP8 单体 `exl3-2+arq`）与 4 台（TP4 单体 `exl3-1+2+arq`）所需追加权重（或使用 `pull-weights` 自动下载）**：
+
+使用 `k31-install.sh pull-weights` 可无需在宿主机安装 `pipx`，直接将配置所需的全部权重下载到指定权重存储节点（`--source-nodes`，支持按文件夹分布到多台节点）的 `<root>/source/` 下并完成 SHA256 校验：
+
+    ~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp8 --source-nodes "0"   # 8 台 TP8（4 台 TP4 用 --profile tp4，12 台用 tp8-pen4）
+
+若手动使用 `hf download`，校验后移入 `<root>/source/`（各 1,472 个文件）：
+
+    # 8 台 TP8 与 4 台 TP4 共用：exl3-2-v3（684 GB）、arq-k2r1（341 GB）、arq-k2r2（681 GB）
+    hf download fiore-lab/Kimi-K3.1-Pro-experts-EXL3-2bit --local-dir ~/k31-x2 && (cd ~/k31-x2 && sha256sum -c SHA256SUMS) && mv ~/k31-x2/exl3-2-v3 ~/expertatlas/kimi31/source/
+    hf download fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R1-3bit --local-dir ~/k31-r1 && (cd ~/k31-r1 && sha256sum -c SHA256SUMS) && mv ~/k31-r1/arq-k2r1 ~/expertatlas/kimi31/source/
+    hf download fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R2-4bit --local-dir ~/k31-r2 && (cd ~/k31-r2 && sha256sum -c SHA256SUMS) && mv ~/k31-r2/arq-k2r2 ~/expertatlas/kimi31/source/
+    # 仅 4 台 TP4 追加：exl3-1-v3（344 GB）
+    hf download fiore-lab/Kimi-K3.1-Pro-experts-EXL3-1bit --local-dir ~/k31-x1 && (cd ~/k31-x1 && sha256sum -c SHA256SUMS) && mv ~/k31-x1/exl3-1-v3 ~/expertatlas/kimi31/source/
 
 如果从作者处收到了追加权重包（`k31-weights-extra-<date>/`），执行 `sha256sum -c SHA256SUMS` 之后，
 把其中的 `ne-exl3-v3/` 和 `maps/standard-map.bin` 放到相同路径，就不需要再从 Hugging Face 下载 EXL3 5bit。
@@ -341,7 +388,7 @@ bootstrap 做的事情：
 
 **确认方法**：软件包内置了这 4 项的文件名和大小列表。放到上述路径后，启动器会在后台比对并
 登记（即使不打开面板，放好后约 1 分钟即可）。结果可以在“Weights”页面的 ① Weights and map files（权重和映射文件）中查看，也可以用
-`~/kimi31/bin/k31-weights status` 查看（如果 1 项都还没有登记，status 不会输出任何内容）。
+`~/expertatlas/kimi31/bin/k31-weights status` 查看（如果 1 项都还没有登记，status 不会输出任何内容）。
 
 - 与列表一致的项不需重新读取，会立即变为“Registered”（已登记）。
 - 位于上述路径但不一致的项（复制尚未完成、revision 不同）会显示“Does not match the list”（与列表不符），不会被使用。请确认复制是否已完成，
@@ -468,7 +515,7 @@ bootstrap 做的事情：
 
 ## 8. 启动时自动切分权重与通过 CLI 预先切分
 
-从 R3 起，面板中不再需要单独打开手动“Weights”切分标签页。只要按 §6 把未切分的基础权重和映射放到 `head` 的 `~/kimi31/source/` 下，
+从 R3 起，面板中不再需要单独打开手动“Weights”切分标签页。只要按 §6 把未切分的基础权重和映射放到 `head` 的 `~/expertatlas/kimi31/source/` 下，
 **在 `[ LAUNCH ]` 点击 `Start` 时就会自动切分、分发并校验所选节点上尚未放置的部件（或 8 台 TP8 单体的 `s8_cache/`）**（16 台约发送
 1.6 TB、约 20 分钟，12 台 3/4 bit 混合约 2.7 TB；最初约 4 分钟 `head` 正在将约 114 GB 的 non-expert 切成 8 个 rank，进度保持 `0/8`，
 请耐心等待，随后按 `1/8`、`2/8`…推进）。
@@ -484,13 +531,13 @@ bootstrap 做的事情：
 因此，当 head 上无法同时放下所有源权重时（12 台配置约需 2.7 TB），可以用 CLI 每次放 1 种、按顺序切分。
 
 1. 放置原模型、DSpark（以及 EXL3 5bit）（§6），制作 expert 以外的部件：
-   `~/kimi31/bin/k31-weights make base,ne5,head6,dspark`（如果没有下载 EXL3 5bit，则为 `base,dspark`）。
+   `~/expertatlas/kimi31/bin/k31-weights make base,ne5,head6,dspark`（如果没有下载 EXL3 5bit，则为 `base,dspark`）。
    如果采用 3/4 bit 混合，此时也制作 MXFP4 的 expert 部件
-   （`~/kimi31/bin/k31-weights make experts --map pendant4-map --format mxfp4`）。
-2. 用 `~/kimi31/bin/k31-launch parts` 确认制作的部件已变为 `verified`。
-3. 删除原模型的文件夹 `~/kimi31/source/original/Kimi-K3.1-Pro/`。DSpark 和 EXL3 5bit 的源权重也可以删除。
+   （`~/expertatlas/kimi31/bin/k31-weights make experts --map pendant4-map --format mxfp4`）。
+2. 用 `~/expertatlas/kimi31/bin/k31-launch parts` 确认制作的部件已变为 `verified`。
+3. 删除原模型的文件夹 `~/expertatlas/kimi31/source/original/Kimi-K3.1-Pro/`。DSpark 和 EXL3 5bit 的源权重也可以删除。
 4. 把 EXL3 expert 的源权重和映射放到 `source/` 中，登记完成后（`k31-weights status`）制作 expert 部件：
-   `~/kimi31/bin/k31-weights make experts --map pendant4-map --format exl3-3`
+   `~/expertatlas/kimi31/bin/k31-weights make experts --map pendant4-map --format exl3-3`
 5. 制作完成后，EXL3 expert 的源权重也可以删除（更换映射重新切分时还会用到）。
    3/4 bit 混合的搭配在软件包的记录中，所以 2 个部件制作完成后即可直接使用（用 `k31-launch parts` 查看）。
 
@@ -508,6 +555,7 @@ bootstrap 做的事情：
   - **non-expert**：`BF16` 或 `EXL3 5bit`（推荐：decode 约快 20 %，默认 KV 扩大为 1,310,720 token）。**head**（输出层）：`BF16` 或 `EXL3 6bit`。**DSpark**：`On` / `Off`。
   - **SpecTree**：开启 DSpark 时的草稿树验证模式（`Auto`〔推荐、默认〕/ `By config` / `On` / `Off`；运行中也可在 `[ NODE ]` 实时切换）。
   - **KV size** 与 **Concurrent inference**：可直接选择共享 KV 池总容量（`Auto` 或指定 token 数）及并发通道数（`1..8`）。
+  - **提升名额**：可在启动前按配置指定提升到较高位宽并常驻的 expert 数量。输入框中已填入计算好的默认值，即引擎启动完成时可用内存（`MemAvailable`）约为 3 GB 的数量（`0` = 默认）。名额越多，以较高位宽常驻的 expert 越多，可用内存相应减少（任一节点的可用内存低于停止阈值（默认 2 GB）时全部停止）。设置项名称：4 台为 `PROMO_TP4_X2`（2bit）与 `PROMO_TP4_ARQ`（3/4bit），8 台单体为 `PROMO_TP8_ARQ`（3/4bit），12 台混合为 `PROMO_MIX_TP`（TP 侧的 4bit）与 `PROMO_MIX_PEN`（每台 Pendant 的 4bit）。
   - **▸ Advanced**（折叠高级项）：包含 **Set**（命名保存/调用预设）、**Placement**（12 台混合推荐 `place-p4-25`）、**Allocation**、**3/4-bit live swap**（默认 `On`）、**Usage data**（默认 `None`）。
 - **③ `Check` 按钮与 `Start` 按钮**：
   - **`Check`（`チェック`）**：**在不执行传输与启动的情况下，单独运行点击 `Start` 时执行的同一套启动前检查**。包含配置/端口/KV 规则、节点×权重组合与 **128 GB 内存容量估算**，以及对全部所选节点的并行 SSH 检查（约 0.2 秒：RoCE 线缆链路、GPU 响应及无外部进程占用、实时 `MemAvailable`、引擎容器镜像层/清单校验、已切分权重文件的逐文件大小校验），显示 `Check OK` / `Check NG (cannot start)` 以及可展开的各节点 **`Details`** 明细。
@@ -524,15 +572,15 @@ bootstrap 做的事情：
 只用 `head` 上的 `k31-launch` 命令即可完成节点选择、权重选择、单独预检与启动（含缺失权重的自动切分与分发；调用与面板相同的 HTTP 接口，无需按 2 次）：
 
     # 示例 1：12 台推荐配置（TP8 + 4 台 Pendant、3/4bit 混合、EXL3 5bit、SpecTree Auto、实时替换开启）
-    ~/kimi31/bin/k31-launch choose --pendants pen4 --format exl3-3+mxfp4 \
+    ~/expertatlas/kimi31/bin/k31-launch choose --pendants pen4 --format exl3-3+mxfp4 \
       --non-expert exl3-5 --head exl3-6 --dspark 1 --spec-tree auto --live-mix 1
-    ~/kimi31/bin/k31-launch dist-check                  # 单独运行启动前检查（结论、预估内存、各节点状态）
-    ~/kimi31/bin/k31-launch start --check               # 启动（未放置时自动切分分发）→ RUNNING 后执行正常性检查
-    ~/kimi31/bin/k31-launch status                      # running (ready)
+    ~/expertatlas/kimi31/bin/k31-launch dist-check                  # 单独运行启动前检查（结论、预估内存、各节点状态）
+    ~/expertatlas/kimi31/bin/k31-launch start --check               # 启动（未放置时自动切分分发）→ RUNNING 后执行正常性检查
+    ~/expertatlas/kimi31/bin/k31-launch status                      # running (ready)
 
     # 示例 2：切换到 16 台 MXFP4、8 台 TP8 单体（Slice-8）或 4 台 TP4（1/2/3/4-bit VRAM 常驻）
-    ~/kimi31/bin/k31-launch choose --pendants all --format mxfp4 --non-expert exl3-5
-    ~/kimi31/bin/k31-launch choose --pendants none --format exl3-3+mxfp4 --non-expert exl3-5
+    ~/expertatlas/kimi31/bin/k31-launch choose --pendants all --format mxfp4 --non-expert exl3-5
+    ~/expertatlas/kimi31/bin/k31-launch choose --pendants none --format exl3-3+mxfp4 --non-expert exl3-5
     # 4 台 TP4 运行期间 0 ms 在线切换单遍 / 高精度双遍解码（无需重启）：
     curl -X POST http://<head>:8131/v1/schedule -H 'Content-Type: application/json' -d '{"two_pass": true}'
 
@@ -812,14 +860,14 @@ stream 时：
 ## 11. 日常操作
 
 - **停止、重新启动**：[ NODE ] 中的“Stop”“Start”（都需要按 2 次。第 1 次会变为“… (confirm)”（确认），第 2 次才执行）。
-  用命令则是 `~/kimi31/bin/k31-launch stop`、`start`、`restart`。
+  用命令则是 `~/expertatlas/kimi31/bin/k31-launch stop`、`start`、`restart`。
 - **修改设置**：在“Engine settings”页面中修改。标有“From next start”（下次启动起生效）的项，重新启动后生效。
 - **更新 Version（程序）**（GitHub 的发布页上出现了新的 Version 时。按 §1 的方法下载并校验后，在 head 上执行）：
 
-      ~/kimi31/bin/k31-install.sh assemble k31-<new Version>.files.tar.zst   # 在 head 上组装
-      ~/kimi31/bin/k31-install.sh push <new Version>              # 分发到所有节点并校验
-      ~/kimi31/bin/k31-install.sh upgrade <new Version>           # 更换启动器（引擎从下次启动起生效。加 --restart 则立即重新启动）
-      ~/kimi31/bin/k31-install.sh rollback                     # 回退到前 1 个 Version（也可以加 --restart）
+      ~/expertatlas/kimi31/bin/k31-install.sh assemble k31-<new Version>.files.tar.zst   # 在 head 上组装
+      ~/expertatlas/kimi31/bin/k31-install.sh push <new Version>              # 分发到所有节点并校验
+      ~/expertatlas/kimi31/bin/k31-install.sh upgrade <new Version>           # 更换启动器（引擎从下次启动起生效。加 --restart 则立即重新启动）
+      ~/expertatlas/kimi31/bin/k31-install.sh rollback                     # 回退到前 1 个 Version（也可以加 --restart）
 
   Version 的名称格式为“最初制作的日期 - 内容的 sha 的前 8 位”。Version 只包含程序，不包含权重（更换 Version 后部件
   照常可用）。upgrade 会把该 Version 的 3/4 bit 混合记录（§7）中根目录里还没有的部分放入根目录。如果根目录不在默认位置，请使用 `<root>/bin/k31-install.sh`（它作用于该根目录。从其他路径调用时加 `-r <root>`）。
@@ -850,9 +898,9 @@ stream 时：
   名字前会显示月亮标记（引擎停止时，如果 GPU 在低时钟下休息，也会显示）。
   需要在各节点上装一次小的常驻程序（`k31_clockd`，以 root 运行的 systemd 服务）。各节点的 sudo 必须无需密码即可使用：
 
-      ~/kimi31/bin/k31-install.sh clockd install      # 装到所有节点（只装部分节点时用 --nodes "编号 …"）
-      ~/kimi31/bin/k31-install.sh clockd status       # 各节点的状态和时钟
-      ~/kimi31/bin/k31-install.sh clockd remove       # 卸下（时钟恢复，文件移到各节点的 ~/trash/<日期>/）
+      ~/expertatlas/kimi31/bin/k31-install.sh clockd install      # 装到所有节点（只装部分节点时用 --nodes "编号 …"）
+      ~/expertatlas/kimi31/bin/k31-install.sh clockd status       # 各节点的状态和时钟
+      ~/expertatlas/kimi31/bin/k31-install.sh clockd remove       # 卸下（时钟恢复，文件移到各节点的 ~/trash/<日期>/）
 
   恢复时的时钟：该节点有 `gpu-clock-cap.service`（`nvidia-smi -lgc 下限,上限`）时用其值，否则不锁定
   （也可以指定，如 `--up 300,2200`）。常驻程序只接受来自 head 的指令。时钟降低期间如果 GPU 被使用（例如其他程序），
@@ -863,14 +911,14 @@ stream 时：
   有节点停止、无应答、未安装或版本较旧时为橙色，所有节点都未安装或已关闭时为灰色。有问题的节点名字前会显示“!”，
   把光标放在该行上会显示原因。“版本较旧”是指该节点的 `k31_clockd.py` 与当前 Version 的不同：升级 Version 不会替换常驻程序，
   需要再执行一次 `clockd install`。
-- **删除部件**（面板上没有此功能。需先停止引擎）：`~/kimi31/bin/k31-weights remove <part> --confirm <part>`。
+- **删除部件**（面板上没有此功能。需先停止引擎）：`~/expertatlas/kimi31/bin/k31-weights remove <part> --confirm <part>`。
   当前启动设置正在使用的部件不能删除。删除的部件只是被移到各节点的 `~/trash/<date>/` 中，要腾出空间，需要删除那里的内容。
 
 ## 12. 故障排除
 
 | 现象 | 查看什么、怎么做 |
 |---|---|
-| `Check` 或 `Start` 提示 `head` 的 `source/` 缺少切分源文件 | 所选节点上尚未放置已切分权重，且 `head` 的 `~/kimi31/source/` 中也没有基础权重。请按 §6（或 `Guide` 标签页）把基础权重和映射放好后再试 |
+| `Check` 或 `Start` 提示 `head` 的 `source/` 缺少切分源文件 | 所选节点上尚未放置已切分权重，且 `head` 的 `~/expertatlas/kimi31/source/` 中也没有基础权重。请按 §6（或 `Guide` 标签页）把基础权重和映射放好后再试 |
 | 启动页面显示“ランク r は …”（rank r 是 …）、“ケーブルが topology.yaml と違う”（线缆与 topology.yaml 不一致） | 节点、线缆与制作部件时不同。请恢复原状，或重新制作部件 |
 | ① 中显示“Does not match the list” | 复制尚未完成，或 Hugging Face 的 revision 不同（§6） |
 | `k31-weights plan` 或 `make` 报 `ERROR no source for ne` | EXL3 5bit 的源权重（`source/ne-exl3-v3/`）尚未登记（§6）。请下载并放置，或者去掉 ne5 和 head6 后再制作 |
@@ -879,47 +927,47 @@ stream 时：
 | 中途全部停止 | 某台节点的空闲内存（MemAvailable）低于“Min free memory”（停止前的最低空闲内存，默认 2 GB）。请调低 KV 或并发推理数 |
 | Pendant 节点坏了 | 用相同的布线（连到同一台 TP 节点）接入替换节点，修改拓扑，然后重新制作 expert 部件 |
 | 推理似乎卡住了 | 用 [ NODE ] 中的“Dump”保存状态，交给作者 |
-| 面板打不开 | 用 `~/kimi31/bin/k31-install.sh status` 查看。用 `~/kimi31/bin/k31-install.sh launcher restart` 重新运行。记录在 `/run/k31/launcher.log` 中 |
+| 面板打不开 | 用 `~/expertatlas/kimi31/bin/k31-install.sh status` 查看。用 `~/expertatlas/kimi31/bin/k31-install.sh launcher restart` 重新运行。记录在 `/run/k31/launcher.log` 中 |
 
 **日志**：默认保存在内存上（各节点的 `/run/k31/<start time>/`，OS 重启后消失）。可以通过设置中的“Logs”（日志）改为保存到磁盘。
 
-    ~/kimi31/bin/k31ctl logs <node id>                  # 该节点最近一次启动的日志列表
-    ~/kimi31/bin/k31ctl logs <node id> engine           # engine / pexd / front / launcher 的日志
+    ~/expertatlas/kimi31/bin/k31ctl logs <node id>                  # 该节点最近一次启动的日志列表
+    ~/expertatlas/kimi31/bin/k31ctl logs <node id> engine           # engine / pexd / front / launcher 的日志
 
 ## 13. 命令一览（在 head 上执行）
 
 | 命令 | 作用 |
 |---|---|
-| `~/kimi31/bin/k31-install.sh status` | Version、启动器、registry 的状态 |
-| `~/kimi31/bin/k31-install.sh topology-check` | 把拓扑与实际节点进行核对 |
-| `~/kimi31/bin/k31-install.sh push <Version> [--nodes "编号 …"]` | 把 Version 分发到所有（或指定）节点并校验 |
-| `~/kimi31/bin/k31-install.sh upgrade <Version> [--restart] [--nodes "编号 …"]` | 更换 Version |
-| `~/kimi31/bin/k31-install.sh rollback [--restart]` | 回退到前 1 个 Version |
-| `~/kimi31/bin/k31-install.sh launcher restart [<Version>]` | 重新运行启动器 |
-| `~/kimi31/bin/k31-install.sh clockd install\|status\|remove` | 在所有节点上安装、查看、卸下无推理时 GPU 时钟的常驻程序（§11） |
-| `~/kimi31/bin/k31-weights status` | 源权重、部件、作业的一览 |
-| `~/kimi31/bin/k31-weights plan base,ne5,head6,dspark,experts --map standard-map` | 配置试算（与页面相同） |
-| `~/kimi31/bin/k31-weights make base,ne5,head6,dspark,experts --map standard-map` | 制作部件（与页面相同） |
-| `~/kimi31/bin/k31-weights make base,ne5,head6,dspark,experts --map pendant4-map --format exl3-3+mxfp4` | 制作 12 台 3/4 bit 混合的部件（EXL3 3bit 和 MXFP4 的 expert 部件。如果记录中没有对应的搭配，也会创建） |
-| `~/kimi31/bin/k31-weights combo list` | expert 搭配的一览 |
-| `~/kimi31/bin/k31-weights place build <placement>`、`place check <placement>` | 在各节点上创建、校验放置的文件（启动时也会自动执行） |
-| `~/kimi31/bin/k31-weights verify <part> [--quick]` | 重新读取各节点上的文件并核对 sha256（--quick 只核对文件名和大小） |
-| `~/kimi31/bin/k31-weights remove <part> --confirm <part>` | 把部件移到各节点的 trash 中 |
-| `~/kimi31/bin/k31-launch status` | 引擎的状态、Version、当前所选节点与权重设置（与面板的 `[ LAUNCH ]` 和 `[ NODE ]` 相同） |
-| `~/kimi31/bin/k31-launch dist-check`（别名 `precheck`） | 单独运行与点击 `Start` 时完全相同的启动前检查（配置、128 GB 内存估算、所选节点链路/GPU/空闲内存及容器/权重放置状态） |
-| `~/kimi31/bin/k31-launch parts` | 部件（是否已校验）以及已保存的权重组合 |
-| `~/kimi31/bin/k31-launch choose --pendants <pen4\|all\|none\|编号,…> --format <exl3-3+mxfp4\|exl3-3\|mxfp4\|exl3-3+arq\|exl3-2+arq> [--non-expert bf16\|exl3-5] [--head bf16\|exl3-6] [--dspark 1\|0] [--spec-tree auto\|config\|on\|off] [--kv-size N] [--lanes 1..8] [--live-mix 1\|0]` | 选择使用的节点与权重格式（与 `[ LAUNCH ]` 相同） |
-| `~/kimi31/bin/k31-launch choose --experts <part\|only>` / `--combo <combination> [--placement <placement>\|none] [--mix <allocation>]` | 直接按具体部件名或搭配、放置、分配表选择（`--set <name>` 使用已保存的预设） |
-| `~/kimi31/bin/k31-launch choose --usage <usage data\|none>` | 选择启动时读取的使用频率数据（默认 `none`；兼容 `--learn`） |
-| `~/kimi31/bin/k31-launch save <name>` | 把当前的选择保存为权重组合（与“Save as”相同） |
-| `~/kimi31/bin/k31-launch get [key …]`、`set key=value …` | 查看、修改设置（与“Engine settings”页面执行相同的检查。例 `set DCP=2`） |
-| `~/kimi31/bin/k31-launch start [--check]` | 启动，并逐个阶段跟踪，直到“Running”（不需要按 2 次。加 `--check` 会接着执行正常性检查。用 Ctrl-C 停止查看后，启动仍会继续） |
-| `~/kimi31/bin/k31-launch stop`、`restart [--check]` | 停止、重新启动 |
-| `~/kimi31/bin/k31-launch check` | 正常性检查（执行 1 次简短的推理） |
-| `~/kimi31/bin/k31ctl check` | 启动前的检查（所有节点和部件） |
-| `~/kimi31/bin/k31ctl nodes` | 各节点上容器的情况 |
-| `~/kimi31/bin/k31ctl down` | 停止引擎（与面板的“Stop”相同） |
-| `~/kimi31/bin/k31ctl logs <node id> [engine\|pexd\|front\|launcher]` | 日志 |
+| `~/expertatlas/kimi31/bin/k31-install.sh status` | Version、启动器、registry 的状态 |
+| `~/expertatlas/kimi31/bin/k31-install.sh topology-check` | 把拓扑与实际节点进行核对 |
+| `~/expertatlas/kimi31/bin/k31-install.sh push <Version> [--nodes "编号 …"]` | 把 Version 分发到所有（或指定）节点并校验 |
+| `~/expertatlas/kimi31/bin/k31-install.sh upgrade <Version> [--restart] [--nodes "编号 …"]` | 更换 Version |
+| `~/expertatlas/kimi31/bin/k31-install.sh rollback [--restart]` | 回退到前 1 个 Version |
+| `~/expertatlas/kimi31/bin/k31-install.sh launcher restart [<Version>]` | 重新运行启动器 |
+| `~/expertatlas/kimi31/bin/k31-install.sh clockd install\|status\|remove` | 在所有节点上安装、查看、卸下无推理时 GPU 时钟的常驻程序（§11） |
+| `~/expertatlas/kimi31/bin/k31-weights status` | 源权重、部件、作业的一览 |
+| `~/expertatlas/kimi31/bin/k31-weights plan base,ne5,head6,dspark,experts --map standard-map` | 配置试算（与页面相同） |
+| `~/expertatlas/kimi31/bin/k31-weights make base,ne5,head6,dspark,experts --map standard-map` | 制作部件（与页面相同） |
+| `~/expertatlas/kimi31/bin/k31-weights make base,ne5,head6,dspark,experts --map pendant4-map --format exl3-3+mxfp4` | 制作 12 台 3/4 bit 混合的部件（EXL3 3bit 和 MXFP4 的 expert 部件。如果记录中没有对应的搭配，也会创建） |
+| `~/expertatlas/kimi31/bin/k31-weights combo list` | expert 搭配的一览 |
+| `~/expertatlas/kimi31/bin/k31-weights place build <placement>`、`place check <placement>` | 在各节点上创建、校验放置的文件（启动时也会自动执行） |
+| `~/expertatlas/kimi31/bin/k31-weights verify <part> [--quick]` | 重新读取各节点上的文件并核对 sha256（--quick 只核对文件名和大小） |
+| `~/expertatlas/kimi31/bin/k31-weights remove <part> --confirm <part>` | 把部件移到各节点的 trash 中 |
+| `~/expertatlas/kimi31/bin/k31-launch status` | 引擎的状态、Version、当前所选节点与权重设置（与面板的 `[ LAUNCH ]` 和 `[ NODE ]` 相同） |
+| `~/expertatlas/kimi31/bin/k31-launch dist-check`（别名 `precheck`） | 单独运行与点击 `Start` 时完全相同的启动前检查（配置、128 GB 内存估算、所选节点链路/GPU/空闲内存及容器/权重放置状态） |
+| `~/expertatlas/kimi31/bin/k31-launch parts` | 部件（是否已校验）以及已保存的权重组合 |
+| `~/expertatlas/kimi31/bin/k31-launch choose --pendants <pen4\|all\|none\|编号,…> --format <exl3-3+mxfp4\|exl3-3\|mxfp4\|exl3-3+arq\|exl3-2+arq> [--non-expert bf16\|exl3-5] [--head bf16\|exl3-6] [--dspark 1\|0] [--spec-tree auto\|config\|on\|off] [--kv-size N] [--lanes 1..8] [--live-mix 1\|0]` | 选择使用的节点与权重格式（与 `[ LAUNCH ]` 相同） |
+| `~/expertatlas/kimi31/bin/k31-launch choose --experts <part\|only>` / `--combo <combination> [--placement <placement>\|none] [--mix <allocation>]` | 直接按具体部件名或搭配、放置、分配表选择（`--set <name>` 使用已保存的预设） |
+| `~/expertatlas/kimi31/bin/k31-launch choose --usage <usage data\|none>` | 选择启动时读取的使用频率数据（默认 `none`；兼容 `--learn`） |
+| `~/expertatlas/kimi31/bin/k31-launch save <name>` | 把当前的选择保存为权重组合（与“Save as”相同） |
+| `~/expertatlas/kimi31/bin/k31-launch get [key …]`、`set key=value …` | 查看、修改设置（与“Engine settings”页面执行相同的检查。例 `set DCP=2`） |
+| `~/expertatlas/kimi31/bin/k31-launch start [--check]` | 启动，并逐个阶段跟踪，直到“Running”（不需要按 2 次。加 `--check` 会接着执行正常性检查。用 Ctrl-C 停止查看后，启动仍会继续） |
+| `~/expertatlas/kimi31/bin/k31-launch stop`、`restart [--check]` | 停止、重新启动 |
+| `~/expertatlas/kimi31/bin/k31-launch check` | 正常性检查（执行 1 次简短的推理） |
+| `~/expertatlas/kimi31/bin/k31ctl check` | 启动前的检查（所有节点和部件） |
+| `~/expertatlas/kimi31/bin/k31ctl nodes` | 各节点上容器的情况 |
+| `~/expertatlas/kimi31/bin/k31ctl down` | 停止引擎（与面板的“Stop”相同） |
+| `~/expertatlas/kimi31/bin/k31ctl logs <node id> [engine\|pexd\|front\|launcher]` | 日志 |
 
 - `k31-weights make` 约需 20 分钟，完成之前不会返回。为了避免 ssh 断开导致中止，请在 tmux 中或用 `nohup` 运行。
   进度可以在另一个终端中用 `k31-weights status`（`job` 那一行）查看。从面板制作时，无需担心这一点。

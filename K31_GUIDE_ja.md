@@ -37,7 +37,7 @@ DGX Spark（NVIDIA GB10、1 台 128 GB の統合メモリ）16 台、12 台、8 
 
 **動かすまでの流れはシンプルです。**
 
-1. 元のベースウェイトを **head の `~/kimi31/source/` のみ** に置く（§6。パネル上部の `使い方` タブにも一覧とコマンド例があります）。
+1. 元のベースウェイトを **head の `~/expertatlas/kimi31/source/` のみ** に置く（§6。パネル上部の `使い方` タブにも一覧とコマンド例があります）。
 2. パネルの `[ LAUNCH ]`（または `k31-launch`）で **① 使うノード** と **② 使いたいウェイト** を選び、任意で **`チェック`** を押して確認したあと **`起動`** を押す（§9）。
 3. **初回起動時のみ**、未転送のエンジン本体コンテナの配布と、`source/` から各台の分（部品または Slice-8）への切り分け・転送・照合が自動で走ります（約 20 分。ストレージが足りないときだけ §8 の CLI で順番に切り分けます）。**2 回目以降の起動**では、各台に置かれたローカルファイルを読み取り専用で開くため、再配布ゼロ・ディスク書き込みゼロで約 3.5 分で起動します。
 
@@ -124,9 +124,9 @@ non-expert の EXL3 5bit（作り手がこのパッケージのために量子�
 
 bootstrap はこれを確かめるだけで、直しはしません。足りないと、その台の名前と `NG:` の理由を出して止まります。
 
-1. **置き場（root）を全台に作る**。全台で同じ絶対パスにします（既定は `/home/<ユーザー>/kimi31`）。
+1. **置き場（root）を全台に作る**。全台で同じ絶対パスにします（既定は `/home/<ユーザー>/expertatlas/kimi31`）。
 
-       mkdir -p ~/kimi31          # 16 台すべてで
+       mkdir -p ~/expertatlas/kimi31          # 16 台すべてで
 
 2. **docker を sudo なしで**: `sudo usermod -aG docker <ユーザー>` のあと、ログインし直します。
 3. **パスワードなしの sudo**: `sudo -n true` が通ること（例: `/etc/sudoers.d/` に `<ユーザー> ALL=(ALL) NOPASSWD: ALL`）。
@@ -152,7 +152,7 @@ bootstrap はこれを確かめるだけで、直しはしません。足りな�
 ```yaml
 schema: 1                         # 必ず 1
 user: k31                         # 全台のユーザー名
-host_root: /home/k31/kimi31       # 置き場。~ を使わず絶対パスで（bootstrap の --root と同じにする）
+host_root: /home/k31/expertatlas/kimi31       # 置き場。~ を使わず絶対パスで（bootstrap の --root と同じにする）
 tz: UTC                           # ログの時刻のタイムゾーン（IANA の名前。下を参照）
 head: 0                           # head の台の id（TP の 1 台。ランク 0 になる）
 nccl: {hca: rocep1s0f1, socket_ifname: enp1s0f1np1}      # TP 間の RDMA デバイスとネットワークの名前
@@ -188,15 +188,48 @@ nodes:                            # 全 16 台
 - 見本に `roles.pendant_links` がある場合、それは前の形の名残です。今は使いません（消してかまいません）。
   どの Pendant を使うかは、起動のときに選ぶ expert の部品で決まります（§9）。
 
+### 4.1 スイッチなし・4 台の DGX Spark 直結リング（`TOPOLOGY=auto` / `ring4`）
+
+4 台構成（TP4 単体・Slice-8）は、200GbE スイッチを使わずに **4 台の DGX Spark を 200 Gb/s 直結ケーブル 4 本でリング状につないだ構成**でもそのまま動きます（エンジン・重み・高精度 2パス Decode・Vision・パネルすべて共通。Decode の RoCE 集団通信と Prefill の all-to-all は、向かいのノード分を両隣が 2 ストライプで中継します）。
+
+1. **交差配線と `/24` 番地**:
+   - 各ノードの **ポート 0（`enp1s0f0np0` / `enP2p1s0f0np0`）を、次のノードのポート 1（`enp1s0f1np1` / `enP2p1s0f1np1`）** につなぎます（ポート 0 どうし・ポート 1 どうしでは NCCL の subnet-aware routing が解決できないため必ず交差させます）。
+   - 線ごと・PCIe 半分ごとに独立した `/24`（計 4 本 × 2 半分 ＝ 8 個の `/24`、MTU 9000）を割り当て、全ノードに `lldpd`（`sudo apt install lldpd`）を入れます。待ち合わせと SSH は管理ネットワーク（`addr`）を通るため、向かいのノードどうしに線は要りません。
+   - 番地の例（リングの順が `node-0 → node-1 → node-3 → node-2 → node-0` の場合）:
+     - `node-0 (p0) – node-1 (p1)`: 半分 0 `172.16.88.0/24`、半分 1 `172.16.89.0/24`
+     - `node-1 (p0) – node-3 (p1)`: 半分 0 `172.16.94.0/24`、半分 1 `172.16.95.0/24`
+     - `node-3 (p0) – node-2 (p1)`: 半分 0 `172.16.90.0/24`、半分 1 `172.16.91.0/24`
+     - `node-2 (p0) – node-0 (p1)`: 半分 0 `172.16.92.0/24`、半分 1 `172.16.93.0/24`
+2. **リング用の `topology.yaml`**:
+   - `topology: auto`（または `ring4`）とし、各ノードは `tp: true` と書くだけで、`nccl` や `pendant_link` は省略できます。`auto` では起動・`check`・`topology-check` のたびに LLDP と `/24` から配線を検証し、`head`（ランク 0）を固定したままリング順に自動で並べ替えます（`~/expertatlas/kimi31/bin/k31ctl.sh topology` で判定を確認できます）。
+
+```yaml
+schema: 1
+user: k31
+host_root: /home/k31/expertatlas/kimi31
+tz: Asia/Tokyo
+head: 0
+topology: auto
+roles: {tp_nodes: "0 1 2 3"}
+nodes:
+  - {id: 0, name: node-0, addr: 10.0.0.10, tp: true}
+  - {id: 1, name: node-1, addr: 10.0.0.11, tp: true}
+  - {id: 2, name: node-2, addr: 10.0.0.12, tp: true}
+  - {id: 3, name: node-3, addr: 10.0.0.13, tp: true}
+```
+
+3. **Arm 送信 acquire fence 入り NCCL（推奨）**:
+   - Arm（GB10）での NCCL リング通信における弱いメモリ順序の無言停止を防ぐ修正（`NVIDIA/nccl#2393`、commit `05d026f4` を `v2.30.7-1` に cherry-pick して `-gencode=arch=compute_121,code=sm_121` でビルドした `libnccl.so.2.30.7`）を各ノードの `~/fenced-nccl/libnccl.so.2.30.7` に置くと、`k31ctl.sh` が自動でマウントして読み込みます。
+
 ## 5. 入れる（bootstrap）
 
 head で、§3 のユーザーのまま（sudo を付けずに）走らせます。
 
     sha256sum -c SHA256SUMS                       # 全部 OK になること（1 つでも欠けていると失敗する）
     bash k31-bootstrap.sh k31-<Version>.files.tar.zst --topology my-topology.yaml      # 置き場を変えたときは --root <置き場>
-    ~/kimi31/bin/k31-install.sh topology-check    # トポロジーを実際の台と照らす
+    ~/expertatlas/kimi31/bin/k31-install.sh topology-check    # トポロジーを実際の台と照らす
 
-置き場を `~/kimi31` から変えたときは、この手引きの `~/kimi31` をすべてその置き場に読み替えます（`<置き場>/bin/` のコマンドは
+置き場を `~/expertatlas/kimi31` から変えたときは、この手引きの `~/expertatlas/kimi31` をすべてその置き場に読み替えます（`<置き場>/bin/` のコマンドは
 自分の置き場に効きます）。
 
 bootstrap がすること:
@@ -237,7 +270,7 @@ ERROR がこの 2 つだけなら成功です。ほかの ERROR は、そこに�
 | `cable … NG:no-answer` | ケーブルの向こうに ping が届かない（配線、アドレス、`peer` を見直す） |
 | `NG:ssh`、`NG:no-answer` | その台に ssh で入れない |
 
-入れたあとでトポロジーを直すときは、`~/kimi31/conf/topology.yaml` を直接直して、topology-check をやり直します
+入れたあとでトポロジーを直すときは、`~/expertatlas/kimi31/conf/topology.yaml` を直接直して、topology-check をやり直します
 （bootstrap に別の my-topology.yaml を渡すと、「is there and differs」と出て止まります）。
 
 パネルは、ブラウザで `http://<head の管理用アドレス>:8141/panel` を開きます。上の切り替えで「推論」「接続」「ウェイト」
@@ -249,13 +282,17 @@ ERROR がこの 2 つだけなら成功です。ほかの ERROR は、そこに�
 
 **構成ごとに要るウェイト**
 
-| ウェイト | 16 台（TP 8 + Pendant 8、expert は MXFP4） | 12 台・3/4 bit の混成（TP 8 + Pendant 4。推奨） | 12 台・EXL3 3bit だけ |
-|---|---|---|---|
-| 元のモデル（1.56 TB） | 要る（non-expert、出力層、ルーター、DSA、expert のすべてをここから切る） | 要る（non-expert、出力層、ルーター、DSA と、MXFP4 の expert をここから切る） | 要る（non-expert、出力層、ルーター、DSA をここから切る。expert は使わない） |
-| DSpark（5 GB） | 要る（DSpark なしで動かすなら要らない） | 同じ | 同じ |
-| non-expert の EXL3 5bit（34 GB） | 任意（decode が約 2 割速くなる。下の「non-expert は BF16 か EXL3 5bit か」） | 同じ | 同じ |
-| EXL3 3bit の expert（1.02 TB） | 要らない | 要る（Hugging Face [`fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit`](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit)） | 要る（同じ） |
-| マップ | `standard-map.bin`（この一式） | `pendant4-map.bin`（この一式） | `pendant4-map.bin`（この一式） |
+| ウェイト | 16 台（TP 8 + Pendant 8、expert は MXFP4） | 12 台・3/4 bit の混成（TP 8 + Pendant 4。推奨） | 8 台・TP8 単体（`exl3-2+arq`） | 4 台・TP4 単体（`exl3-1+2+arq`） |
+|---|---|---|---|---|
+| 元のモデル（1.56 TB） | 要る（non-expert、出力層、ルーター、DSA、Vision、expert のすべて） | 要る（non-expert、出力層、ルーター、DSA、Vision と、MXFP4 の expert） | 要る（non-expert、出力層、ルーター、DSA、Vision をここから切る） | 要る（同じ） |
+| DSpark（5 GB） | 要る（DSpark なしで動かすなら要らない） | 同じ | 同じ | 同じ |
+| non-expert EXL3 5bit（34 GB） | 任意（decode が約 2 割速くなる） | 推奨 | 必須（メモリ収容のため） | 必須（メモリ収容のため） |
+| EXL3 3bit expert（1.02 TB） | 要らない | 要る（[`fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit`](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit)） | 要らない（EXL3 3bit 単体構成を使うときのみ） | 要らない |
+| EXL3 2bit expert（684 GB） | 要らない | 要らない | 要る（[`fiore-lab/Kimi-K3.1-Pro-experts-EXL3-2bit`](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-2bit)） | 要る（同じ） |
+| EXL3 1bit expert（344 GB） | 要らない | 要らない | 要らない | 要る（[`fiore-lab/Kimi-K3.1-Pro-experts-EXL3-1bit`](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-1bit)） |
+| ARQ R1 3bit 残差（341 GB） | 要らない | 要らない | 要る（[`fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R1-3bit`](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R1-3bit)） | 要る（同じ） |
+| ARQ R2 4bit 残差（681 GB） | 要らない | 要らない | 要る（[`fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R2-4bit`](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R2-4bit)） | 要る（同じ） |
+| マップ | `standard-map.bin`（この一式） | `pendant4-map.bin`（この一式） | 要らない（Slice-8 等分） | 要らない（Dual-Half Slice-8） |
 
 - 12 台の構成でも、元のモデルは丸ごと要ります。元のモデルのファイルは、層ごとに expert と non-expert が 1 つのファイルに
   入っていて（96 個の safetensors のうち 92 個。1 つに expert 約 15.7 GB と non-expert 約 1.3 GB）、non-expert だけを選んで
@@ -278,12 +315,12 @@ ERROR がこの 2 つだけなら成功です。ほかの ERROR は、そこに�
 
     sudo apt install pipx && pipx install huggingface_hub && pipx ensurepath   # DGX OS では素の pip install は使えない。hf が見つからなければログインし直す
     hf download moonshotai/Kimi-K3.1-Pro --revision d9e99b0792a5e93b78ea9bea62a68167e36ddd9e \
-      --local-dir ~/kimi31/source/original/Kimi-K3.1-Pro
+      --local-dir ~/expertatlas/kimi31/source/original/Kimi-K3.1-Pro
     hf download Inferact/Kimi-K3.1-Pro-DSpark --revision e4e6e6261e9f8b6d5f249f9627eb6b109d762d5f \
-      --local-dir ~/kimi31/source/dspark/Kimi-K3.1-Pro-DSpark
+      --local-dir ~/expertatlas/kimi31/source/dspark/Kimi-K3.1-Pro-DSpark
     # non-expert の EXL3 5bit（使うときだけ）: 別の場所に落として確かめ、ne-exl3-v3 を置き場へ移す
     hf download fiore-lab/Kimi-K3.1-Pro-non-expert-EXL3-5bit --local-dir ~/k31-ne5
-    (cd ~/k31-ne5 && sha256sum -c SHA256SUMS) && mv ~/k31-ne5/ne-exl3-v3 ~/kimi31/source/
+    (cd ~/k31-ne5 && sha256sum -c SHA256SUMS) && mv ~/k31-ne5/ne-exl3-v3 ~/expertatlas/kimi31/source/
 
 - モデルのページで、ログイン（`hf auth login`）や利用条件への同意を求められたら、それに従ってください。
 - 前から別の `hf` が入っている台では、pipx が `hf` のリンクを作らないことがあります（「symlink missing or pointing to
@@ -299,17 +336,32 @@ ERROR がこの 2 つだけなら成功です。ほかの ERROR は、そこに�
 
 **マップを置く**（一式のフォルダで。2 つとも置いてかまいません）:
 
-    mkdir -p ~/kimi31/source/maps && cp standard-map.bin pendant4-map.bin ~/kimi31/source/maps/
+    mkdir -p ~/expertatlas/kimi31/source/maps && cp standard-map.bin pendant4-map.bin ~/expertatlas/kimi31/source/maps/
 
 **12 台の構成で足すもの**（3/4 bit の混成、または expert を全部 EXL3 3bit にして、Pendant 4 台で動かす）:
 
     # EXL3 3bit の expert（1.02 TB）: 別の場所に落として確かめ、exl3-3-v3 を置き場へ移す
     hf download fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit --local-dir ~/k31-x3
-    (cd ~/k31-x3 && sha256sum -c SHA256SUMS) && mv ~/k31-x3/exl3-3-v3 ~/kimi31/source/
+    (cd ~/k31-x3 && sha256sum -c SHA256SUMS) && mv ~/k31-x3/exl3-3-v3 ~/expertatlas/kimi31/source/
 
 - 置く場所は `source/exl3-3-v3/`（1,472 ファイル）です。パッケージは名前と大きさの一覧を持っているので、置けば登録されます。
 - マップは `pendant4-map.bin` を使います（上の「マップを置く」）。
 - head に元のモデルと同時に置けないときは、§8「ストレージが足りないとき」の順番にします。
+
+**8 台（TP8 単体 `exl3-2+arq`）・4 台（TP4 単体 `exl3-1+2+arq`）で足すもの（または `pull-weights` による一括取得）**:
+
+`k31-install.sh pull-weights` を使うと、ホストへの `pipx` 導入なしで、指定したウェイト保存ノード（`--source-nodes`、複数ノードへのフォルダ単位分散可）の `<置き場>/source/` へ必要なウェイト一式を直接ダウンロードし SHA256 まで照合できます:
+
+    ~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp8 --source-nodes "0"   # 8 台 TP8（4 台 TP4 は --profile tp4、12 台は tp8-pen4）
+
+手動で `hf download` する場合は、それぞれ検証後に `<置き場>/source/` の直下へ置きます（各 1,472 ファイル）:
+
+    # 8 台 TP8 と 4 台 TP4 の共通: exl3-2-v3（684 GB）、arq-k2r1（341 GB）、arq-k2r2（681 GB）
+    hf download fiore-lab/Kimi-K3.1-Pro-experts-EXL3-2bit --local-dir ~/k31-x2 && (cd ~/k31-x2 && sha256sum -c SHA256SUMS) && mv ~/k31-x2/exl3-2-v3 ~/expertatlas/kimi31/source/
+    hf download fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R1-3bit --local-dir ~/k31-r1 && (cd ~/k31-r1 && sha256sum -c SHA256SUMS) && mv ~/k31-r1/arq-k2r1 ~/expertatlas/kimi31/source/
+    hf download fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R2-4bit --local-dir ~/k31-r2 && (cd ~/k31-r2 && sha256sum -c SHA256SUMS) && mv ~/k31-r2/arq-k2r2 ~/expertatlas/kimi31/source/
+    # 4 台 TP4 のみ追加: exl3-1-v3（344 GB）
+    hf download fiore-lab/Kimi-K3.1-Pro-experts-EXL3-1bit --local-dir ~/k31-x1 && (cd ~/k31-x1 && sha256sum -c SHA256SUMS) && mv ~/k31-x1/exl3-1-v3 ~/expertatlas/kimi31/source/
 
 作り手から追加ウェイトの一式（`k31-weights-extra-<日付>/`）を受け取ったときは、`sha256sum -c SHA256SUMS` のあと、
 中の `ne-exl3-v3/` と `maps/standard-map.bin` を同じパスに置けば、EXL3 5bit を Hugging Face から落とす必要はありません。
@@ -337,7 +389,7 @@ ERROR がこの 2 つだけなら成功です。ほかの ERROR は、そこに�
 
 **確かめ方**: パッケージは、この 4 つの名前と大きさの一覧を持っています。上のパスに置くと、ランチャーが裏で照らして
 登録します（パネルを開かなくても、置いてから 1 分ほど）。結果は「ウェイト」の画面の ① ウェイトとマップファイルか、
-`~/kimi31/bin/k31-weights status` で見られます（まだ 1 つも登録されていないと、status は何も出しません）。
+`~/expertatlas/kimi31/bin/k31-weights status` で見られます（まだ 1 つも登録されていないと、status は何も出しません）。
 
 - 一覧と一致するものは、読み直さずにすぐ「登録済み」になります。
 - 上のパスにあって一致しないもの（写しの途中、別の revision）は「一覧と合わない」と出て、使われません。写しが終わっているか、
@@ -465,7 +517,7 @@ ERROR がこの 2 つだけなら成功です。ほかの ERROR は、そこに�
 
 ## 8. ウェイトの自動切り分けと CLI での事前切り分け
 
-R3 からは、手動の「ウェイト」切り分けタブを開く必要はありません。§6 のとおり `head` の `~/kimi31/source/` に未切り出しの
+R3 からは、手動の「ウェイト」切り分けタブを開く必要はありません。§6 のとおり `head` の `~/expertatlas/kimi31/source/` に未切り出しの
 ベースウェイトとマップを置いてあれば、**`[ LAUNCH ]` で `起動` を押したときに、選択ノード上にまだ配置されていない部品（または
 8 台 TP8 単体の `s8_cache/`）だけを自動で切り出して転送・照合**します（16 台で約 1.6 TB・約 20 分、12 台の 3/4 bit 混成で約 2.7 TB。
 最初の約 4 分は `head` が元のモデルの non-expert 約 114 GB を 8 ランク分に切るため進捗が `0/8` のままですが、止まってはいないので
@@ -482,13 +534,13 @@ R3 からは、手動の「ウェイト」切り分けタブを開く必要は�
 そのため、head に元を同時に置けないとき（12 台の構成で約 2.7 TB）は、CLI で 1 つずつ置いて順番に切り分けます。
 
 1. 元のモデル、DSpark（と EXL3 5bit）を置き（§6）、expert 以外の部品を作ります。
-   `~/kimi31/bin/k31-weights make base,ne5,head6,dspark`（EXL3 5bit を落としていなければ `base,dspark`）。
+   `~/expertatlas/kimi31/bin/k31-weights make base,ne5,head6,dspark`（EXL3 5bit を落としていなければ `base,dspark`）。
    3/4 bit の混成にするときは、ここで MXFP4 の expert の部品も作ります
-   （`~/kimi31/bin/k31-weights make experts --map pendant4-map --format mxfp4`）。
-2. `~/kimi31/bin/k31-launch parts` で、作った部品が `verified` になったことを確かめます。
-3. 元のモデルのフォルダ `~/kimi31/source/original/Kimi-K3.1-Pro/` を消します。DSpark と EXL3 5bit の元も消してかまいません。
+   （`~/expertatlas/kimi31/bin/k31-weights make experts --map pendant4-map --format mxfp4`）。
+2. `~/expertatlas/kimi31/bin/k31-launch parts` で、作った部品が `verified` になったことを確かめます。
+3. 元のモデルのフォルダ `~/expertatlas/kimi31/source/original/Kimi-K3.1-Pro/` を消します。DSpark と EXL3 5bit の元も消してかまいません。
 4. EXL3 の expert の元とマップを `source/` に置き、登録されたら（`k31-weights status`）expert の部品を作ります。
-   `~/kimi31/bin/k31-weights make experts --map pendant4-map --format exl3-3`
+   `~/expertatlas/kimi31/bin/k31-weights make experts --map pendant4-map --format exl3-3`
 5. 作り終えたら、EXL3 の expert の元も消してかまいません（マップを変えて切り分け直すときに、また要ります）。
    3/4 bit の混成の組み合わせは一式の記録にあるので、2 つの部品ができればそのまま使えます（`k31-launch parts` で見る）。
 
@@ -506,6 +558,7 @@ R3 からは、手動の「ウェイト」切り分けタブを開く必要は�
   - **non-expert**: `BF16` か `EXL3 5bit`（推奨: decode 約 2 割高速・既定 KV 1,310,720 token）。**head**（出力層）: `BF16` か `EXL3 6bit`。**DSpark**: `あり` / `なし`。
   - **SpecTree**: DSpark ありのときの木構造ドラフト検証モード（`自動判別`〔推奨・既定〕/ `構成連動` / `オン` / `オフ`。稼働中も `[ NODE ]` から即時切り替え可）。
   - **KV サイズ**・**同時推論**: 全会話で共有する KV プール総量（`自動` または明示指定）と同時推論レーン数（`1..8`）を直接選べます。
+  - **昇格枠**: 高いビット数へ昇格して保持する expert の数を、構成ごとに起動前に指定できます。欄には、起動完了時の空きメモリ（`MemAvailable`）が約 3 GB になる既定の枠数が計算されて入っています（`0` = 既定）。枠を増やすと高いビット数で保持できる expert が増え、その分だけ空きメモリが減ります（どれかの台の空きメモリが「止める空きメモリ」（既定 2 GB）を下回ると全台が止まります）。設定の名前は、4 台が `PROMO_TP4_X2`（2bit）と `PROMO_TP4_ARQ`（3/4bit）、8 台単体が `PROMO_TP8_ARQ`（3/4bit）、12 台混成が `PROMO_MIX_TP`（TP 側の 4bit）と `PROMO_MIX_PEN`（Pendant 1 台あたりの 4bit）です。
   - **▸ 詳細**（折りたたみ）: **セット**（選び方の名前保存・呼び出し）、**配置**（12 台混成では `place-p4-25` 推奨）、**割り当て**、**3/4bit ライブ入れ替え**（既定 `オン`）、**使用頻度データ**（既定 `なし`）を選べます。
 - **③ `チェック` ボタンと `起動` ボタン**:
   - **`チェック`**: **`起動` ボタンを押したときに行う起動前チェックを単独で実行**します（転送や起動は行いません）。設定・ポート・KV ルール、ノード×ウェイトの組み合わせと **128 GB メモリ収容見積もり**、および選択ノードへの並列 SSH チェック（約 0.2 秒: RoCE ケーブルリンク、GPU 応答と他プロセス占有の有無、空きメモリ、エンジン本体コンテナ照合、切り出し済みウェイトのファイルサイズ照合）を実行し、`チェック OK` / `チェック NG（起動不可）` と **`内訳`**（各ノードの配置容量・空き RAM・自動転送内容）を表示します。
@@ -522,15 +575,15 @@ R3 からは、手動の「ウェイト」切り分けタブを開く必要は�
 `head` のコマンドだけでも、ノード選択・ウェイト選択・単独チェック・起動（未配置なら自動切り出し・転送を含む）まで同じように実行できます。`k31-launch` はパネルと同じ HTTP を呼ぶため、チェック・ロック・メモリ監視も同一です（2 段押しはありません）。
 
     # 例 1: 12 台推奨構成（TP8 + Pendant 4、3/4bit 混成・EXL3 5bit・SpecTree 自動判別・ライブ入れ替えオン）
-    ~/kimi31/bin/k31-launch choose --pendants pen4 --format exl3-3+mxfp4 \
+    ~/expertatlas/kimi31/bin/k31-launch choose --pendants pen4 --format exl3-3+mxfp4 \
       --non-expert exl3-5 --head exl3-6 --dspark 1 --spec-tree auto --live-mix 1
-    ~/kimi31/bin/k31-launch dist-check                  # 起動時チェックを単独実行（OK / 推定メモリ / 各台の配置状況）
-    ~/kimi31/bin/k31-launch start --check               # 起動（未配置なら自動で切り出し・転送）→ RUNNING 後に正常性確認
-    ~/kimi31/bin/k31-launch status                      # running (ready)
+    ~/expertatlas/kimi31/bin/k31-launch dist-check                  # 起動時チェックを単独実行（OK / 推定メモリ / 各台の配置状況）
+    ~/expertatlas/kimi31/bin/k31-launch start --check               # 起動（未配置なら自動で切り出し・転送）→ RUNNING 後に正常性確認
+    ~/expertatlas/kimi31/bin/k31-launch status                      # running (ready)
 
     # 例 2: 16 台 MXFP4 / 8 台 TP8 単体（Slice-8）/ 4 台 TP4 単体（1/2/3/4-bit VRAM 常駐）への切り替え
-    ~/kimi31/bin/k31-launch choose --pendants all --format mxfp4 --non-expert exl3-5
-    ~/kimi31/bin/k31-launch choose --pendants none --format exl3-3+mxfp4 --non-expert exl3-5
+    ~/expertatlas/kimi31/bin/k31-launch choose --pendants all --format mxfp4 --non-expert exl3-5
+    ~/expertatlas/kimi31/bin/k31-launch choose --pendants none --format exl3-3+mxfp4 --non-expert exl3-5
     # 4 台 TP4 の稼働中 1パス / 高精度 2パス Decode 即時切替（0 ms・再起動不要）:
     curl -X POST http://<head>:8131/v1/schedule -H 'Content-Type: application/json' -d '{"two_pass": true}'
 
@@ -810,14 +863,14 @@ JSON の指定は 400（`… structured output is not available on this server n
 ## 11. 日々の操作
 
 - **止める・起動し直す**: [ NODE ] の「停止」「起動」（どちらも 2 段押し。1 回目で「〜する（確認）」に変わり、2 回目で動く）。
-  コマンドでは `~/kimi31/bin/k31-launch stop`、`start`、`restart`。
+  コマンドでは `~/expertatlas/kimi31/bin/k31-launch stop`、`start`、`restart`。
 - **設定を変える**: 「エンジン設定」の画面。「次の起動から」と書かれたものは、起動し直すと効きます。
 - **Version（プログラム）の更新**（GitHub のリリースに新しい Versionが出たとき。§1 のとおりに落として確かめてから、head で）:
 
-      ~/kimi31/bin/k31-install.sh assemble k31-<新しい Version>.files.tar.zst   # head で組み立てる
-      ~/kimi31/bin/k31-install.sh push <新しい Version>              # 全台に配って照合
-      ~/kimi31/bin/k31-install.sh upgrade <新しい Version>           # ランチャーを入れ替える（エンジンは次の起動から。--restart で今すぐ起動し直す）
-      ~/kimi31/bin/k31-install.sh rollback                     # 1 つ前の Versionに戻す（--restart も付けられる）
+      ~/expertatlas/kimi31/bin/k31-install.sh assemble k31-<新しい Version>.files.tar.zst   # head で組み立てる
+      ~/expertatlas/kimi31/bin/k31-install.sh push <新しい Version>              # 全台に配って照合
+      ~/expertatlas/kimi31/bin/k31-install.sh upgrade <新しい Version>           # ランチャーを入れ替える（エンジンは次の起動から。--restart で今すぐ起動し直す）
+      ~/expertatlas/kimi31/bin/k31-install.sh rollback                     # 1 つ前の Versionに戻す（--restart も付けられる）
 
   Version の名前は「最初に作った日付 - 中身の sha の先頭 8 桁」です。プログラムだけで、ウェイトは入っていません（Version を替えても部品は
   そのまま使えます）。upgrade は、その Version の 3/4 bit の混成の記録（§7）のうち、置き場にないものを置きます。置き場を既定から変えたときは、`<置き場>/bin/k31-install.sh` を使います（その置き場に効きます。ほかのパスから呼ぶときは `-r <置き場>`）。
@@ -852,9 +905,9 @@ JSON の指定は 400（`… structured output is not available on this server n
   名前の前に月の印が出ます（エンジンを止めているときも、GPU が低いクロックで休んでいれば出ます）。
   各台に小さな常駐（`k31_clockd`、root で動く systemd のサービス）を一度だけ入れます。各台の sudo がパスワードなしで使えることが要ります:
 
-      ~/kimi31/bin/k31-install.sh clockd install      # 全台に入れる（--nodes "番号 …" で一部だけ）
-      ~/kimi31/bin/k31-install.sh clockd status       # 各台の状態とクロック
-      ~/kimi31/bin/k31-install.sh clockd remove       # 外す（クロックを戻し、ファイルは各台の ~/trash/<日付>/ へ）
+      ~/expertatlas/kimi31/bin/k31-install.sh clockd install      # 全台に入れる（--nodes "番号 …" で一部だけ）
+      ~/expertatlas/kimi31/bin/k31-install.sh clockd status       # 各台の状態とクロック
+      ~/expertatlas/kimi31/bin/k31-install.sh clockd remove       # 外す（クロックを戻し、ファイルは各台の ~/trash/<日付>/ へ）
 
   戻すときのクロックは、その台に `gpu-clock-cap.service`（`nvidia-smi -lgc 下,上`）があればその値、なければ固定なしです
   （`--up 300,2200` のように指定もできます）。常駐は head からの指示だけを受けます。下げている間に GPU が使われたら（ほかの
@@ -865,14 +918,14 @@ JSON の指定は 400（`… structured output is not available on this server n
   動いていれば緑、止まっている・答えない・入っていない・古い台があれば橙、どの台にも入っていないかオフなら灰です。問題のある台は
   名前の前に「!」が出て、行にカーソルを置くと理由が出ます。「古い版」はその台の `k31_clockd.py` がこの Version のものと違うこと
   で、Version を上げても常駐は入れ替わらないので、`clockd install` をもう一度実行します。
-- **部品を消す**（パネルにはない。エンジンを止めて）: `~/kimi31/bin/k31-weights remove <部品> --confirm <部品>`。
+- **部品を消す**（パネルにはない。エンジンを止めて）: `~/expertatlas/kimi31/bin/k31-weights remove <部品> --confirm <部品>`。
   今の起動設定で使っている部品は消せません。消したものは各台の `~/trash/<日付>/` に移るだけなので、空きを作るにはそこを消します。
 
 ## 12. 困ったとき
 
 | こと | 見るところ・すること |
 |---|---|
-| `チェック` または `起動` で「切り出し元ファイルが head の source/ にありません」 | 選択ノード上にまだ分配済みウェイトがなく、`head` の `~/kimi31/source/` にも元ファイルがない。§6（または `使い方` タブ）のパスにベースウェイトとマップを置いてからもう一度実行する |
+| `チェック` または `起動` で「切り出し元ファイルが head の source/ にありません」 | 選択ノード上にまだ分配済みウェイトがなく、`head` の `~/expertatlas/kimi31/source/` にも元ファイルがない。§6（または `使い方` タブ）のパスにベースウェイトとマップを置いてからもう一度実行する |
 | 起動画面に「ランク r は …」「ケーブルが topology.yaml と違う」 | 部品を作ったときと台・ケーブルが違う。元に戻すか、部品を作り直す |
 | ① で「一覧と合わない」 | 写しが途中か、Hugging Face の revision が違う（§6） |
 | `k31-weights plan` や `make` で `ERROR no source for ne` | EXL3 5bit の元（`source/ne-exl3-v3/`）がまだ登録されていない（§6）。落として置くか、ne5 と head6 を外して作る |
@@ -881,47 +934,47 @@ JSON の指定は 400（`… structured output is not available on this server n
 | 途中で全部止まった | どれかの台の空きメモリ（MemAvailable）が「止める空きメモリ」（既定 2 GB）を下回った。KV や同時に推論する数を下げる |
 | Pendant の台が壊れた | 替えの台を同じ配線（同じ TP の台につなぐ）で入れ、トポロジーを直し、expert の部品をもう一度作る |
 | 推論が止まったように見える | [ NODE ] の「ダンプ」で状態を残し、作り手に渡す |
-| パネルが開かない | `~/kimi31/bin/k31-install.sh status` で見る。`~/kimi31/bin/k31-install.sh launcher restart` で動かし直す。記録は `/run/k31/launcher.log` |
+| パネルが開かない | `~/expertatlas/kimi31/bin/k31-install.sh status` で見る。`~/expertatlas/kimi31/bin/k31-install.sh launcher restart` で動かし直す。記録は `/run/k31/launcher.log` |
 
 **ログ**: 既定ではメモリの上（各台の `/run/k31/<起動の時刻>/`。OS の再起動で消える）にあります。設定の「ログ」でディスクにもできます。
 
-    ~/kimi31/bin/k31ctl logs <台の id>                    # その台の最新の起動のログの一覧
-    ~/kimi31/bin/k31ctl logs <台の id> engine             # engine / pexd / front / launcher のログ
+    ~/expertatlas/kimi31/bin/k31ctl logs <台の id>                    # その台の最新の起動のログの一覧
+    ~/expertatlas/kimi31/bin/k31ctl logs <台の id> engine             # engine / pexd / front / launcher のログ
 
 ## 13. コマンドの一覧（head で）
 
 | コマンド | すること |
 |---|---|
-| `~/kimi31/bin/k31-install.sh status` | Version、ランチャー、registry の状態 |
-| `~/kimi31/bin/k31-install.sh topology-check` | トポロジーを実際の台と照らす |
-| `~/kimi31/bin/k31-install.sh push <Version> [--nodes "番号 …"]` | Version を全台（または指定した台）に配って照合 |
-| `~/kimi31/bin/k31-install.sh upgrade <Version> [--restart] [--nodes "番号 …"]` | Version を入れ替える |
-| `~/kimi31/bin/k31-install.sh rollback [--restart]` | 1 つ前の Versionに戻す |
-| `~/kimi31/bin/k31-install.sh launcher restart [<Version>]` | ランチャーを動かし直す |
-| `~/kimi31/bin/k31-install.sh clockd install\|status\|remove` | 推論がないときの GPU クロックの常駐を全台に入れる・見る・外す（§11） |
-| `~/kimi31/bin/k31-weights status` | 元ウェイト、部品、作業の一覧 |
-| `~/kimi31/bin/k31-weights plan base,ne5,head6,dspark,experts --map standard-map` | 配置試算（画面と同じ） |
-| `~/kimi31/bin/k31-weights make base,ne5,head6,dspark,experts --map standard-map` | 部品を作る（画面と同じ） |
-| `~/kimi31/bin/k31-weights make base,ne5,head6,dspark,experts --map pendant4-map --format exl3-3+mxfp4` | 12 台の 3/4 bit の混成の部品を作る（EXL3 3bit と MXFP4 の expert の部品。組み合わせが記録になければ作る） |
-| `~/kimi31/bin/k31-weights combo list` | expert の組み合わせの一覧 |
-| `~/kimi31/bin/k31-weights place build <配置>`、`place check <配置>` | 配置のファイルを各台に作る・確かめる（起動のときに自動でもする） |
-| `~/kimi31/bin/k31-weights verify <部品> [--quick]` | 各台のファイルを読み直して sha256 を照らす（--quick は名前と大きさだけ） |
-| `~/kimi31/bin/k31-weights remove <部品> --confirm <部品>` | 部品を各台の trash に移す |
-| `~/kimi31/bin/k31-launch status` | エンジンの状態、Version、選択中のノード・ウェイト設定（パネルの `[ LAUNCH ]` と `[ NODE ]` と同じ） |
-| `~/kimi31/bin/k31-launch dist-check`（別名 `precheck`） | `起動` 押下時のチェック（構成・128 GB メモリ見積もり・各選択ノードの接続/GPU/空きメモリ・コンテナ/ウェイト配置）を単独で実行 |
-| `~/kimi31/bin/k31-launch parts` | 部品（確認済みか）と、保存したウェイトセット |
-| `~/kimi31/bin/k31-launch choose --pendants <pen4\|all\|none\|番号,…> --format <exl3-3+mxfp4\|exl3-3\|mxfp4\|exl3-3+arq\|exl3-2+arq> [--non-expert bf16\|exl3-5] [--head bf16\|exl3-6] [--dspark 1\|0] [--spec-tree auto\|config\|on\|off] [--kv-size N] [--lanes 1..8] [--live-mix 1\|0]` | 使うノードと使いたいウェイト形式を選ぶ（`[ LAUNCH ]` と同じ） |
-| `~/kimi31/bin/k31-launch choose --experts <部品\|only>` / `--combo <組み合わせ> [--placement <配置>\|none] [--mix <割り当て>]` | 個別の部品名や組み合わせ・配置・割り当てを直接選ぶ（`--set <名前>` で保存したセット） |
-| `~/kimi31/bin/k31-launch choose --usage <使用頻度データ\|none>` | 起動時に読む使用頻度データを選ぶ（既定 `none`。`--learn` も互換） |
-| `~/kimi31/bin/k31-launch save <名前>` | 今の選び方をウェイトセットとして保存（「名前を付けて保存」と同じ） |
-| `~/kimi31/bin/k31-launch get [キー …]`、`set キー=値 …` | 設定を見る・変える（エンジン設定の画面と同じ確かめ。例 `set DCP=2`） |
-| `~/kimi31/bin/k31-launch start [--check]` | 起動して、段を追って「稼働中」まで待つ（2 段押しは要らない。`--check` で続けて正常性確認。Ctrl-C で見るのをやめても起動は続く） |
-| `~/kimi31/bin/k31-launch stop`、`restart [--check]` | 停止、起動し直し |
-| `~/kimi31/bin/k31-launch check` | 正常性確認（短い推論を 1 回） |
-| `~/kimi31/bin/k31ctl check` | 起動前のチェック（全台と部品） |
-| `~/kimi31/bin/k31ctl nodes` | 各台のコンテナの様子 |
-| `~/kimi31/bin/k31ctl down` | エンジンを止める（パネルの「停止」と同じ） |
-| `~/kimi31/bin/k31ctl logs <台の id> [engine\|pexd\|front\|launcher]` | ログ |
+| `~/expertatlas/kimi31/bin/k31-install.sh status` | Version、ランチャー、registry の状態 |
+| `~/expertatlas/kimi31/bin/k31-install.sh topology-check` | トポロジーを実際の台と照らす |
+| `~/expertatlas/kimi31/bin/k31-install.sh push <Version> [--nodes "番号 …"]` | Version を全台（または指定した台）に配って照合 |
+| `~/expertatlas/kimi31/bin/k31-install.sh upgrade <Version> [--restart] [--nodes "番号 …"]` | Version を入れ替える |
+| `~/expertatlas/kimi31/bin/k31-install.sh rollback [--restart]` | 1 つ前の Versionに戻す |
+| `~/expertatlas/kimi31/bin/k31-install.sh launcher restart [<Version>]` | ランチャーを動かし直す |
+| `~/expertatlas/kimi31/bin/k31-install.sh clockd install\|status\|remove` | 推論がないときの GPU クロックの常駐を全台に入れる・見る・外す（§11） |
+| `~/expertatlas/kimi31/bin/k31-weights status` | 元ウェイト、部品、作業の一覧 |
+| `~/expertatlas/kimi31/bin/k31-weights plan base,ne5,head6,dspark,experts --map standard-map` | 配置試算（画面と同じ） |
+| `~/expertatlas/kimi31/bin/k31-weights make base,ne5,head6,dspark,experts --map standard-map` | 部品を作る（画面と同じ） |
+| `~/expertatlas/kimi31/bin/k31-weights make base,ne5,head6,dspark,experts --map pendant4-map --format exl3-3+mxfp4` | 12 台の 3/4 bit の混成の部品を作る（EXL3 3bit と MXFP4 の expert の部品。組み合わせが記録になければ作る） |
+| `~/expertatlas/kimi31/bin/k31-weights combo list` | expert の組み合わせの一覧 |
+| `~/expertatlas/kimi31/bin/k31-weights place build <配置>`、`place check <配置>` | 配置のファイルを各台に作る・確かめる（起動のときに自動でもする） |
+| `~/expertatlas/kimi31/bin/k31-weights verify <部品> [--quick]` | 各台のファイルを読み直して sha256 を照らす（--quick は名前と大きさだけ） |
+| `~/expertatlas/kimi31/bin/k31-weights remove <部品> --confirm <部品>` | 部品を各台の trash に移す |
+| `~/expertatlas/kimi31/bin/k31-launch status` | エンジンの状態、Version、選択中のノード・ウェイト設定（パネルの `[ LAUNCH ]` と `[ NODE ]` と同じ） |
+| `~/expertatlas/kimi31/bin/k31-launch dist-check`（別名 `precheck`） | `起動` 押下時のチェック（構成・128 GB メモリ見積もり・各選択ノードの接続/GPU/空きメモリ・コンテナ/ウェイト配置）を単独で実行 |
+| `~/expertatlas/kimi31/bin/k31-launch parts` | 部品（確認済みか）と、保存したウェイトセット |
+| `~/expertatlas/kimi31/bin/k31-launch choose --pendants <pen4\|all\|none\|番号,…> --format <exl3-3+mxfp4\|exl3-3\|mxfp4\|exl3-3+arq\|exl3-2+arq> [--non-expert bf16\|exl3-5] [--head bf16\|exl3-6] [--dspark 1\|0] [--spec-tree auto\|config\|on\|off] [--kv-size N] [--lanes 1..8] [--live-mix 1\|0]` | 使うノードと使いたいウェイト形式を選ぶ（`[ LAUNCH ]` と同じ） |
+| `~/expertatlas/kimi31/bin/k31-launch choose --experts <部品\|only>` / `--combo <組み合わせ> [--placement <配置>\|none] [--mix <割り当て>]` | 個別の部品名や組み合わせ・配置・割り当てを直接選ぶ（`--set <名前>` で保存したセット） |
+| `~/expertatlas/kimi31/bin/k31-launch choose --usage <使用頻度データ\|none>` | 起動時に読む使用頻度データを選ぶ（既定 `none`。`--learn` も互換） |
+| `~/expertatlas/kimi31/bin/k31-launch save <名前>` | 今の選び方をウェイトセットとして保存（「名前を付けて保存」と同じ） |
+| `~/expertatlas/kimi31/bin/k31-launch get [キー …]`、`set キー=値 …` | 設定を見る・変える（エンジン設定の画面と同じ確かめ。例 `set DCP=2`） |
+| `~/expertatlas/kimi31/bin/k31-launch start [--check]` | 起動して、段を追って「稼働中」まで待つ（2 段押しは要らない。`--check` で続けて正常性確認。Ctrl-C で見るのをやめても起動は続く） |
+| `~/expertatlas/kimi31/bin/k31-launch stop`、`restart [--check]` | 停止、起動し直し |
+| `~/expertatlas/kimi31/bin/k31-launch check` | 正常性確認（短い推論を 1 回） |
+| `~/expertatlas/kimi31/bin/k31ctl check` | 起動前のチェック（全台と部品） |
+| `~/expertatlas/kimi31/bin/k31ctl nodes` | 各台のコンテナの様子 |
+| `~/expertatlas/kimi31/bin/k31ctl down` | エンジンを止める（パネルの「停止」と同じ） |
+| `~/expertatlas/kimi31/bin/k31ctl logs <台の id> [engine\|pexd\|front\|launcher]` | ログ |
 
 - `k31-weights make` は約 20 分、終わるまで戻りません。ssh が切れても止まらないよう、tmux か `nohup` で走らせてください。
   進み具合は、別の端末で `k31-weights status`（`job` の行）で見られます。パネルから作るときは、この心配はありません。

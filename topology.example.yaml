@@ -2,19 +2,42 @@
 # the nodes). The names and addresses are made up: write your own (K31_GUIDE_ja.md §4, README.md "Topology").
 #   schema: 1 (always)          user: the user on every node        host_root: the root, an absolute path (not ~)
 #   head: the head node's id (a TP node, rank 0)
+#   source_nodes: optional node id(s) holding un-sliced base weights under <host_root>/source/ (e.g. "0 1" or [0, 1];
+#     defaults to head alone; head may also be listed to share storage across head + peer nodes)
 #   tz: the logs' time zone, an IANA name (Asia/Tokyo, UTC, America/New_York; timedatectl list-timezones), not JST
-#   nccl: the TP nodes' RDMA device (hca) and interface (socket_ifname) for NCCL
-#   pendant_link: the Pendant cables' RDMA devices and interfaces (as many of each: the two halves of a CX7 port)
+#   topology: optional TP fabric mode: "auto" (default), "full" (200GbE switch), or "ring4" (4-node switchless 200GbE ring)
+#   nccl: the TP nodes' RDMA device(s) (hca) and interface (socket_ifname) for NCCL; optional on a 4-node switchless ring
+#     (on ring4, hca defaults to all 4 CX7 halves "rocep1s0f0,roceP2p1s0f0,rocep1s0f1,roceP2p1s0f1" and socket_ifname uses
+#     each node's management LAN interface automatically)
+#   pendant_link: the Pendant cables' RDMA devices and interfaces (optional on 4-node TP4 standalone)
+#   pendant_link2: optional 2nd port on Pendant nodes when each Pendant is dual-wired to 2 TP nodes (TP8 + Pen4 2:1 tree;
+#     defaults to {devs: [rocep1s0f1, roceP2p1s0f1], ifnames: [enp1s0f1np1, enP2p1s0f1np1]}); on a dual-wired Pendant node
+#     add link2: {addr: 10.2.<tp2>.2, peer: <tp2>} beside link: {addr: 10.2.<tp1>.2, peer: <tp1>}
 #   registry_port: the head's registry (127.0.0.1 only)
-#   roles.tp_nodes: the 8 TP node ids in rank order, one quoted string ("0 1 ...", the head first)
+#   roles.tp_nodes: the 4 or 8 TP node ids in rank order, one quoted string ("0 1 ...", the head first)
 #   nodes: every node: id (0-999), name, addr (the management address, as in the head's ~/.ssh/known_hosts);
-#     a TP node: tp: {addr: its NCCL address (on nccl.socket_ifname), gid: the RoCE v2 GID index of that IPv4 on nccl.hca}
+#     a TP node on a switch: tp: {addr: its NCCL address (on nccl.socket_ifname), gid: the RoCE v2 GID index on nccl.hca}
+#     a TP node on a 4-node switchless ring: tp: true   (each link half has its own /24 on enp1s0f0/1 + enP2p1s0f0/1)
 #     a node with a Pendant cable: link: {addr: its address on the cable (the first of pendant_link.ifnames)};
 #     on the Pendant side also peer: the TP node's id
 # The device and interface names below are a DGX Spark's (CX7: rocep1s0f0/1, roceP2p1s0f0/1).
+#
+# Example (4-node switchless TP4 ring, crossed port 0 -> next node's port 1, 2 x /24 per link):
+#   schema: 1
+#   user: k31
+#   host_root: /home/k31/expertatlas/kimi31
+#   tz: UTC
+#   head: 0
+#   topology: auto
+#   roles: {tp_nodes: "0 1 2 3"}
+#   nodes:
+#     - {id: 0, name: node-0, addr: 10.0.0.10, tp: true}
+#     - {id: 1, name: node-1, addr: 10.0.0.11, tp: true}
+#     - {id: 2, name: node-2, addr: 10.0.0.12, tp: true}
+#     - {id: 3, name: node-3, addr: 10.0.0.13, tp: true}
 schema: 1
 user: k31
-host_root: /home/k31/kimi31
+host_root: /home/k31/expertatlas/kimi31
 tz: UTC
 head: 0
 nccl: {hca: rocep1s0f1, socket_ifname: enp1s0f1np1}

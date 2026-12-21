@@ -1,0 +1,58 @@
+{
+ "schema": 1,
+ "name": "place-p4-25",
+ "kind": "placement",
+ "label": "coding default",
+ "note": "Pendant 4 · 目標 25 %（実測で 20〜25 % が最も速い）· seed-ops8 の回数",
+ "base": "experts-exl3-3-957a2cfd",
+ "mx": "experts-mxfp4-957a2cfd",
+ "aid": "957a2cfd",
+ "combo": "combo-2980f3d5",
+ "map_sha256": "4348a350d2303c911c7f28f98fc0ac26ef26edac07a5028b3f14e5e43f85853d",
+ "n_pex": 4,
+ "homes": [
+  7,
+  6,
+  5,
+  2
+ ],
+ "target": 25.0,
+ "share": {
+  "before": 32.97,
+  "after": 25.08,
+  "after_min": 24.55,
+  "after_max": 28.1
+ },
+ "reach": {
+  "min": 16.22,
+  "max": 71.04
+ },
+ "unreachable": 4,
+ "moved": 8714,
+ "to_tp": 4357,
+ "to_pendant": {
+  "p0": 1100,
+  "p1": 1096,
+  "p2": 1075,
+  "p3": 1086
+ },
+ "recv_bytes": {
+  "tp_rank": 16421287754,
+  "p0": 33166704666,
+  "p1": 33046098467,
+  "p2": 32412915924,
+  "p3": 32744582971
+ },
+ "balance": {
+  "mean": 1.0612,
+  "worst": 1.3894
+ },
+ "first": "mix-17192-3805ab5f",
+ "first_share4": 51.07,
+ "usage": [
+  "seed-ops8.json"
+ ],
+ "made_by": "k31_place.py",
+ "made_unix": 1796312242,
+ "default_by": "the publishers' default"
+}

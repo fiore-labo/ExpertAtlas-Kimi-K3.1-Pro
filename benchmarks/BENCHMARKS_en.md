@@ -14,6 +14,8 @@ Raw machine-readable results across all 11 domains are provided in [`method_a_b3
 - **Evaluated Configuration**: Live Expert Atlas **TP8 `EXL3 2/3/4-bit (ARQ Slice-8)`** endpoint (`K31_NE=k5`, `K31_HEAD=k6`, `128K KV`, `DCP=8`, `5.60 GB/rank` ARQ buddy pool with `60%` 4-bit share)
 - **Scoring Protocol**: 3 evenly-spaced cuts per domain across all 11 domains (**33 cuts = `67,551` scored token positions**, including `27,270` Assistant generation positions), evaluated with exact IEEE-754 `float64` full-vocabulary (`163,840`) `log_softmax` forward $\mathrm{KL}(P_{\text{teacher}} \parallel P_{\text{quant}})$ in nats and Top-1 agreement
 
+> Note: the Method A figures in §1–§5 come from subsets of `11` / `33` cuts and count the assistant span differently from the `E8-1.15bpw` card. For all `512` cuts counted as on the card, see **§7**.
+
 ### 1.1 Global Summary
 
 | Span & Metric | **Expert Atlas `TP8 2/3/4-bit ARQ`** | `E8-1.15bpw` (Published on Same Dataset) | Comparison |
@@ -153,6 +155,7 @@ Raw machine-readable results across all 11 domains are provided in [`method_a_b3
     2. **Zero-Thrash Uncertainty-Weighted `4-bit` Promotion**: Boosts promotion priority for experts routed on near-tie decision/carry tokens (`margin < 0.85`) while keeping `1-hit < 16` eviction hysteresis intact so critical specialist experts win `4-bit` slots without thrashing resident pools.
     3. **Rank-Unanimous Confidence-Gated Pass-2 Bypass (with High-Confidence Prefix Split & Final-Answer Stop-Chunk Protection)**: Once the arena is warmed, non-terminal chunks (`>= 9` tokens, no `stop` token so final answer digits are always `4-bit` Pass-2 verified) where every token satisfies `margin >= 2.40` (clamped mean `>= 4.00`) and all TP ranks unanimously confirm pre-promotion residency (`w_34b >= 22%`, `w_ge2b >= 35%`, `0` severe row misses) **skip rollback, skip NVMe wait, and skip Pass-2 verification in `0.00 ms`**, committing Pass-1's already-advanced KV/KDA/DSpark state directly (**`13` bypassed chunks = `+138` zero-cost tokens** in a single benchmark sweep).
     4. **Adaptive Self-SpecTree CUDA-Graph Verification**: On uncertain chunks (`margin < 0.75`), Pass 1 shortens tail drafting and grafts `DSpark`-extended 2nd-place branches (plus 3rd-place siblings when `margin_13 < 0.55`) into a `T <= 16` verification tree, verified in a **single `eng_forward_tree` CUDA Graph launch (`86.5–100.0%` acceptance, `30` 2nd-place branch rescues saving `+63` verified tokens)**.
+    5. **4-Stage Full-Timeline Async NVMe `O_DIRECT` Prefetch Overlap (`OVERLAP=1` Default, `0 B` Extra Memory)**: Driven by a unified exact per-layer Step-A + Step-B arena slot simulator (`tp2_pfc_run_sim`), overlaps background NVMe `O_DIRECT` reads + CRC64 checks across four previously idle windows into the existing pinned `pfc` cache: (i) **between Pass-1 sub-steps**, (ii) **layer-live zero-copy `E->xl_log` polling during Pass-1 GPU execution** (dispatching every 24 retired layers and handing back to `k31_sync` spin at `L >= 68` for `0.0 µs` wakeup jitter), (iii) **post-prefill tail expert staging during DSpark prompt digest**, and (iv) **next-chunk threshold-crossing speculative prefetch during Pass-2 GPU verification (`~230 ms`)**. Achieves **`65.4%` Cold (up to `85–86%`) / `81.2%` Warm `pfc` cache hit rates**, cutting promotion barrier wall time (`prom_s`) by **`-62.1%` Cold (`23.87 s -> 9.04 s`) / `-75.3%` Warm (`15.30 s -> 3.78 s`, down to `5.6%` of decode time)**.
   - **`0 ms` Live Switching**: Toggleable live without restart via the Control Panel's **Precision Mode (`1-Pass` / `High-Precision 2-Pass 3/4-bit`)** (`POST /v1/schedule {"two_pass": true/false}`) or per OpenAI API request via **`"k31_high_precision": true/false`**, with automatic `1-bit` restoration (`0b_borrowed = 0`) upon returning to 1-Pass.
 - **5-Task Exact-Match Reasoning, Combinatorics & Bitwise Code-Tracing Benchmark**:
   - Tasks: Diophantine squares (`n^2 + 19n + 48 = k^2`), large modular exponentiation (`(7^2026 + 11^2026) mod 100`), 5-iteration 16-bit C shift/XOR loop trace, constrained derangements (`p(i) != i, p(1) != 2`), and non-homogeneous linear recurrence (`a_9`) at `temperature = 0` with thinking enabled.
@@ -160,8 +163,9 @@ Raw machine-readable results across all 11 domains are provided in [`method_a_b3
 | Decode Mode | Live Resident `4-bit` Experts | `Top-16` `4-bit` Hit Share<br>*(Unweighted 16-Pick `eff_bpw`)* | **5-Task Exact-Match Score** | C Bitwise Trace / Derangements<br>(`expect: 7393 / 212`) | Measured Decode Throughput, Acceptance & Short TTFT |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | **Normal 1-Pass** (Default Fast Mode) | `218 / 82,432` (`0.26%`) | `6.4%` *(`1.444 bpw`)* | **`3 / 5` (`60%`)** | `18974` (FAIL) / `196` (FAIL) | **`22.6–32.6 tok/s`** *(avg `26.5 tok/s` / TTFT `1.2 s`)* |
-| **High-Precision 2-Pass Confidence-Skip + SpecTree (Default `K=16, MT=0.75, SKIP_M=2.40` Cold)** | **`4,726 / 82,432` (`5.73%`)** | **`38.2%` *(~`75%` weight mass / `2.283 bpw`)*** | **`5 / 5` (`100%`)** | **`7393` (PASS)** / **`212` (PASS)** | **`10.8–16.4 tok/s`** *(aggregate **`13.5 tok/s`** / **`86.5–100.0%`** acc, `11` skips `+119 tok`, `25` rescues `+54 tok` / TTFT `2.7–5.7 s`)* |
-| **High-Precision 2-Pass Confidence-Skip + SpecTree (Default `K=16, MT=0.75, SKIP_M=2.40` Warm)** | **`4,726 / 82,432` (`5.73%`)** | **`38.2%` *(~`75%` weight mass / `2.283 bpw`)*** | **`4 / 4` (`100%`)** | **`212` (PASS)** *(100% warm match)* | **`11.8–17.7 tok/s`** *(aggregate **`13.9 tok/s`**, task mean **`14.3–14.4 tok/s`** / **`92.5–98.8%`** acc / TTFT `2.6–3.3 s`)* |
+| **High-Precision 2-Pass 4-Stage Async NVMe Overlap + Confidence-Skip + SpecTree (Default `OVERLAP=1, K=16, MT=0.75, SKIP_M=2.40` Cold)** | **`4,726 / 82,432` (`5.73%`)** | **`38.2%` *(~`75%` weight mass / `2.283 bpw`)*** | **`5 / 5` (`100%`)** | **`7393` (PASS)** / **`212` (PASS)** | **`11.5–19.4 tok/s`** *(aggregate **`14.56 tok/s`** [`+13.0%`] / **`65.4%`** `pfc` hit [up to `85–86%`], `prom` **`-62.1%`** [`23.87s -> 9.04s`] / mean TTFT **`3.29 s`**)* |
+| **High-Precision 2-Pass 4-Stage Async NVMe Overlap + Confidence-Skip + SpecTree (Default `OVERLAP=1, K=16, MT=0.75, SKIP_M=2.40` Warm)** | **`4,726 / 82,432` (`5.73%`)** | **`38.2%` *(~`75%` weight mass / `2.283 bpw`)*** | **`4 / 4` (`100%`)** | **`212` (PASS)** *(100% warm match)* | **`13.5–19.0 tok/s`** *(aggregate **`15.28 tok/s`** [`+12.8%`], task mean **`15.79 tok/s`** / **`81.2%`** `pfc` hit, `prom` **`-75.3%`** [`15.30s -> 3.78s`])* |
+| *(Ref)* High-Precision 2-Pass Synchronous Promotion (`OVERLAP=0` Cold / Warm) | `4,726 / 82,432` (`5.73%`) | `38.2%` *(`2.283 bpw`)* | **`5 / 5` (`100%`)** | **`7393` (PASS)** / **`212` (PASS)** | `10.8–17.7 tok/s` *(Cold agg `12.9–13.5 tok/s`, Warm agg `13.6–13.9 tok/s`)* |
 | *(Ref)* High-Precision 2-Pass Adaptive Self-SpecTree Only (`SKIP_M=0` Cold / Warm) | `4,719 / 82,432` (`5.7%`) | `38.4%` *(`2.282 bpw`)* | **`5 / 5` (`100%`)** | **`7393` (PASS)** / **`212` (PASS)** | `10.6–17.0 tok/s` *(Cold agg `13.3 tok/s`, Warm agg `13.1 tok/s` [mean `13.7`])* |
 | *(Ref)* High-Precision 2-Pass Linear Draft (`MT=0, SKIP_M=0` Cold / Warm) | `4,719 / 82,432` (`5.7%`) | `38.4%` *(`2.282 bpw`)* | **`5 / 5` (`100%`)** | **`7393` (PASS)** / **`212` (PASS)** | `10.2–17.5 tok/s` *(Cold agg `12.6 tok/s`, Warm `13.6 tok/s` / `78.5–96.5%` acc)* |
 | *(Ref)* High-Precision 2-Pass Deep-Borrow (`544`/L, Eager Sync) | `12,278 / 82,432` (`14.9%`) | `69.2%` *(`3.210 bpw`)* | **`5 / 5` (`100%`)** | **`7393` (PASS)** / **`212` (PASS)** | `3.4–6.7 tok/s` *(avg `5.5 tok/s` / TTFT `8.9 s`)* |
@@ -179,7 +183,7 @@ Raw machine-readable results across all 11 domains are provided in [`method_a_b3
 | **Hard Tokens (`Assistant H ≥ 1.0`) KLD** | **`0.06642`** | **`0.06682`** | `0.22540` | `0.15613` | `0.04384` / `0.04289` | **`3.39×` lower than 1-Pass, `2.35×` lower than `E8`** |
 | **Hard Tokens (`Assistant H ≥ 1.0`) Top-1** | **`84.57%`** | **`84.86%`** | `71.02%` | `77.43%` | `85.53%` / `85.51%` | **`+13.55 pt` vs 1-Pass, `+7.14 pt` vs `E8`** |
 | **All-Position Median (`p50`) KLD** | **`0.02766`** | `0.02802` | `0.04974` | `0.03310` | `0.00791` / `0.01506` | **`1.20×` better than `E8-1.15bpw`** *(Fast `X2=64` prompt)* |
-| **Live Decode / 2K Prefill Speed** | **`13.5–14.4 tok/s`** *(peak `17.7`)*<br>Prefill `465–568 tok/s` | `13.1–13.7 tok/s`<br>Prefill `465–568 tok/s` | **`23.7–60.9 tok/s`**<br>Prefill `465–568 tok/s` | Prefill `489 tok/s` | TP8: `27.7` / `962 tok/s`<br>TP4 NVMe: `4.3–6.0` / `123` | **`2.3–3.0×` faster than TP4 NVMe (`4.3–6.0 tok/s`), `0 ms` live toggle with 1-Pass** |
+| **Live Decode / 2K Prefill Speed** | **`14.6–15.8 tok/s`** *(peak `19.4`)*<br>Prefill `465–568 tok/s` | `13.1–13.7 tok/s`<br>Prefill `465–568 tok/s` | **`23.7–60.9 tok/s`**<br>Prefill `465–568 tok/s` | Prefill `489 tok/s` | TP8: `32.3` / `934 tok/s`<br>TP4 NVMe: `4.3–6.0` / `123` | **`2.5–3.3×` faster than TP4 NVMe (`4.3–6.0 tok/s`), `0 ms` live toggle with 1-Pass** |
 
 - **Lossless Confidence-Gated Zero-Cost Pass-2 Bypass (`SKIP_M=2.40, SKIP_A=4.00`)**: Across the 11-domain sweep, **`60` chunks (`+960` tokens = `10.5%` of all `9,121` Assistant tokens, including `21/101` chunks = `+336 tok` on `math` and `39/54` chunks = `72.2%` / `+624 tok` on `longctx`) bypassed Pass 2 in `0.00 ms`**, cutting evaluation wall time by `-10.5%` overall (`-39.8%` on `longctx`, `-14.9%` on `math`) with **`ΔKLD = -0.00020` nats (`0.02609` vs `0.02629`, zero KLD degradation)** relative to 100% Pass-2 verification.
 
@@ -240,7 +244,7 @@ Evaluated in IEEE-754 `float64` full-vocabulary (`163,840`) `log_softmax` on the
 | **All-Position `p50` / `p90` KLD** | **`0.00440`** / **`0.2484`** | **`0.01333`** / **`0.5143`** | **`0.02766`** / `0.9038` | `0.03310` / `0.7313` | **`TP8+Pen4`: `7.52×` lower `p50`, `2.94×` lower `p90`** |
 | **All-Position Top-1** | **`89.04%`** *(BF16hd `89.10%`)* | **`85.04%`** *(BF16hd `85.08%`)* | `81.91%` *(Prompt `X2=64`)* | `82.98%` | **`TP8+Pen4`: `+6.06 pt`, `TP8`: `+2.06 pt`** |
 | **Equal-11 Domain Mean KLD** | **`0.24814`** *(BF16hd `0.24811`)* | `0.34357` *(33-cut **`0.19844`**)* | `0.51267` *(Prompt `X2=64`)* | `0.28851` *(full set)* | **`TP8+Pen4`: `1.16×` better even on 11-cut subset** |
-| **Decode / Long Prefill Speed** | **Mean `35.08` (peak `36.71`)**<br>**Prefill `928.3–929.3 tok/s`** | **Mean `32.28` (peak `33.71`)**<br>**Prefill `900.7–934.1 tok/s`** | **`13.5–14.4` (1-Pass `24–61`)**<br>**Prefill `465–568 tok/s`** | Prefill `489 tok/s` | **`~1.9×` faster Prefill & up to `10.4×` lower Asst KLD** |
+| **Decode / Long Prefill Speed** | **Mean `35.08` (peak `36.71`)**<br>**Prefill `928.3–929.3 tok/s`** | **Mean `32.28` (peak `33.71`)**<br>**Prefill `900.7–934.1 tok/s`** | **`14.6–15.8` (peak `19.4` / 1-Pass `24–61`)**<br>**Prefill `465–568 tok/s`** | Prefill `489 tok/s` | **`~1.9×` faster Prefill & up to `10.4×` lower Asst KLD** |
 
 #### Per-Domain Breakdown (`K31_TP8_FAST=1`): `TP8 + Pen4 (3/4-bit)` vs `TP8 (2/3/4-bit ARQ)` vs `E8-1.15bpw`
 
@@ -295,3 +299,143 @@ Measured accuracy, latency, memory footprint, and text-only A/B regression check
 | **8K Cold Prefill** (`8,192` tok, HTTP / Engine) | HTTP Mean `916.4 tok/s` | HTTP Mean **`912.0`** / Engine **`919.4 tok/s`** (`8.91 s`) | `-0.5%` (zero regression) |
 | **16K Cold Prefill** (`16,384` tok, Engine / HTTP) | Engine `17.92 s` (`914.3`) / HTTP Mean `906.8 tok/s` | Engine **`17.93 s` (`913.8`)** / HTTP Mean **`908.5 tok/s`** | **`+0.2%` (zero regression)** |
 | **Greedy Decode** (`SpecTree Auto`, 3 tasks × `256` tok pure SSE) | **Mean `35.08` / Peak `36.71 tok/s`** | **Mean `35.35` / Peak `37.51 tok/s`** | **`+0.8%` (zero regression)** |
+
+---
+
+## 7. Method A on the Full Set (all `512` cuts of `cuts-2048/` + all `128` windows of `windows-8192/`): Same Conditions as the Published `E8-1.15bpw` Card
+
+The Method A figures in §1–§5 come from subsets of `11` or `33` cuts, counted without the header tokens of a reply. This chapter re-scores with **the same full set and the same counting** as the published `E8-1.15bpw` card (measured `2026-12-20` to `2026-12-21`). Ratios elsewhere that divide a subset figure by a card figure (such as `10.39×` and `4.93×` in §5.3) are not same-condition comparisons. **Use this chapter when comparing with the card.** Under the same conditions (`E8-1.15bpw`: `0.07391`), Assistant KLD is `0.01501` for `TP8 + Pen4` (`1 / 4.92`), `0.03145` for `TP8` standalone (`1 / 2.35`) and `0.06596` for `TP4` on the prefill path (`1 / 1.12`).
+
+Raw data: [`method_a_b300_teacher_logits_full512_tp8_pen4.json`](method_a_b300_teacher_logits_full512_tp8_pen4.json) (12 nodes, all 512 cuts), [`method_a_b300_teacher_logits_full512_tp8_r2.json`](method_a_b300_teacher_logits_full512_tp8_r2.json) (8 nodes, all 512 cuts), [`method_a_b300_teacher_logits_full512_tp4_prefill.json`](method_a_b300_teacher_logits_full512_tp4_prefill.json) (4 nodes, all 512 cuts), [`method_a_b300_teacher_logits_full128w_tp8_pen4.json`](method_a_b300_teacher_logits_full128w_tp8_pen4.json) (12 nodes, all 128 windows), [`method_a_b300_teacher_logits_full128w_tp8_r2.json`](method_a_b300_teacher_logits_full128w_tp8_r2.json) (8 nodes, all 128 windows), [`method_a_b300_teacher_logits_teacher_self_128_r2.json`](method_a_b300_teacher_logits_teacher_self_128_r2.json) (teacher vs teacher).
+
+### 7.1 Protocol
+
+- **Dataset**: [`brandonmusic/Kimi-K3.1-Pro-Teacher-Logits`](https://huggingface.co/datasets/brandonmusic/Kimi-K3.1-Pro-Teacher-Logits) (revision `9de5cfc2`), all `512` cuts of `cuts-2048/` (`1,048,064` positions) and all `128` windows of `windows-8192/` (`1,048,448` positions). Every file verified by `sha256`.
+- **Capture and scoring**: each cut (window) runs from position 0 with a cold restore (`k31_cold`) as a single prefill forward pass, and the final hidden state of every position is saved. It is multiplied by the `lm_head` that the configuration serves and scored over the full `163,840` vocabulary with IEEE-754 `float64` `log_softmax`: $\mathrm{KL}(P_{\text{teacher}} \parallel P_{\text{quant}})$ in nats, plus Top-1 agreement.
+- **Assistant span (as on the card)**: from the header of an assistant message (the `7` tokens of `<|open|>message role="assistant"<|sep|>`) through its closing tag. A reply that began before the cut is not counted. This gives `334,128` assistant positions on `cuts-2048/` and `650,244` on `windows-8192/`, exactly the card's counts.
+- **Cross-check**: the `17` figures that depend only on the teacher (total positions, assistant positions, counts and means of the 3 entropy buckets, hard-token counts of 9 domains) all match the card. The card labels its low-entropy bucket `H < 0.1`, but the counts and means match at `H < 0.2`; the tables here use `0.2`.
+- **Configurations measured** (all three were captured on the prefill path at every position; see §7.5):
+  - **`TP8 + Pen4` (12 nodes)**: `EXL3-3 + MXFP4` 3/4-bit mixing (live swap), uncompressed `BF16 lm_head`, KV `1,179,648`.
+  - **`TP8` standalone (8 nodes)**: `EXL3 2-bit` fully resident + `3/4-bit ARQ`, `EXL3 6-bit lm_head` (`K31_HEAD=k6`). Re-measured on `2026-12-21` with the build that also uses unused KV pages for 3/4-bit promotion (comparison with the first measurement in §7.5). `cuts-2048/`: KV `1,179,648`, permanent promotion pool `4,500 MiB` (`6,294` experts, plus up to `5,288` in unused KV pages); `windows-8192/`: KV `1,048,576`, permanent pool `4,600 MiB` (`6,435` experts, plus up to `4,680`).
+  - **`TP4` standalone (4 nodes)**: `EXL3 1/2-bit + 3/4-bit ARQ` fully resident, `EXL3 6-bit lm_head` (`K31_HEAD=k6`), KV `606,208`.
+
+### 7.2 All `512` cuts of `cuts-2048/` (`1,048,064` positions, `334,128` assistant)
+
+| Segment / metric | **`TP8 + Pen4` (12 nodes)**<br>`EXL3-3 + MXFP4` 3/4-bit mixing | **`TP8` standalone (8 nodes)**<br>`EXL3 2/3/4-bit ARQ` | **`TP4` standalone (4 nodes)**<br>`1/2/3/4-bit` resident, prefill path | `E8-1.15bpw`<br>(published card) | `TP8 + Pen4` vs `E8-1.15bpw` |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **Assistant mean KLD** | **`0.01501` (`nKL 0.0178`)** | `0.03145` (`nKL 0.0372`) | `0.06596` (`nKL 0.0780`) | `0.07391` (`nKL 0.0874`) | **error `1 / 4.92`** |
+| **Assistant Top-1 agreement** | **`96.78%`** | `94.43%` | `91.08%` | `90.54%` | **`+6.24 pt`** |
+| **Hard tokens (`Assistant H ≥ 1.0`) KLD** | **`0.03644`** | `0.07252` | `0.14646` | `0.15613` | **error `1 / 4.28`** |
+| **Hard tokens (`Assistant H ≥ 1.0`) Top-1** | **`92.00%`** | `86.33%` | `78.54%` | `77.43%` | **`+14.57 pt`** |
+| Prompt segment KLD / Top-1 | `0.25400` / `89.58%` | `0.34061` / `85.96%` | `0.46613` / `81.58%` | `0.41527` / `79.44%` | `1 / 1.63` (§7.4) |
+| All positions, equal-weight over 11 domains, KLD | `0.13973` | `0.19904` | `0.29270` | `0.28851` | `1 / 2.06` (§7.4) |
+| All positions, plain mean KLD (95% interval) | `0.17781` [`0.1478`, `0.2106`] | `0.24205` [`0.2059`, `0.2806`] | `0.33855` [`0.2949`, `0.3849`] | `0.30645` [`0.2770`, `0.3365`] | `1 / 1.72` (§7.4) |
+| All positions KLD median (`p50`) / `p90` | `0.0024` / `0.0734` | `0.0077` / `0.1967` | `0.0210` / `0.4512` | `0.0331` / `0.7313` | `1 / 13.91` / `1 / 9.97` |
+| All positions KLD `p99` / `p99.9` | `5.6405` / `12.1193` | `6.6610` / `12.9968` | `7.6703` / `13.8115` | `4.6036` / `8.2453` | `1.23×` / `1.47×` (§7.4) |
+| All positions Top-1 agreement | `91.88%` | `88.66%` | `84.61%` | `82.98%` | `+8.90 pt` |
+
+**By teacher entropy (assistant positions)**
+
+| Teacher entropy bucket (assistant positions) | **`TP8 + Pen4` (12 nodes)**<br>KLD / Top-1 | **`TP8` standalone (8 nodes)**<br>KLD / Top-1 | **`TP4` standalone (4 nodes)**<br>KLD / Top-1 | `E8-1.15bpw`<br>KLD / Top-1 |
+| :--- | :---: | :---: | :---: | :---: |
+| low `H < 0.2` (`140,952`) | **`0.00044` / `100.00%`** | `0.00153` / `99.99%` | `0.00410` / `99.95%` | `0.00879` / `99.86%` |
+| mid `0.2 ≤ H < 1.0` (`72,678`) | **`0.00776` / `98.47%`** | `0.02138` / `97.09%` | `0.05248` / `94.68%` | `0.06388` / `94.18%` |
+| high `H ≥ 1.0` (`120,498`) | **`0.03644` / `92.00%`** | `0.07252` / `86.33%` | `0.14646` / `78.54%` | `0.15613` / `77.43%` |
+
+**All 11 domains**
+
+| Domain (cuts) | **`TP8 + Pen4` (12 nodes)**<br>Assistant KLD / Top-1 | **`TP8` standalone (8 nodes)**<br>Assistant KLD / Top-1 | **`TP4` standalone (4 nodes)**<br>Assistant KLD / Top-1 | `E8-1.15bpw`<br>Assistant KLD / Top-1 | All-position KLD<br>**`TP8 + Pen4` (12 nodes)** / **`TP8` standalone (8 nodes)** / **`TP4` standalone (4 nodes)** / `E8-1.15bpw` |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **`agentic`** (tool use) (76) | **`0.01798` / `96.78%`** | `0.03429` / `94.87%` | `0.06933` / `91.75%` | `0.07987` / `91.02%` | `0.66774` / `0.82083` / `1.05290` / `0.76903` |
+| **`swe`** (SWE agent) (48) | **`0.02973` / `96.52%`** | `0.05107` / `94.72%` | `0.08488` / `92.38%` | `0.11157` / `91.51%` | `0.28069` / `0.37605` / `0.49621` / `0.57647` |
+| **`math`** (math reasoning) (76) | **`0.01525` / `97.61%`** | `0.02621` / `95.87%` | `0.05044` / `93.68%` | `0.05805` / `93.31%` | `0.09452` / `0.12495` / `0.17083` / `0.14856` |
+| **`science`** (science) (48) | **`0.01626` / `97.05%`** | `0.03559` / `94.19%` | `0.06298` / `91.73%` | `0.07266` / `90.81%` | `0.09012` / `0.14740` / `0.21200` / `0.18567` |
+| **`code`** (competitive programming) (48) | **`0.01022` / `96.88%`** | `0.02845` / `94.06%` | `0.05863` / `90.19%` | `0.05569` / `91.23%` | `0.07237` / `0.12598` / `0.17835` / `0.14864` |
+| **`chat_if`** (chat / instruction following) (72) | **`0.00761` / `96.98%`** | `0.02032` / `94.76%` | `0.05865` / `90.32%` | `0.07006` / `89.51%` | `0.01863` / `0.03694` / `0.09033` / `0.09384` |
+| **`multilingual`** (multilingual) (48) | **`0.01986` / `96.87%`** | `0.04299` / `93.80%` | `0.07556` / `90.32%` | `0.08974` / `89.53%` | `0.12431` / `0.20180` / `0.28410` / `0.27734` |
+| **`longctx`** (long-context transformation) (24) | **`0.00308` / `91.67%`** | `0.00717` / `91.34%` | `0.00932` / `90.17%` | `0.01158` / `87.20%` | `0.03993` / `0.05165` / `0.06643` / `0.05898` |
+| **`safety`** (safety) (24) | **`0.01710` / `95.69%`** | `0.04282` / `91.91%` | `0.12133` / `85.47%` | `0.10316` / `86.69%` | `0.11930` / `0.16951` / `0.30314` / `0.24199` |
+| **`pretrain`** (web text, prompt only) (24) | — | — | — | — | `0.02008` / `0.08830` / `0.25686` / `0.50388` |
+| **`legal`** (legal text, prompt only) (24) | — | — | — | — | `0.00928` / `0.04604` / `0.10859` / `0.16922` |
+
+### 7.3 All `128` windows of `windows-8192/` (`1,048,448` positions, `650,244` assistant) — `TP8 + Pen4` (12 nodes) and `TP8` standalone (8 nodes)
+
+`TP8 + Pen4` and `TP8` standalone were scored on `windows-8192/` (`TP4` was not). Under the same conditions the Assistant KLD (`E8-1.15bpw`: `0.04946`) is `0.00877` for `TP8 + Pen4` (`1 / 5.64`) and `0.02130` for `TP8` standalone (`1 / 2.32`). On the metrics that include positions outside the assistant span, however, `TP8` standalone is above the card (prompt-segment KLD `1.28814` vs `1.07411`, equal-weight all-position KLD `0.41343` vs `0.39413`, plain-mean all-position KLD `0.50245` vs `0.43863`); see §7.4 for how to read those positions.
+
+| Segment / metric | **`TP8 + Pen4` (12 nodes)**<br>`EXL3-3 + MXFP4` 3/4-bit mixing | **`TP8` standalone (8 nodes)**<br>`EXL3 2/3/4-bit ARQ` | `E8-1.15bpw`<br>(published card) | `TP8 + Pen4` vs `E8-1.15bpw` |
+| :--- | :---: | :---: | :---: | :--- |
+| **Assistant mean KLD** | **`0.00877` (`nKL 0.0117`)** | `0.02130` (`nKL 0.0283`) | `0.04946` (`nKL 0.0658`) | **error `1 / 5.64`** |
+| **Assistant Top-1 agreement** | **`97.65%`** | `95.35%` | `92.55%` | **`+5.10 pt`** |
+| **Hard tokens (`Assistant H ≥ 1.0`) KLD** | **`0.02312`** | `0.05304` | `0.11416` | **error `1 / 4.94`** |
+| **Hard tokens (`Assistant H ≥ 1.0`) Top-1** | **`93.64%`** | `87.57%` | `80.50%` | **`+13.14 pt`** |
+| Prompt segment KLD / Top-1 | `1.03600` / `74.69%` | `1.28814` / `69.72%` | `1.07411` / `62.99%` | `1 / 1.04` (§7.4) |
+| All positions, equal-weight over 11 domains, KLD | `0.32552` | `0.41343` | `0.39413` | `1 / 1.21` (§7.4) |
+| All positions, plain mean KLD (95% interval) | `0.39891` [`0.3017`, `0.5066`] | `0.50245` [`0.3868`, `0.6318`] | `0.43863` [`0.3555`, `0.5244`] | `1 / 1.10` (§7.4) |
+| All positions KLD median (`p50`) / `p90` | `0.0019` / `0.3693` | `0.0076` / `0.7112` | `0.0268` / `1.4409` | `1 / 13.78` / `1 / 3.90` |
+| All positions KLD `p99` / `p99.9` | `9.4035` / `15.2311` | `10.2065` / `15.8571` | `5.6677` / `9.3263` | `1.66×` / `1.63×` (§7.4) |
+| All positions Top-1 agreement | `88.93%` | `85.62%` | `81.32%` | `+7.61 pt` |
+
+**By teacher entropy (assistant positions)**
+
+| Teacher entropy bucket (assistant positions) | **`TP8 + Pen4` (12 nodes)**<br>KLD / Top-1 | **`TP8` standalone (8 nodes)**<br>KLD / Top-1 | `E8-1.15bpw`<br>KLD / Top-1 |
+| :--- | :---: | :---: | :---: |
+| low `H < 0.2` (`298,123`) | **`0.00037` / `100.00%`** | `0.00101` / `99.99%` | `0.00455` / `99.95%` |
+| mid `0.2 ≤ H < 1.0` (`139,521`) | **`0.00486` / `98.76%`** | `0.01628` / `97.29%` | `0.04684` / `95.09%` |
+| high `H ≥ 1.0` (`212,600`) | **`0.02312` / `93.64%`** | `0.05304` / `87.57%` | `0.11416` / `80.50%` |
+
+**All 11 domains**
+
+| Domain (windows) | **`TP8 + Pen4` (12 nodes)**<br>Assistant KLD / Top-1 | **`TP8` standalone (8 nodes)**<br>Assistant KLD / Top-1 | `E8-1.15bpw`<br>Assistant KLD / Top-1 | All-position KLD<br>**`TP8 + Pen4` (12 nodes)** / **`TP8` standalone (8 nodes)** / `E8-1.15bpw` |
+| :--- | :---: | :---: | :---: | :---: |
+| **`agentic`** (tool use) (19) | **`0.01428` / `97.56%`** | `0.02752` / `95.56%` | `0.05749` / `92.88%` | `1.37776` / `1.70477` / `1.29428` |
+| **`swe`** (SWE agent) (12) | **`0.05086` / `96.96%`** | `0.06521` / `96.02%` | `0.06713` / `94.53%` | `1.31250` / `1.52780` / `1.11976` |
+| **`math`** (math reasoning) (19) | **`0.00631` / `98.24%`** | `0.01620` / `96.52%` | `0.03529` / `94.76%` | `0.09725` / `0.13558` / `0.13708` |
+| **`science`** (science) (12) | **`0.00947` / `97.80%`** | `0.02487` / `95.19%` | `0.05059` / `92.88%` | `0.11872` / `0.18072` / `0.19429` |
+| **`code`** (competitive programming) (12) | **`0.00391` / `97.55%`** | `0.01446` / `94.86%` | `0.03366` / `92.53%` | `0.07078` / `0.12699` / `0.13545` |
+| **`chat_if`** (chat / instruction following) (18) | **`0.00510` / `97.45%`** | `0.01613` / `95.06%` | `0.05740` / `90.84%` | `0.03869` / `0.05776` / `0.09510` |
+| **`multilingual`** (multilingual) (12) | **`0.00996` / `97.19%`** | `0.02661` / `94.11%` | `0.06346` / `90.42%` | `0.15424` / `0.23274` / `0.28105` |
+| **`longctx`** (long-context transformation) (6) | **`0.00217` / `99.84%`** | `0.00451` / `99.74%` | `0.00537` / `99.73%` | `0.21168` / `0.23237` / `0.16913` |
+| **`safety`** (safety) (6) | **`0.01536` / `96.01%`** | `0.03877` / `92.38%` | `0.09181` / `87.63%` | `0.17060` / `0.21818` / `0.25275` |
+| **`pretrain`** (web text, prompt only) (6) | — | — | — | `0.01973` / `0.08699` / `0.49647` |
+| **`legal`** (legal text, prompt only) (6) | — | — | — | `0.00871` / `0.04380` / `0.16004` |
+
+### 7.4 The Noise Floor of This Benchmark: Teacher vs Teacher (`128` cuts, `262,016` positions)
+
+The first `2,048` tokens of window `w` in `windows-8192/` are the same tokens as cut `4w` in `cuts-2048/` (verified for all `128` pairs). For these cuts the teacher ran the same input twice (once for `cuts-2048/`, once for `windows-8192/`), so scoring one run against the other with the same method gives **the teacher's own run-to-run error, the floor below which this benchmark cannot tell models apart**.
+
+| Segment / metric | Teacher vs teacher<br>(two runs on the same input) | `TP8 + Pen4` vs teacher | `TP8` standalone vs teacher | `TP4` (prefill path) vs teacher |
+| :--- | :---: | :---: | :---: | :---: |
+| All positions KLD / Top-1 | `0.24691` / `90.66%` | `0.27767` / `89.03%` | `0.38188` / `85.13%` | `0.52423` / `80.39%` |
+| All positions, equal-weight over 11 domains, KLD | `0.19984` | `0.22546` | `0.32036` | `0.45298` |
+| All positions KLD `p99` / `p99.9` | `7.14` / `13.30` | `7.57` / `13.39` | `8.57` / `14.17` | `9.50` / `15.29` |
+| Positions with KLD above `1` (of which assistant) | `12,523` (`206`) | `13,869` (`260`) | `19,070` (`522`) | `26,606` (`956`) |
+| **Assistant KLD / Top-1 (counted as on the card)** | **`0.00792` / `98.27%`** | **`0.01203` / `97.19%`** | **`0.02871` / `94.83%`** | **`0.06117` / `91.55%`** |
+| Assistant KLD / Top-1 (content only, without the header) | `0.00252` / `98.57%` | `0.00498` / `97.53%` | `0.01721` / `95.24%` | `0.04392` / `92.00%` |
+| KLD on the `7` header tokens of a reply | `0.620` | `0.811` | `1.332` | `2.016` |
+
+- **All-position KLD, the equal-weight KLD over 11 domains and `p99` are mostly the teacher's own run-to-run error.** On the same input the teacher differs from itself by `0.247` KLD over all positions (Top-1 agreement `90.66%`); `TP8 + Pen4` is `1.12` times that, `TP8` standalone `1.55` times and `TP4` (prefill path) `2.12` times. Of the positions where `TP8 + Pen4` is more than `1` KLD away from the teacher, `90%` are positions where the teacher or `TP8 + Pen4` does not reproduce itself (rank correlation over positions `0.93`). Where both reproduce (`19%` of all positions), `TP8 + Pen4` vs teacher is `0.0033` KLD.
+- **The assistant span is where a comparison is meaningful.** The teacher differs from itself by `0.0025` (content only) to `0.0079` (counted as on the card); `TP8 + Pen4` is `1.5`–`2.0` times that, `TP8` standalone `3.6`–`6.8` times, and `TP4` (prefill path) `7.7`–`17` times.
+- **All-position KLD is usable in domains where the teacher reproduces.** In `pretrain` and `legal` the teacher differs from itself by `0.0044` / `0.0046`; over all 512 cuts the all-position KLD is `0.02008` / `0.00928` for `TP8 + Pen4`, `0.08830` / `0.04604` for `TP8` standalone, `0.25686` / `0.10859` for `TP4`, and `0.50388` / `0.16922` for `E8-1.15bpw`.
+- **`p99` / `p99.9` above the published `E8-1.15bpw` figures cannot be attributed to quantization.** On the same `128` cuts, the teacher-vs-teacher `p99` and the `TP8 + Pen4` `p99` are almost the same size. The `E8-1.15bpw` figures on these `128` cuts are not published, so no further comparison is possible.
+
+**The engine's own run-to-run difference (`TP8` standalone, one cut per domain, `11` cuts, `22,517` positions)**
+
+The engine's output is not bit-identical from run to run on the same input either. The same cuts were run a second time under the same conditions on `TP8` standalone, and the two outputs were scored against each other with the same method (teacher vs teacher and `TP8` standalone vs teacher are given on the same `11` cuts and positions).
+
+| Same `11` cuts, same positions | All positions KLD / same Top-1 | Assistant KLD / same Top-1 |
+| :--- | :---: | :---: |
+| Teacher vs teacher (two runs on the same input) | `0.2067` / `91.15%` | `0.0106` / `98.40%` |
+| `TP8` standalone vs `TP8` standalone (the same job twice) | `0.2204` / `90.52%` | `0.0118` / `97.99%` |
+| `TP8` standalone vs teacher | `0.3618` / `84.80%` | `0.0308` / `95.08%` |
+
+- **The difference between two runs of `TP8` standalone is about as large as the difference between the teacher's two runs.** An engine-vs-teacher figure contains the run-to-run difference of both sides.
+- No position had bit-identical final hidden states in the two runs (mean cosine `0.959`; `0.987` on the assistant span, `0.940` elsewhere).
+
+### 7.5 Reading Notes and Limits
+
+- **`TP8` standalone was re-measured**: the first measurement (`2026-12-20` to `2026-12-21`; permanent promotion pool of `6,294` experts only, KV `1,179,648`) gave Assistant KLD `0.03432` / Top-1 `94.07%` on `cuts-2048/` and `0.02235` / `95.17%` on `windows-8192/`. On the same cuts and the same windows, the ratio of Assistant KLD (re-measured / first) is `0.916` (95 % interval `0.900` to `0.933`) on `cuts-2048/` and `0.953` (`0.936` to `0.970`) on `windows-8192/`; the latter also includes the different KV size and permanent pool. The number of experts that can be promoted depends on the start-up settings (KV size, `PROMO_TP8_ARQ`) and on how much of the KV is in use. The package default leaves about `3 GB` of memory free at start. The "same cut run a second time" table in §7.4 was taken with the build of the first measurement. Raw data of the first measurement: [`method_a_b300_teacher_logits_full512_tp8.json`](method_a_b300_teacher_logits_full512_tp8.json), [`method_a_b300_teacher_logits_full128w_tp8.json`](method_a_b300_teacher_logits_full128w_tp8.json).
+- **Relation to the ratios in §5.3**: the `0.00712` (`TP8 + Pen4`) and `0.01500` (`TP8` standalone) in §5.3 are a subset of `11` cuts, counted without the header tokens of a reply. This run gives `0.00587` (Top-1 `97.39%`) and `0.01448` (Top-1 `96.10%`) on the same `11` cuts with that counting, and `0.00577` (Top-1 `97.09%`, `416,452` assistant positions) and `0.01857` (Top-1 `94.72%`) on all `512` cuts. Counted as on the card they are `0.01501` and `0.03145`.
+- **What the counting changes**: the `7` header tokens that the card's counting includes (`4,382` positions over all 512 cuts) carry a KLD of about `0.71` and account for `62%` of the summed Assistant KLD of `TP8 + Pen4`. The KLD of the content without the header is `0.00574`. The header is supplied by the chat template; the model does not generate it.
+- **All three are prefill-path figures**: replies are generated on the decode path. `TP4` in particular changes accuracy between 1-pass and 2-pass decode (decode-chunk scoring on `11` cuts is in §4.4). Decode-path scoring of all `512` cuts has not been done.
+- **Reproducibility**: the engine's output is not bit-identical from run to run (measured on `TP8` standalone, §7.4). For `TP8 + Pen4`, two jobs that share their first `2,048` tokens (lengths `2,048` and `8,192`) gave a mean cosine of `0.961` between the final hidden states (`0.993` on the assistant span, `0.926` elsewhere). Repeating one identical job on `TP8 + Pen4` and `TP4` has not been measured.
+- **Not measured**: `windows-8192/` on `TP4`, and the decode path on the full set.

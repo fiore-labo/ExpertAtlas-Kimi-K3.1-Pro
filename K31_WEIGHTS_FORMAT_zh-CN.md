@@ -58,7 +58,7 @@
 
 ### 2.1 源权重的放置位置与登记
 
-放在根目录（默认 `~/kimi31`）的 `source/` 中。
+放在根目录（默认 `~/expertatlas/kimi31`）的 `source/` 中。
 
 | 源权重 | 放置位置 | 内容 |
 |---|---|---|
@@ -633,7 +633,7 @@ pexd（Pendant）：
    - `placement` 按当前拓扑书写。
    - `nodes` 中写入各节点全部文件的 `[path in the part, size, sha256]`。
    - 如果是 expert 部件，还要写 `map` 和 `layers`。
-2. 执行 `~/kimi31/bin/k31-weights verify <part>`。各节点重新读取文件并比较 sha256，全部一致就会变为 `verified`。
+2. 执行 `~/expertatlas/kimi31/bin/k31-weights verify <part>`。各节点重新读取文件并比较 sha256，全部一致就会变为 `verified`。
 3. 在启动页面中选择。
 
 作者没有在自己的集群上试过这个步骤。

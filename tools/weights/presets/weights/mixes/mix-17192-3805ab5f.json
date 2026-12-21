@@ -1,0 +1,48 @@
+{
+ "schema": 1,
+ "name": "mix-17192-3805ab5f",
+ "kind": "mix",
+ "base": "experts-exl3-3-957a2cfd",
+ "mx": "experts-mxfp4-957a2cfd",
+ "aid": "957a2cfd",
+ "n_mx": 17192,
+ "sha256": "3805ab5f9093a0d2ffde1b7449d8728f260477d47d8edf280e78b17e7c066cd8",
+ "extra_bytes_an_expert": 4959502,
+ "nodes": {
+  "tp": {
+   "mx": 14664,
+   "extra_bytes": 72726141595,
+   "extra_bytes_a_rank": 9090767699
+  },
+  "p0": {
+   "mx": 632,
+   "extra_bytes": 3134405448
+  },
+  "p1": {
+   "mx": 632,
+   "extra_bytes": 3134405448
+  },
+  "p2": {
+   "mx": 632,
+   "extra_bytes": 3134405448
+  },
+  "p3": {
+   "mx": 632,
+   "extra_bytes": 3134405448
+  }
+ },
+ "layers_mixed": 92,
+ "source": {
+  "kind": "placement",
+  "placement": "place-p4-25",
+  "from": [
+   "seed-ops8.json"
+  ],
+  "decode": 0.7,
+  "prompt": 0.3,
+  "role": "first",
+  "made_unix": 1796312242
+ },
+ "usage_share": 0.5107,
+ "placement": "place-p4-25"
+}

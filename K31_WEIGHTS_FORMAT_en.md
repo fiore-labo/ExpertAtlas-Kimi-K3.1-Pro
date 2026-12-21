@@ -59,7 +59,7 @@ bytes, so that a person can read it, or give it to an AI for help.
 
 ### 2.1 Where the sources go, and registering them
 
-Put them in `source/` in the root (default `~/kimi31`).
+Put them in `source/` in the root (default `~/expertatlas/kimi31`).
 
 | Source | Location | Contents |
 |---|---|---|
@@ -643,7 +643,7 @@ The launcher uses only `verified` parts that have a record.
    - Write `placement` as in the current topology.
    - In `nodes`, write `[path in the part, size, sha256]` for every file on each node.
    - For an expert part, also write `map` and `layers`.
-2. Run `~/kimi31/bin/k31-weights verify <part>`. Each node reads the files again and compares the sha256; if everything matches, the part becomes `verified`.
+2. Run `~/expertatlas/kimi31/bin/k31-weights verify <part>`. Each node reads the files again and compares the sha256; if everything matches, the part becomes `verified`.
 3. Choose it on the launch screen.
 
 This procedure has not been tested on the maker's fleet.

@@ -3,7 +3,7 @@
 # the K3.1 package on a DGX Spark fleet, run on the head node (topology.yaml's head) as the fleet's user.
 # It lives in every release (/opt/k31/tools/k31-install.sh) and is copied to <root>/bin/ by init and every upgrade.
 #
-#   k31-install.sh [-r ROOT] COMMAND ...          ROOT: the fleet's root on this node (default: the root whose bin/ this is, else ~/kimi31)
+#   k31-install.sh [-r ROOT] COMMAND ...          ROOT: the fleet's root on this node (default: the root whose bin/ this is, else ~/expertatlas/kimi31)
 #
 #   stage NAME --tools DIR --k31 [HOST:]FILE --pexd [HOST:]FILE [--llg [HOST:]FILE]
 #                      a release's contents in ROOT/stage/NAME (bin/k31, bin/pexd, tools/: the launcher, k31ctl.sh, the
@@ -45,11 +45,18 @@
 #                      SHA256SUMS: for another fleet's <root>/source/
 #   prune [--keep N]   on every node the k31:<release> images nobody needs (not running, not the conf's, not the
 #                      launcher's, not the one that ran before, not the newest N, default 3) untagged
-#   init --release RELEASE [--topology FILE]
+#   init --release RELEASE [--topology FILE] [--head ID] [--source-nodes "ID,..."]
 #                      the first install on a fleet (or this fleet taken over from the host launcher): the nodes checked,
-#                      /run/k31 at boot (tmpfiles.d), ROOT's directories, the launcher's own ssh key (authorized on every
-#                      node, the known hosts from this user's), the conf moved to ROOT/conf and migrated to CONF_SCHEMA 2,
-#                      the registry, ROOT/bin (this script, k31-bootstrap.sh, k31ctl), the release given out, the launcher
+#                      /run/k31 at boot (tmpfiles.d), ROOT's directories created on every node (and <root>/source/maps on
+#                      each designated storage node), the launcher's own ssh key (authorized on every node, the known hosts
+#                      from this user's), the conf moved to ROOT/conf and migrated, the registry, ROOT/bin, the release
+#                      given out, the launcher started
+#   pull-weights (--list | --profile tp4|tp8|tp8-pen4|tp8-pen8 | --weights KEY,...) [--head ID] [--source-nodes "ID,..."]
+#                [--on KEY=NODE_ID ...] [--no-ne-exl3] [--no-dspark] [--force] [--verify-sha256|--skip-sha256]
+#                [--hf-token-env VAR|--hf-token-stdin] [--dry-run]
+#                      download and verify required base weights from Hugging Face directly onto the designated weight
+#                      storage nodes (<root>/source/, head may share duties) using k31:<release>'s built-in huggingface_hub
+#                      and hf-xet (no host pip/pipx needed; never auto-picks nodes when multiple storage nodes are set)
 #   topology-check     the topology against the nodes: users, addresses, NCCL's device and GID, the Pendant cables (exit 1)
 #   clockd install|remove|status [--up LO,HI|reset] [--down LO,HI] [--port P] [--nodes "IDS"]
 # k31_clockd.py on every node (root, the systemd unit k31-clockd.service; this user's sudo
@@ -64,9 +71,9 @@
 # this user's own (BatchMode); the fleet: one user (topology's user), the same uid and root on every node.
 set -u
 ROOT=${K31_ROOT:-}
-if [ -z "$ROOT" ]; then      # run as <root>/bin/k31-install.sh: that root (a root not ~/kimi31 needed -r every time)
+if [ -z "$ROOT" ]; then      # run as <root>/bin/k31-install.sh: that root (a root not ~/expertatlas/kimi31 needed -r every time)
   _d=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)
-  if [ "${_d##*/}" = bin ] && [ -d "${_d%/bin}/conf" ]; then ROOT=${_d%/bin}; else ROOT=$HOME/kimi31; fi
+  if [ "${_d##*/}" = bin ] && [ -d "${_d%/bin}/conf" ]; then ROOT=${_d%/bin}; else ROOT=$HOME/expertatlas/kimi31; fi
 fi
 while [ $# -gt 0 ]; do case "$1" in -r) ROOT=${2%/}; shift 2 ;; *) break ;; esac; done
 CMD=${1:-}; [ $# -gt 0 ] && shift
@@ -84,9 +91,9 @@ PIP_PINS_ALL="nvidia-nccl-cu13==2.30.7 transformers==5.15.1 tokenizers==0.22.2 t
  markdown-it-py==4.3.0 mdurl==0.1.2 shellingham==1.5.4 typing_extensions==4.16.0 typing-inspection==0.4.5 pydantic==2.14.4
  pydantic_core==2.50.5 annotated-types==0.8.0 annotated-doc==0.0.7"
 REG_IMAGE=registry:2.8.3
-TOOLS_LIST="k31_launcher.py k31_launch.py k31ctl.sh k31_openai.py k31_vision.py k31_schema.py k31_llg.py k31_gram.py k31_panel.py k31_think.py k31_cores_live.py k31_mix.py k31_place.py k31_clockd.py k31_panel.html k31-install.sh k31-bootstrap.sh K31_GUIDE_ja.md K31_GUIDE_en.md K31_GUIDE_zh-CN.md K31_WEIGHTS_FORMAT_ja.md K31_WEIGHTS_FORMAT_en.md K31_WEIGHTS_FORMAT_zh-CN.md README.md.in README.ja.md.in README.zh-CN.md.in topology.example.yaml LICENSE NOTICE THIRD_PARTY_NOTICES.md"
-# the weights tool (tools/weights/: k31_weights.py, its receiver and the cutting tools; it makes parts)
-WEIGHTS_LIST="k31_weights.py k31_wrecv.py tp8_reslice.py tp8_reslice_ne_exl3.py tp8_dsa_indexer.py tp8_latup_all.py latup_bf16.py mx4_pack.py x3_pack.py arq_pack.py vision_pack.py"
+TOOLS_LIST="k31_launcher.py k31_launch.py k31_ring_topo.py k31_ring_nccl_topo.py k31ctl.sh k31_openai.py k31_vision.py k31_schema.py k31_llg.py k31_gram.py k31_panel.py k31_think.py k31_cores_live.py k31_nvme_power.py k31_mix.py k31_place.py k31_clockd.py k31_panel.html k31-install.sh k31-bootstrap.sh K31_GUIDE_ja.md K31_GUIDE_en.md K31_GUIDE_zh-CN.md K31_WEIGHTS_FORMAT_ja.md K31_WEIGHTS_FORMAT_en.md K31_WEIGHTS_FORMAT_zh-CN.md README.md.in README.ja.md.in README.zh-CN.md.in topology.example.yaml LICENSE NOTICE THIRD_PARTY_NOTICES.md"
+# the weights tool (tools/weights/: k31_weights.py, its receiver and the cutting tools)
+WEIGHTS_LIST="k31_weights.py k31_wrecv.py k31_hf_pull.py tp8_reslice.py tp8_reslice_ne_exl3.py tp8_dsa_indexer.py tp8_latup_all.py latup_bf16.py mx4_pack.py x3_pack.py arq_pack.py vision_pack.py"
 PKG_MAPS="standard-map pendant4-map"      # the maps shipped as <name>.bin with a release (export), each with its list in tools/weights/sources/
 TRASH=$HOME/trash/$(TZ=Asia/Tokyo date +%F)
 LOCKF=/run/k31/ctl.lock LOCK_HELD=0 INIT_TMP=
@@ -133,6 +140,71 @@ topo_load() {      # topo_load IMG [head]: the topology's shell variables (HOST_
 }
 addr() { local v=NODE_ADDR_$1; echo "${!v}"; }
 name() { local v=NODE_NAME_$1; echo "${!v:-node-$1}"; }
+ssh_opts() {
+  if [ -f "$ROOT/conf/ssh/k31_ed25519" ] && [ -f "$ROOT/conf/ssh/known_hosts" ]; then
+    echo "-i $ROOT/conf/ssh/k31_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=$ROOT/conf/ssh/known_hosts -o StrictHostKeyChecking=yes $SSHH"
+  else
+    echo "$SSHH"
+  fi
+}
+ssh_fleet() { ssh $(ssh_opts) "$@"; }
+patch_topo_roles() {      # patch_topo_roles FILE [HEAD_ID] [SOURCE_NODES_SPEC]
+  local tf=$1 hid=${2:-} sn=${3:-}
+  [ -z "$hid" ] && [ -z "$sn" ] && return 0
+  pyj "
+import os, re, sys
+p, hid, sn = sys.argv[1], sys.argv[2].strip(), sys.argv[3].strip()
+txt = open(p, encoding='utf-8').read()
+if hid:
+    if not re.fullmatch(r'[0-9]+', hid):
+        sys.exit(f'--head must be a node ID integer, got {hid!r}')
+    if re.search(r'(?m)^(\s*head\s*:\s*)[0-9]+', txt):
+        txt = re.sub(r'(?m)^(\s*head\s*:\s*)[0-9]+', lambda m: m.group(1) + hid, txt, count=1)
+    else:
+        txt = 'head: ' + hid + '\n' + txt
+if sn:
+    ids = []
+    for x in re.findall(r'[0-9]+', sn):
+        if int(x) not in ids:
+            ids.append(int(x))
+    if not ids:
+        sys.exit(f'--source-nodes has no valid node IDs: {sn!r}')
+    arr = '[' + ', '.join(str(x) for x in ids) + ']'
+    if re.search(r'(?m)^(\s*source_nodes\s*:\s*)(\[[^\]]*\]|[^#\n]+)', txt):
+        txt = re.sub(r'(?m)^(\s*source_nodes\s*:\s*)(\[[^\]]*\]|[^#\n]+)', lambda m: m.group(1) + arr, txt, count=1)
+    elif re.search(r'(?m)^(\s*head\s*:.*)$', txt):
+        txt = re.sub(r'(?m)^(\s*head\s*:.*)$', lambda m: m.group(1) + '\nsource_nodes: ' + arr, txt, count=1)
+    else:
+        txt = txt.rstrip('\n') + '\nsource_nodes: ' + arr + '\n'
+tmp = p + '.tmp.' + str(os.getpid())
+with open(tmp, 'w', encoding='utf-8') as f:
+    f.write(txt)
+os.replace(tmp, p)
+" "$tf" "$hid" "$sn" || die "topology update failed"
+}
+set_conf_key() {      # set_conf_key KEY VAL: update ROOT/conf/k31.conf atomically and notify running launcher if up
+  local k=$1 val=$2 cf="$ROOT/conf/k31.conf"
+  [ -f "$cf" ] || return 0
+  pyj "
+import os, re, sys
+p, k, v = sys.argv[1:4]
+lines = open(p, encoding='utf-8').read().splitlines()
+ln = f'{k}=\"{v}\"'
+for i, x in enumerate(lines):
+    if re.match(rf'^\s*{re.escape(k)}=', x):
+        lines[i] = ln
+        break
+else:
+    lines.append(ln)
+tmp = p + '.tmp.' + str(os.getpid())
+with open(tmp, 'w', encoding='utf-8') as f:
+    f.write('\n'.join(lines).rstrip('\n') + '\n')
+os.replace(tmp, p)
+" "$cf" "$k" "$val" || return 1
+  if docker inspect -f '{{.State.Running}}' k31-launcher 2>/dev/null | grep -q true; then
+    api POST /v1/launch/settings "{\"values\": {\"$k\": \"$val\"}}" >/dev/null 2>&1 || true
+  fi
+}
 conf_get() { [ -f "$ROOT/conf/k31.conf" ] && bash -c ". '$ROOT/conf/k31.conf' >/dev/null 2>&1; printf '%s' \"\${$1:-}\""; }
 # the image to read the topology and the conf with: the launcher's, else the conf's release, else the newest k31:* here
 tool_image() {
@@ -450,8 +522,12 @@ push() {
 
 # ---------------------------------------------------------------- the launcher's container
 launcher_up() {      # launcher_up VER: the container k31-launcher of the release; 0 when it answers and has taken over
-  local v=$1 p fp st
+  local v=$1 p fp st dstage dm=""
   p=$(lport_of)
+  dstage=$(conf_get DEV_STAGE)
+  if [ -n "$dstage" ] && [ -f "$ROOT/dev/$dstage/tools/k31_launcher.py" ]; then
+    dm="--mount type=bind,readonly,src=$ROOT/dev/$dstage/tools,dst=/opt/k31/tools"
+  fi
   # <root> as rslave: a mount made under it on the host (an NFS source folder) and taken away again leaves
   # with it. Without it the launcher kept the NFS view of source/exl3-3-v3 it was started with (13:16), the share stopped
   # later, and the weights screen hung on it
@@ -461,7 +537,7 @@ launcher_up() {      # launcher_up VER: the container k31-launcher of the releas
     --mount type=bind,src=$ROOT,dst=/w,readonly,bind-propagation=rslave \
     --mount type=bind,src=$ROOT/conf,dst=/w/conf --mount type=bind,src=$ROOT/launcher,dst=/w/launcher \
     --mount type=bind,src=$ROOT/panel,dst=/w/panel --mount type=bind,src=$ROOT/dumps,dst=/w/dumps \
-    --mount type=bind,src=$ROOT/logs,dst=/w/logs --mount type=bind,src=/run/k31,dst=/run/k31 \
+    --mount type=bind,src=$ROOT/logs,dst=/w/logs --mount type=bind,src=/run/k31,dst=/run/k31 $dm \
     --label k31.role=launcher --label k31.release=$v --entrypoint '' \
     "k31:$v" python3 /opt/k31/tools/k31_launcher.py >/dev/null || return 1
   for _ in $(seq 1 30); do st=$(api GET /v1/launch/status | lport state); [ -n "$st" ] && break; sleep 1; done
@@ -535,12 +611,12 @@ EOW
   # k31-launch: the panel's own HTTP from
   # the command line (tools/k31_launch.py), in the launcher's container as k31ctl (its release; -t on a terminal for Ctrl-C)
   printf '%s\n' '#!/bin/bash' '# k31-launch (k31-install.sh init / upgrade): tools/k31_launch.py of the running launcher (the panel'"'"'s own HTTP)' \
-    'docker exec k31-launcher test -f /opt/k31/tools/k31_launch.py 2>/dev/null || { echo "ERROR k31-launch: the running launcher has no k31_launch.py (another release, or not running: ~/kimi31/bin/k31-install.sh status)" >&2; exit 1; }' \
+    'docker exec k31-launcher test -f /opt/k31/tools/k31_launch.py 2>/dev/null || { echo "ERROR k31-launch: the running launcher has no k31_launch.py (another release, or not running: ~/expertatlas/kimi31/bin/k31-install.sh status)" >&2; exit 1; }' \
     'T=; [ -t 0 ] && [ -t 1 ] && T=-t' 'exec docker exec -i $T k31-launcher python3 -B /opt/k31/tools/k31_launch.py "$@"' > "$ROOT/bin/k31-launch"
   chmod 0755 "$ROOT/bin/k31-launch"
 }
 presets_put() {      # presets_put VER: the release's presets (tools/weights/presets/, ROOT-relative: weights/combos,
-  # mixes, placements, panel/usage) put under ROOT, each file only where there is none (a file there is kept)
+  # mixes, placements, panel/usage) put under ROOT, each file only where there is none (existing user files are kept)
   local v=$1 t n=0 k=0 f
   t=$(mktemp -d "$ROOT/conf/.presets.XXXXXX") || { say "NOTE the presets of $v: no temporary folder"; return 0; }
   if docker run --rm --log-driver none --entrypoint '' "k31:$v" sh -c 'test -d /opt/k31/tools/weights/presets && tar -C /opt/k31/tools/weights/presets -cf - .' 2>/dev/null \
@@ -609,6 +685,9 @@ upgrade() {
   presets_put "$v"
   history_add upgrade "$v"
   ctl_unlock
+  if [ "$(conf_get IDLE_CLOCK)" != "0" ]; then
+    clockd install ${nodes:+--nodes "$nodes"} || say "NOTE clockd refresh skipped (run k31-install.sh clockd install to retry)"
+  fi
   if [ $restart = 1 ]; then
     restart_wait "$v"
   else
@@ -758,7 +837,7 @@ EOF
   say "EXPORTED $d: $(du -sh "$d" | cut -f1) ($(ls "$d" | tr '\n' ' '))"
 }
 assemble() {      # assemble FILE: k31:<release> here from a package's k31-<release>.files.tar.zst over this fleet's runtime
-  # the package carries /opt/k31 only (bin/k31, bin/pexd, bin/libllguidance.so since 12-04,
+  # the package carries /opt/k31 only (bin/k31, bin/pexd, bin/libllguidance.so,
   # tools/, VERSION, MANIFEST.json); the runtime under them is built here from NVIDIA's, Ubuntu's and PyPI's own sources
   # (runtime_build). Every file is checked against the release's MANIFEST.json, the image gets the release's labels and
   # its record (rec_ensure): from here on it is a release like one built here (push, verify, upgrade)
@@ -810,7 +889,7 @@ export_pkg() {
   [ -e "$out/k31-$v.files.tar.zst" ] && die "export: $out/k31-$v.files.tar.zst is there already"
   [ "$(df -k --output=avail "$out" | tail -1 | tr -d " ")" -gt 2097152 ] 2>/dev/null || die "export: under 2 GB free in $out"
   topo_load "k31:$v"
-  # /opt/k31 of the image only (bin/ with llguidance since 12-04, tools/, VERSION,
+  # /opt/k31 of the image only (bin/ with llguidance, tools/, VERSION,
   # MANIFEST.json); the receiver's head builds the runtime from the publishers' sources and assembles k31:<release>
   # (k31-bootstrap.sh, k31-install.sh assemble). No image and no registry image in the package any more
   say "export k31:$v: Fiore-lab's files (/opt/k31 | zstd)"
@@ -824,7 +903,7 @@ export_pkg() {
   done
   chmod 0755 "$out/k31-bootstrap.sh" "$out/k31-install.sh"
   # the experts' maps (ours, 83 KB each) go with the package: the files the weights tool needs that are not on
-  # Hugging Face. standard-map (Pendant 8) and pendant4-map (Pendant 4;
+  # Hugging Face. standard-map (Pendant 8) and pendant4-map (Pendant 4
   # ). Each is found under <root>/source/maps/ by the sha256 of the package's list (tools/weights/sources/
   # <name>.json), whatever its name here (this fleet registered the Pendant-4 map as map5.bin), and shipped as <name>.bin
   local m msha f got
@@ -877,27 +956,82 @@ print(' '.join(v for _, v in sorted(rs, reverse=True)[:int(sys.argv[2])]))" "$RO
 
 # ---------------------------------------------------------------- topology-check
 topology_check() {
-  local img x pids= d bad=0
+  local img x pids= d bad=0 is_ring=0 tp_cnt=0
   img=$(tool_image); topo_load "$img" head
+  tp_cnt=$(echo ${ROLES_TP_NODES:-} | wc -w)
+  if [ "${TOPO_YAML_MODE:-auto}" = ring4 ]; then
+    is_ring=1
+  elif [ "$tp_cnt" = 4 ] && [ "${SOCKET_IFNAME:-}" = auto ]; then
+    is_ring=1
+  elif [ "$tp_cnt" = 4 ]; then
+    for x in $ROLES_TP_NODES; do local gx=GID_$x; [ "${!gx:-}" = "-1" ] && is_ring=1; done
+  fi
   mkdir -p "$TRASH"; d=$(mktemp -d "$ROOT/conf/.tcheck.XXXXXX")
   for x in $FLEET; do
-    local g=GID_$x la=LINK_ADDR_$x; g=${!g:-}; la=${!la:-}
+    local g=GID_$x la=LINK_ADDR_$x la2=LINK2_ADDR_$x; g=${!g:-}; la=${!la:-}; la2=${!la2:-}
     local c="h=\$(hostname); u=\$(id -un); echo -n \"\$h user \$u\"; [ \"\$u\" = $TOPO_USER ] || echo -n ' NG:user'; [ -d $HOST_ROOT ] || echo -n ' NG:no-$HOST_ROOT';"
     local ta=TP_ADDR_$x; ta=${!ta:-}
-    [ -n "$g" ] && c="$c a=\$(ip -4 -o addr show dev $SOCKET_IFNAME 2>/dev/null | awk '{print \$4}' | cut -d/ -f1); echo -n \"; tp \$a\"; [ \"\$a\" = '$ta' ] || echo -n ' NG:tp-addr-not-$ta'; \
-      t=\$(cat /sys/class/infiniband/${NCCL_HCA%%,*}/ports/1/gid_attrs/types/$g 2>/dev/null); q=\$(cat /sys/class/infiniband/${NCCL_HCA%%,*}/ports/1/gids/$g 2>/dev/null); \
-      case \"\$t \$q\" in 'RoCE v2 0000:0000:0000:0000:0000:ffff:'*) echo -n \" gid $g ok\" ;; *) echo -n \" NG:gid-$g-not-RoCEv2-IPv4\" ;; esac;"
+    if [ -n "$g" ] && [ "$g" != "-1" ] && [ "$is_ring" = 0 ]; then
+      c="$c a=\$(ip -4 -o addr show dev $SOCKET_IFNAME 2>/dev/null | awk '{print \$4}' | cut -d/ -f1); echo -n \"; tp \$a\"; [ \"\$a\" = '$ta' ] || echo -n ' NG:tp-addr-not-$ta'; \
+        t=\$(cat /sys/class/infiniband/${NCCL_HCA%%,*}/ports/1/gid_attrs/types/$g 2>/dev/null); q=\$(cat /sys/class/infiniband/${NCCL_HCA%%,*}/ports/1/gids/$g 2>/dev/null); \
+        case \"\$t \$q\" in 'RoCE v2 0000:0000:0000:0000:0000:ffff:'*) echo -n \" gid $g ok\" ;; *) echo -n \" NG:gid-$g-not-RoCEv2-IPv4\" ;; esac;"
+    fi
     [ -n "$la" ] && c="$c ip -4 -o addr show 2>/dev/null | grep -q ' $la/' && echo -n '; link $la' || echo -n ' NG:link-$la-not-here';"
+    [ -n "$la2" ] && c="$c ip -4 -o addr show 2>/dev/null | grep -q ' $la2/' && echo -n '; link2 $la2' || echo -n ' NG:link2-$la2-not-here';"
     ( r=$(timeout 20 ssh -n $SSHH "$(addr $x)" "$c" 2>/dev/null) || r="$r NG:ssh"; echo "$(name $x) ${r:-NG:no-answer}" > "$d/$x" ) & pids="$pids $!"
   done
   wait $pids
   for x in $FLEET; do cat "$d/$x"; grep -q 'NG:' "$d/$x" && bad=1; done
-  # each Pendant cable: its TP node pings the Pendant node's address on it
+  if [ "$is_ring" = 1 ] || { [ "$tp_cnt" = 4 ] && [ "${TOPO_YAML_MODE:-auto}" = auto ]; }; then
+    local rmode="auto"; [ "$is_ring" = 1 ] && rmode="ring4"
+    local rjson
+    rjson=$(docker run --rm --network host -u $(id -u):$(id -g) -e HOME="$HOME" -e K31_DATA="$ROOT" \
+      --mount type=bind,readonly,src="$ROOT/conf",dst=/conf --mount type=bind,readonly,src="$HOME/.ssh",dst="$HOME/.ssh" \
+      --entrypoint python3 "$img" /opt/k31/tools/k31_ring_topo.py --topo /conf/topology.yaml --want "$rmode" --json 2>/dev/null) || true
+    if [ -n "$rjson" ]; then
+      echo "$rjson" | python3 -c '
+import json, sys
+r = json.load(sys.stdin)
+print(f"tp4-fabric: verdict={r.get(\"verdict\")} mode={r.get(\"mode\")} order={r.get(\"order\")}")
+for p in r.get("problems") or []:
+    print("  NG:" + p.get("what", "ring") + " " + p.get("msg", ""))
+if r.get("mode") == "ring4":
+    fn = r.get("fenced_nccl") or {}
+    miss = [k for k, v in fn.items() if not v]
+    if miss:
+        print(f"  NOTE: fenced NCCL (~/fenced-nccl/libnccl.so.2.30.7) not found on node id(s) {miss}; recommended on Arm ring4")
+    for lk in r.get("links") or []:
+        print("RING_PING", lk["a"], lk["b"], lk["pa"], lk["pb"], lk["addrs_b"][0] or "-", lk["addrs_b"][1] or "-")
+sys.exit(0 if r.get("ok") else 1)
+' > "$d/ring.out"
+      local rrc=$?
+      grep -v '^RING_PING ' "$d/ring.out"
+      [ $rrc = 0 ] || bad=1
+      while read -r _ ra rb rpa rpb ip0 ip1; do
+        for hip in "$ip0" "$ip1"; do
+          [ "$hip" = "-" ] && continue
+          pr=$(timeout 10 ssh -n $SSHH "$(addr $ra)" "ping -c 1 -W 1 -q $hip >/dev/null && echo ok || echo 'NG:no-answer'" 2>/dev/null)
+          echo "ring-cable $(name $ra) ($rpa) -> $(name $rb) ($rpb) $hip: ${pr:-NG:ssh}"
+          [ "$pr" = ok ] || bad=1
+        done
+      done < <(grep '^RING_PING ' "$d/ring.out")
+    elif [ "$is_ring" = 1 ]; then
+      echo "tp4-fabric: NG:ring-probe-failed"
+      bad=1
+    fi
+  fi
+  # each Pendant cable: its TP node pings the Pendant node's address on it (both primary link and optional link2)
   for x in $FLEET; do
     local la=LINK_ADDR_$x lp=LINK_PEER_$x; la=${!la:-}; lp=${!lp:-}
-    [ -n "$la" ] && [ -n "$lp" ] || continue
-    r=$(timeout 10 ssh -n $SSHH "$(addr $lp)" "ping -c 1 -W 1 -q $la >/dev/null && echo ok || echo 'NG:no-answer'" 2>/dev/null)
-    echo "cable $(name $lp) -> $(name $x) $la: ${r:-NG:ssh}"; [ "$r" = ok ] || bad=1
+    if [ -n "$la" ] && [ -n "$lp" ]; then
+      r=$(timeout 10 ssh -n $SSHH "$(addr $lp)" "ping -c 1 -W 1 -q $la >/dev/null && echo ok || echo 'NG:no-answer'" 2>/dev/null)
+      echo "cable $(name $lp) -> $(name $x) $la: ${r:-NG:ssh}"; [ "$r" = ok ] || bad=1
+    fi
+    local la2=LINK2_ADDR_$x lp2=LINK2_PEER_$x; la2=${!la2:-}; lp2=${!lp2:-}
+    if [ -n "$la2" ] && [ -n "$lp2" ]; then
+      r=$(timeout 10 ssh -n $SSHH "$(addr $lp2)" "ping -c 1 -W 1 -q $la2 >/dev/null && echo ok || echo 'NG:no-answer'" 2>/dev/null)
+      echo "cable2 $(name $lp2) -> $(name $x) $la2: ${r:-NG:ssh}"; [ "$r" = ok ] || bad=1
+    fi
   done
   mv "$d" "$TRASH/tcheck-$(date +%H%M%S)"
   [ $bad = 0 ] && { say "TOPOLOGY OK"; return 0; }
@@ -906,11 +1040,21 @@ topology_check() {
 
 # ---------------------------------------------------------------- init
 init() {
-  local v= topo= n pids= d x pub key bad= r p
-  while [ $# -gt 0 ]; do case "$1" in --release) v=$2 ;; --topology) topo=$2 ;; *) die "init: $1?" ;; esac; shift 2; done
-  valid_rel "$v" || die "init --release RELEASE [--topology FILE]"
+  local v= topo= head_arg= src_arg= src_csv= n pids= d x pub key bad= r p pkg_dir
+  pkg_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --release) v=$2 ;;
+      --topology) topo=$2 ;;
+      --head) head_arg=$2 ;;
+      --source-nodes) src_arg=$2 ;;
+      *) die "init: $1?" ;;
+    esac
+    shift 2
+  done
+  valid_rel "$v" || die "init --release RELEASE [--topology FILE] [--head ID] [--source-nodes IDS]"
   docker image inspect "k31:$v" >/dev/null 2>&1 || die "k31:$v is not on this node (k31-bootstrap.sh loads it)"
-  [ -d "$ROOT" ] || die "$ROOT is not there (the fleet's root with the weights)"
+  mkdir -p "$ROOT" || die "cannot create $ROOT"
   # a launcher on the host first: nothing is changed while it holds the port
   p=$(conf_get LAUNCHER_PORT); [ -z "$p" ] && [ -f "$ROOT/k31.conf" ] && p=$(bash -c ". '$ROOT/k31.conf' >/dev/null 2>&1; echo \${LAUNCHER_PORT:-}"); p=${p:-8141}
   if ss -ltn "sport = :$p" 2>/dev/null | grep -q LISTEN && ! docker inspect k31-launcher >/dev/null 2>&1; then
@@ -921,7 +1065,7 @@ init() {
     die "this root is installed with $(conf_get RELEASE): k31-install.sh upgrade $v"
   fi
   mkdir -p "$ROOT/conf/ssh" "$ROOT/launcher" "$ROOT/panel" "$ROOT/dumps" "$ROOT/logs" "$ROOT/releases" "$ROOT/dev" "$ROOT/stage" "$ROOT/registry" "$ROOT/bin" "$ROOT/k31trace" "$TRASH" \
-    "$ROOT/source" "$ROOT/weights"      # the weights tool: the un-sliced sources (the head), the sets
+    "$ROOT/source" "$ROOT/weights/parts" "$ROOT/weights/catalog" "$ROOT/weights/sources" "$ROOT/weights/combos" "$ROOT/weights/mixes" "$ROOT/weights/jobs" "$ROOT/s8_cache"
   chmod 700 "$ROOT/conf/ssh" "$ROOT/dumps"
   if [ -n "$topo" ]; then
     if [ -f "$ROOT/conf/topology.yaml" ] && ! cmp -s "$topo" "$ROOT/conf/topology.yaml"; then
@@ -930,16 +1074,21 @@ init() {
     cp -p "$topo" "$ROOT/conf/topology.yaml"
   fi
   [ -f "$ROOT/conf/topology.yaml" ] || die "no topology: init --topology FILE (topology.example.yaml shows the form)"
+  patch_topo_roles "$ROOT/conf/topology.yaml" "$head_arg" "$src_arg"
   topo_load "k31:$v" head
-  say "INIT $ROOT with k31:$v, head $(name $HEAD), $(echo $FLEET | wc -w) nodes"
-  # 1. every node: ssh, docker with the NVIDIA toolkit, sudo -n, python3, the root, the uid; /run/k31 at boot (tmpfiles.d)
-  # a missing thing is an NG: item, a lack that only limits a NOTE: one; "ok" begins a node's answer
+  local sn_list="${TOPO_SOURCE_NODES:-$HEAD}"
+  src_csv=$(echo $sn_list | tr ' ' ',')
+  say "INIT $ROOT with k31:$v, head $(name $HEAD) [$HEAD], storage nodes: $(for sn in $sn_list; do printf '%s[%s] ' "$(name $sn)" "$sn"; done)(total $(echo $FLEET | wc -w) nodes)"
+  # 1. every node: ssh, docker with the NVIDIA toolkit, sudo -n, python3, create ROOT directories & /run/k31 at boot
   d=$(mktemp -d "$ROOT/conf/.init.XXXXXX"); INIT_TMP=$d
   local tf="d /run/k31 0755 $UN $(id -gn) -"
   for n in $FLEET; do
+    local mk_src=""
+    case " $sn_list " in *" $n "*) mk_src="$ROOT/source/maps" ;; esac
     ( c="w=''; command -v docker >/dev/null || w=\"\$w NG:no-docker\"; command -v nvidia-ctk >/dev/null || command -v nvidia-container-cli >/dev/null || w=\"\$w NG:no-nvidia-container-toolkit\"; \
         sudo -n true 2>/dev/null || w=\"\$w NG:no-sudo\"; command -v python3 >/dev/null || w=\"\$w NG:no-python3\"; command -v ib_write_bw >/dev/null || w=\"\$w NOTE:no-ib_write_bw\"; \
-        [ -d $ROOT ] && [ -w $ROOT ] || w=\"\$w NG:no-root\"; [ \"\$(id -u)\" = $U ] || w=\"\$w NG:uid-\$(id -u)\"; \
+        mkdir -p '$ROOT/weights/parts' '$ROOT/s8_cache' '$ROOT/logs' '$ROOT/dev' ${mk_src:+'$mk_src'} 2>/dev/null; \
+        [ -d '$ROOT' ] && [ -w '$ROOT' ] || w=\"\$w NG:no-root\"; [ \"\$(id -u)\" = $U ] || w=\"\$w NG:uid-\$(id -u)\"; \
         [ \"\$(cat /etc/tmpfiles.d/k31.conf 2>/dev/null)\" = '$tf' ] || echo '$tf' | sudo -n tee /etc/tmpfiles.d/k31.conf >/dev/null || w=\"\$w NG:no-tmpfiles\"; \
         sudo -n systemd-tmpfiles --create /etc/tmpfiles.d/k31.conf 2>/dev/null; [ -d /run/k31 ] && [ -w /run/k31 ] || w=\"\$w NG:no-run-k31\"; echo \"ok\$w\""
       if [ "$n" = "$HEAD" ]; then r=$(bash -c "$c" 2>&1); else r=$(timeout 30 ssh -n $SSHH "$(addr $n)" "$c" 2>&1) || r="NG:ssh $r"; fi
@@ -1015,6 +1164,23 @@ EOF
   [ -e "$ROOT/k31.conf" ] || ln -s conf/k31.conf "$ROOT/k31.conf"      # (the path of before, for the host launcher of the recovery set)
   r=$(kpy "k31:$v" rw --migrate-conf /w/conf/k31.conf --release "$v" 2>&1) || die "the conf's migration: $r"
   say "  $r"
+  [ -n "$src_arg" ] && set_conf_key SOURCE_NODES "$src_csv"
+  # Place shipped expert maps (standard-map.bin, pendant4-map.bin) into source/maps/ on head and designated storage nodes
+  local mp mfound
+  mkdir -p "$ROOT/source/maps"
+  for mp in $PKG_MAPS; do
+    mfound=""
+    for cand_m in "$PWD/$mp.bin" "$pkg_dir/$mp.bin" "$pkg_dir/../$mp.bin" "$ROOT/source/maps/$mp.bin"; do
+      [ -f "$cand_m" ] && { mfound="$cand_m"; break; }
+    done
+    if [ -n "$mfound" ]; then
+      [ "$mfound" != "$ROOT/source/maps/$mp.bin" ] && cp -p "$mfound" "$ROOT/source/maps/$mp.bin"
+      for sn in $sn_list; do
+        [ "$sn" = "$HEAD" ] && continue
+        ssh_fleet "$(addr $sn)" "mkdir -p '$ROOT/source/maps' && cat > '$ROOT/source/maps/$mp.bin'" < "$ROOT/source/maps/$mp.bin" 2>/dev/null || true
+      done
+    fi
+  done
   # 4. ROOT/bin: this script and the bootstrap of the release, k31ctl through the launcher's container
   bin_refresh "$v"
   presets_put "$v"
@@ -1025,13 +1191,364 @@ EOF
   ctl_lock init
   launcher_run "$v" || die "the launcher of $v did not start (docker logs: none; /run/k31/launcher.log)"
   ctl_unlock
+  if [ "$(conf_get IDLE_CLOCK)" != "0" ]; then
+    clockd install || say "NOTE clockd install skipped (run k31-install.sh clockd install to retry)"
+  fi
   history_add upgrade "$v"
   r=$(kpy "k31:$v" --check-conf /w/conf/k31.conf 2>&1)
   if [ -n "$r" ]; then
     echo "$r" | sed 's/^/  /'
-    die "installed. Before the first start (normal on a new install): put the weights under $ROOT/source/, make the parts on the panel's [ WEIGHTS ], choose them on [ LAUNCH ] (http://$(addr $HEAD):$(lport_of)/panel; K31_GUIDE_ja.md §6, §8, §9)"
+    die "installed. Before the first start (normal on a new install): download weights onto designated storage node(s) with '$ROOT/bin/k31-install.sh pull-weights --profile <tp4|tp8|tp8-pen4|tp8-pen8>' (or place under $ROOT/source/), then open http://$(addr $HEAD):$(lport_of)/panel"
   fi
   say "INITIALIZED: the panel http://$(addr $HEAD):$(lport_of)/panel; $ROOT/bin/k31-install.sh status"
+}
+
+# ---------------------------------------------------------------- pull-weights
+hf_tool_mount() {
+  local ds
+  ds=$(conf_get DEV_STAGE)
+  if [ -n "$ds" ] && [ -f "$ROOT/dev/$ds/tools/weights/k31_hf_pull.py" ]; then
+    echo "--mount type=bind,readonly,src=$ROOT/dev/$ds/tools,dst=/opt/k31/tools"
+  fi
+}
+pull_weights() {
+  local do_list=0 profile= weights= head_chk= src_arg= no_ne=0 no_ds=0 force=0 v_sha=0 s_sha=0 workers=4
+  local tok_env=HF_TOKEN tok_stdin=0 dry_run=0 img dm sn pids= d rc
+  local on_specs=() rev_specs=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --list|-l) do_list=1; shift ;;
+      --profile) profile=$2; shift 2 ;;
+      --weights) weights=$2; shift 2 ;;
+      --head) head_chk=$2; shift 2 ;;
+      --source-nodes) src_arg=$2; shift 2 ;;
+      --on) on_specs+=("$2"); shift 2 ;;
+      --revision) rev_specs+=("$2"); shift 2 ;;
+      --no-ne-exl3) no_ne=1; shift ;;
+      --no-dspark) no_ds=1; shift ;;
+      --force) force=1; shift ;;
+      --verify-sha256) v_sha=1; shift ;;
+      --skip-sha256) s_sha=1; shift ;;
+      --max-workers) workers=$2; shift 2 ;;
+      --hf-token-env) tok_env=$2; shift 2 ;;
+      --hf-token-stdin) tok_stdin=1; shift ;;
+      --dry-run) dry_run=1; shift ;;
+      *) die "pull-weights: unknown option '$1' (see k31-install.sh help)" ;;
+    esac
+  done
+  img=$(tool_image)
+  dm=$(hf_tool_mount)
+  if [ "$do_list" = 1 ]; then
+    docker run --rm --network none --log-driver none -u $U:$G $dm --entrypoint python3 "$img" -B /opt/k31/tools/weights/k31_hf_pull.py list
+    return $?
+  fi
+  [ -n "$profile" ] || [ -n "$weights" ] || die "pull-weights requires --profile <tp4|tp8|tp8-pen4|tp8-pen8> or --weights <key,...> (or --list)"
+  [[ "$workers" =~ ^[1-9][0-9]*$ ]] || die "--max-workers must be a positive integer"
+  topo_load "$img" head
+  if [ -n "$head_chk" ]; then
+    [ "$head_chk" = "$HEAD" ] || die "--head $head_chk does not match topology.yaml head $HEAD ($(name $HEAD))"
+  fi
+
+  # Determine explicitly designated weight storage nodes (head may share duties)
+  local raw_sn="$src_arg"
+  if [ -z "$raw_sn" ]; then
+    local conf_sn; conf_sn=$(conf_get SOURCE_NODES)
+    if [ -n "$conf_sn" ] && [ "$conf_sn" != "auto" ]; then
+      raw_sn="$conf_sn"
+    elif [ -n "${TOPO_SOURCE_NODES:-}" ]; then
+      raw_sn="$TOPO_SOURCE_NODES"
+    else
+      raw_sn="$HEAD"
+    fi
+  fi
+  local src_list=() x
+  for x in $(echo "$raw_sn" | tr ',' ' '); do
+    [[ "$x" =~ ^[0-9]+$ ]] || die "--source-nodes: '$x' is not a node ID integer"
+    case " $FLEET " in *" $x "*) ;; *) die "--source-nodes: node ID $x is not in topology.yaml (fleet: $FLEET)" ;; esac
+    case " ${src_list[*]} " in *" $x "*) ;; *) src_list+=("$x") ;; esac
+  done
+  [ "${#src_list[@]}" -gt 0 ] || die "no valid storage nodes specified"
+  local src_csv; src_csv=$(IFS=,; echo "${src_list[*]}")
+
+  # For Slice-8 profiles (tp4 / tp8), verify storage nodes belong to active TP ranks so s8_bootstrap sees /w/source
+  if [ "$profile" = tp4 ] || [ "$profile" = tp8 ]; then
+    local tp_lim=8; [ "$profile" = tp4 ] && tp_lim=4
+    local active_tp; active_tp=$(echo ${ROLES_TP_NODES:-} | awk -v m=$tp_lim '{for(i=1;i<=NF&&i<=m;i++) printf "%s ", $i}')
+    if [ -n "$active_tp" ]; then
+      for sn in "${src_list[@]}"; do
+        case " $active_tp " in
+          *" $sn "*) ;;
+          *) die "profile '$profile' slices weights directly on active TP nodes (${active_tp% }); storage node $(name $sn) [$sn] is outside those TP nodes" ;;
+        esac
+      done
+    fi
+  fi
+
+  local res_args=(resolve)
+  [ -n "$profile" ] && res_args+=(--profile "$profile")
+  [ -n "$weights" ] && res_args+=(--weights "$weights")
+  [ "$no_ne" = 1 ] && res_args+=(--no-ne-exl3)
+  [ "$no_ds" = 1 ] && res_args+=(--no-dspark)
+  local resolved_json
+  resolved_json=$(docker run --rm --network none --log-driver none -u $U:$G $dm --entrypoint python3 "$img" -B /opt/k31/tools/weights/k31_hf_pull.py "${res_args[@]}") \
+    || die "failed to resolve weight keys"
+
+  mkdir -p "$TRASH"; d=$(mktemp -d "$ROOT/conf/.pullw.XXXXXX")
+  echo "$resolved_json" > "$d/resolved.json"
+
+  # Ensure <root>/source/maps exists on every designated storage node and probe existing folders + free NVMe bytes
+  say "Probing designated storage node(s): $(for sn in "${src_list[@]}"; do printf '%s[%s]%s ' "$(name $sn)" "$sn" "$([ "$sn" = "$HEAD" ] && echo '(head)' || echo '')"; done)"
+  local ds_cur; ds_cur=$(conf_get DEV_STAGE)
+  pids=""
+  for sn in "${src_list[@]}"; do
+    (
+      local p_cmd="mkdir -p '$ROOT/source/maps'; rdm=''; [ -n '$ds_cur' ] && [ -f '$ROOT/dev/$ds_cur/tools/weights/k31_hf_pull.py' ] && rdm='--mount type=bind,readonly,src=$ROOT/dev/$ds_cur/tools,dst=/opt/k31/tools'; docker run --rm --network none --log-driver none -u $U:$G --mount type=bind,src='$ROOT/source',dst=/d/source \$rdm --entrypoint python3 '$img' -B /opt/k31/tools/weights/k31_hf_pull.py probe --source-dir /d/source --json"
+      if [ "$sn" = "$HEAD" ]; then
+        bash -c "$p_cmd" > "$d/probe-$sn.out" 2>&1
+      else
+        timeout 45 ssh $(ssh_opts) -n "$(addr $sn)" "$p_cmd" > "$d/probe-$sn.out" 2>&1
+      fi
+      echo $? > "$d/probe-$sn.rc"
+    ) & pids="$pids $!"
+  done
+  wait $pids
+  for sn in "${src_list[@]}"; do
+    rc=$(cat "$d/probe-$sn.rc" 2>/dev/null || echo 1)
+    grep -q '^K31HFP|' "$d/probe-$sn.out" 2>/dev/null && [ "$rc" = 0 ] \
+      || die "failed to probe storage node $(name $sn) [$sn]: $(tail -2 "$d/probe-$sn.out" 2>/dev/null | tr '\n' ' ')"
+    sed -n 's/^K31HFP|//p' "$d/probe-$sn.out" | tail -1 > "$d/probe-$sn.json"
+  done
+
+  # Interactive TTY prompt ONLY when multiple storage nodes are designated and some needed weight keys lack --on
+  if [ "${#src_list[@]}" -gt 1 ] && [ -t 0 ] && [ -t 1 ]; then
+    local need_prompt
+    need_prompt=$(pyj "
+import json, sys
+d, src_ids, force, on_raw = sys.argv[1], [int(x) for x in sys.argv[2].split(',')], int(sys.argv[3]), sys.argv[4:]
+res = json.load(open(f'{d}/resolved.json'))
+probes = {nid: json.load(open(f'{d}/probe-{nid}.json')) for nid in src_ids}
+on_map = {}
+for sp in on_raw:
+    if '=' in sp:
+        k, v = sp.split('=', 1)
+        if v.strip().isdigit():
+            on_map[k.strip()] = int(v.strip())
+ask = []
+for it in res['items']:
+    k = it['key']
+    if k in on_map or 'all' in on_map:
+        continue
+    if not force and any(((probes[nid].get('have') or {}).get(k) or {}).get('ok') for nid in src_ids):
+        continue
+    ask.append(f\"{k}|{it['bytes']}|{it['target']}\")
+print('\n'.join(ask))
+" "$d" "$src_csv" "$force" "${on_specs[@]}")
+    if [ -n "$need_prompt" ]; then
+      say ""
+      say "Multiple storage nodes designated (head and storage nodes may share duties):"
+      for sn in "${src_list[@]}"; do
+        local fgb; fgb=$(pyj "import json,sys; print(f\"{json.load(open(sys.argv[1]))['free_bytes']/1e9:.1f}\")" "$d/probe-$sn.json")
+        printf "  ID %-3s %-12s %-16s NVMe free: %s GB\n" "$sn" "$(name $sn)" "$([ "$sn" = "$HEAD" ] && echo '[head + storage]' || echo '[storage]')" "$fgb"
+      done
+      say ""
+      local line pk pb pt pgb chosen_nid
+      while IFS='|' read -r pk pb pt; do
+        [ -n "$pk" ] || continue
+        pgb=$(awk -v b="$pb" 'BEGIN {printf "%.2f", b/1e9}')
+        while :; do
+          printf "Select storage node ID for %-10s (%7s GB -> source/%s) [%s]: " "$pk" "$pgb" "$pt" "$src_csv"
+          read -r chosen_nid || die "aborted"
+          chosen_nid=$(echo "$chosen_nid" | tr -d ' ')
+          case ",$src_csv," in
+            *",$chosen_nid,"*) on_specs+=("$pk=$chosen_nid"); break ;;
+            *) say "  Please enter one of the designated storage node IDs: $src_csv" ;;
+          esac
+        done
+      done <<< "$need_prompt"
+    fi
+  fi
+
+  # Build and validate the exact per-node download plan (zero silent auto-picking across multiple nodes)
+  local node_names_json="{" sep=""
+  for sn in "${src_list[@]}"; do
+    node_names_json="${node_names_json}${sep}\"$sn\": \"$(name $sn)$([ "$sn" = "$HEAD" ] && echo ' [head]' || echo '')\""
+    sep=", "
+  done
+  node_names_json="${node_names_json}}"
+
+  pyj "
+import json, sys
+d = sys.argv[1]
+src_ids = [int(x) for x in sys.argv[2].split(',')]
+force = int(sys.argv[3])
+names = json.loads(sys.argv[4])
+on_raw = sys.argv[5:]
+
+res = json.load(open(f'{d}/resolved.json'))
+valid_keys = {it['key'] for it in res['items']}
+probes = {nid: json.load(open(f'{d}/probe-{nid}.json')) for nid in src_ids}
+
+on_map = {}
+for sp in on_raw:
+    if '=' not in sp:
+        sys.exit(f'ERROR --on expects KEY=NODE_ID, got {sp!r}')
+    k, v = sp.split('=', 1)
+    k, v = k.strip(), v.strip()
+    if k != 'all' and k not in valid_keys:
+        sys.exit(f'ERROR --on key {k!r} is not in the selected weight list ({sorted(valid_keys)})')
+    if not v.isdigit() or int(v) not in src_ids:
+        sys.exit(f'ERROR --on {sp}: node ID {v!r} is not in designated --source-nodes ({src_ids})')
+    on_map[k] = int(v)
+
+plan = []
+unassigned = []
+need_by_node = {nid: 0 for nid in src_ids}
+keys_by_node = {nid: [] for nid in src_ids}
+
+for it in res['items']:
+    k = it['key']
+    explicit_nid = on_map.get(k, on_map.get('all'))
+    holders = [nid for nid in src_ids if ((probes[nid].get('have') or {}).get(k) or {}).get('ok')]
+    if not force and explicit_nid is None and holders:
+        h0 = holders[0]
+        h_rel = probes[h0]['have'][k]['path']
+        plan.append({'key': k, 'action': 'skip', 'nid': h0, 'bytes': 0, 'target': h_rel, 'repo': it['repo']})
+        continue
+    if not force and explicit_nid is not None and explicit_nid in holders:
+        h_rel = probes[explicit_nid]['have'][k]['path']
+        plan.append({'key': k, 'action': 'skip', 'nid': explicit_nid, 'bytes': 0, 'target': h_rel, 'repo': it['repo']})
+        continue
+    if explicit_nid is not None:
+        nid = explicit_nid
+    elif len(src_ids) == 1:
+        nid = src_ids[0]
+    else:
+        unassigned.append(k)
+        continue
+    plan.append({'key': k, 'action': 'pull', 'nid': nid, 'bytes': it['bytes'], 'target': it['target'], 'repo': it['repo']})
+    need_by_node[nid] += int(it['bytes'])
+    keys_by_node[nid].append(k)
+
+if unassigned:
+    sys.exit('ERROR multiple storage nodes (' + ','.join(map(str, src_ids)) + ') are designated; '
+             'explicitly assign each folder with --on <key>=<node_id> for: ' + ', '.join(unassigned))
+
+print('\nWeight placement plan:')
+for row in plan:
+    nm = names[str(row['nid'])]
+    if row['action'] == 'skip':
+        print(f\"  {row['key']:<10} {'0.00':>8} GB  -> {nm:<18} (already verified at source/{row['target']})\")
+    else:
+        print(f\"  {row['key']:<10} {row['bytes']/1e9:8.2f} GB  -> {nm:<18} (download {row['repo']} -> source/{row['target']})\")
+
+print('\nStorage node disk check:')
+margin = 20_000_000_000
+bad_disk = []
+for nid in src_ids:
+    free_b = int(probes[nid]['free_bytes'])
+    need_b = need_by_node[nid]
+    req_b = (need_b + margin) if need_b > 0 else 0
+    ok_d = free_b >= req_b
+    st_s = 'OK' if ok_d else f'INSUFFICIENT (need {(req_b)/1e9:.1f} GB incl. 20 GB headroom)'
+    print(f\"  {names[str(nid)]:<18} download {need_b/1e9:8.2f} GB / free {free_b/1e9:8.1f} GB  {st_s}\")
+    if not ok_d:
+        bad_disk.append(names[str(nid)])
+
+if bad_disk:
+    sys.exit('ERROR insufficient NVMe free space on: ' + ', '.join(bad_disk))
+
+json.dump({'keys_by_node': {str(k): v for k, v in keys_by_node.items() if v}}, open(f'{d}/exec.json', 'w'))
+" "$d" "$src_csv" "$force" "$node_names_json" "${on_specs[@]}" || { mv "$d" "$TRASH/pullw-$(date +%H%M%S)"; exit 1; }
+
+  if [ "$dry_run" = 1 ]; then
+    mv "$d" "$TRASH/pullw-dry-$(date +%H%M%S)"
+    say "DRY-RUN OK (no files downloaded, no settings modified)"
+    return 0
+  fi
+
+  # Persist designated storage nodes in topology.yaml and k31.conf so launcher & panel match immediately
+  if [ -n "$src_arg" ]; then
+    patch_topo_roles "$ROOT/conf/topology.yaml" "" "$src_csv"
+  fi
+  set_conf_key SOURCE_NODES "$src_csv"
+  # Copy shipped & existing maps onto any designated storage node missing them
+  local mp mf mb
+  for mp in $PKG_MAPS; do
+    for cand_m in "$PWD/$mp.bin" "$ROOT/bin/../$mp.bin"; do
+      [ -f "$cand_m" ] && [ ! -f "$ROOT/source/maps/$mp.bin" ] && mkdir -p "$ROOT/source/maps" && cp -p "$cand_m" "$ROOT/source/maps/$mp.bin"
+    done
+  done
+  for mf in "$ROOT"/source/maps/*.bin; do
+    [ -f "$mf" ] || continue
+    mb=$(basename "$mf")
+    for sn in "${src_list[@]}"; do
+      [ "$sn" = "$HEAD" ] && continue
+      ssh_fleet "$(addr $sn)" "mkdir -p '$ROOT/source/maps'; [ -f '$ROOT/source/maps/$mb' ] || cat > '$ROOT/source/maps/$mb'" < "$mf" 2>/dev/null || true
+    done
+  done
+
+  local active_nids
+  active_nids=$(pyj "import json,sys; print(' '.join(json.load(open(sys.argv[1]))['keys_by_node'].keys()))" "$d/exec.json")
+  if [ -z "$active_nids" ]; then
+    mv "$d" "$TRASH/pullw-$(date +%H%M%S)"
+    say "ALL REQUIRED WEIGHTS ALREADY PRESENT on designated storage node(s) ($src_csv)"
+    return 0
+  fi
+
+  # Resolve optional HF token without exposing it on any process command line
+  local hf_tok=""
+  if [ "$tok_stdin" = 1 ]; then
+    IFS= read -r hf_tok || true
+  elif [ -n "$tok_env" ]; then
+    hf_tok="${!tok_env:-}"
+  fi
+
+  local pull_flags=(--max-workers "$workers")
+  [ "$force" = 1 ] && pull_flags+=(--force)
+  [ "$v_sha" = 1 ] && pull_flags+=(--verify-sha256)
+  [ "$s_sha" = 1 ] && pull_flags+=(--skip-sha256)
+  for rv in "${rev_specs[@]}"; do pull_flags+=(--revision "$rv"); done
+  local pull_flags_q="" pf
+  for pf in "${pull_flags[@]}"; do pull_flags_q="$pull_flags_q $(printf %q "$pf")"; done
+
+  pids=""
+  for sn in $active_nids; do
+    local kcsv; kcsv=$(pyj "import json,sys; print(','.join(json.load(open(sys.argv[1]))['keys_by_node'][sys.argv[2]]))" "$d/exec.json" "$sn")
+    (
+      local r_script="set -e
+tf=\$(mktemp /run/k31/.hftok.XXXXXX 2>/dev/null || mktemp /tmp/.hftok.XXXXXX)
+chmod 600 \"\$tf\"
+trap 'rm -f \"\$tf\"' EXIT
+cat > \"\$tf\"
+rdm=''; [ -n '$ds_cur' ] && [ -f '$ROOT/dev/$ds_cur/tools/weights/k31_hf_pull.py' ] && rdm='--mount type=bind,readonly,src=$ROOT/dev/$ds_cur/tools,dst=/opt/k31/tools'
+docker rm -f k31-pull-weights >/dev/null 2>&1 || true
+docker run --rm --name k31-pull-weights --label k31.role=pull-weights --network host --log-driver none -u $U:$G \\
+  --env-file \"\$tf\" -e HOME=/tmp \\
+  --mount type=bind,src='$ROOT/source',dst=/d/source \$rdm \\
+  --entrypoint python3 '$img' -u -B /opt/k31/tools/weights/k31_hf_pull.py pull --source-dir /d/source --keys $(printf %q "$kcsv")$pull_flags_q"
+      local env_payload=""
+      [ -n "$hf_tok" ] && env_payload="HF_TOKEN=$hf_tok"$'\n'
+      if [ "$sn" = "$HEAD" ]; then
+        printf '%s' "$env_payload" | bash -c "$r_script" 2>&1 | sed -u "s/^/[$(name $sn)] /"
+        echo "${PIPESTATUS[1]}" > "$d/pull-$sn.rc"
+      else
+        printf '%s' "$env_payload" | ssh_fleet "$(addr $sn)" "$r_script" 2>&1 | sed -u "s/^/[$(name $sn)] /"
+        echo "${PIPESTATUS[1]}" > "$d/pull-$sn.rc"
+      fi
+    ) & pids="$pids $!"
+  done
+  wait $pids
+
+  local failed_nodes=""
+  for sn in $active_nids; do
+    [ "$(cat "$d/pull-$sn.rc" 2>/dev/null)" = 0 ] || failed_nodes="$failed_nodes $(name $sn)"
+  done
+  mv "$d" "$TRASH/pullw-$(date +%H%M%S)"
+  [ -z "$failed_nodes" ] || die "pull-weights failed on:$failed_nodes (re-run the same command to resume)"
+  # Trigger launcher source inventory refresh
+  set_conf_key SOURCE_NODES "$src_csv"
+  history_add pull-weights "${profile:-$weights}@$src_csv"
+  say "PULL-WEIGHTS COMPLETE on storage node(s) $src_csv — panel: http://$(addr $HEAD):$(lport_of)/panel"
 }
 
 # the idle clock's
@@ -1059,18 +1576,34 @@ clockd_node() {      # clockd_node install|remove|status UP DOWN PORT ALLOW [B64
       echo "a=\$(systemctl is-active k31-clockd.service 2>/dev/null); [ -e \$U ] || { echo 'not installed'; exit 0; }; echo \"\$a \$(ask state)\"" ;;
   esac
 }
+active_cluster_nodes() {
+  if [ -z "${ROLES_TP_NODES:-}" ]; then echo "$FLEET"; return; fi
+  local out="" n lp
+  for n in $ROLES_TP_NODES; do out="$out $n"; done
+  for n in $FLEET; do
+    case " $out " in *" $n "*) continue ;; esac
+    lp=LINK_PEER_$n; lp=${!lp:-}
+    case " $ROLES_TP_NODES " in *" $lp "*) out="$out $n" ;; esac
+  done
+  echo "${out# }"
+}
 clockd() {
   local sub=${1:-status}; [ $# -gt 0 ] && shift
-  local up= down=300,300 port= nodes= img n pids= d b64= rc out bad=
+  local up= down=300,300 port= nodes= img n pids= d b64= rc out bad= ds
   while [ $# -gt 0 ]; do case "$1" in --up) up=$2; shift 2 ;; --down) down=$2; shift 2 ;; --port) port=$2; shift 2 ;; --nodes) nodes=$2; shift 2 ;; *) die "clockd: $1?" ;; esac; done
   case "$sub" in install|remove|status) ;; *) die "clockd install|remove|status" ;; esac
   [[ "$up" =~ ^([0-9]+,[0-9]+|reset)?$ ]] || die "--up LO,HI or reset"; [[ "$down" =~ ^[0-9]+,[0-9]+$ ]] || die "--down LO,HI"
   img=$(tool_image); topo_load "$img" head
   port=${port:-$(conf_get IDLE_CLOCK_PORT)}; port=${port:-8139}; [[ "$port" =~ ^[0-9]+$ ]] || die "--port P"
-  nodes=${nodes:-$FLEET}
+  nodes=${nodes:-$(active_cluster_nodes)}
   if [ "$sub" = install ]; then
-    b64=$(docker run --rm --network none --log-driver none --entrypoint cat "$img" /opt/k31/tools/k31_clockd.py | base64 -w0)
-    [ -n "$b64" ] || die "no tools/k31_clockd.py in $img (a release from 2026-12-06 on)"
+    ds=$(conf_get DEV_STAGE)
+    if [ -n "$ds" ] && [ -f "$ROOT/dev/$ds/tools/k31_clockd.py" ]; then
+      b64=$(base64 -w0 < "$ROOT/dev/$ds/tools/k31_clockd.py")
+    else
+      b64=$(docker run --rm --network none --log-driver none --entrypoint cat "$img" /opt/k31/tools/k31_clockd.py | base64 -w0)
+    fi
+    [ -n "$b64" ] || die "no tools/k31_clockd.py in $img"
   fi
   d=$(mktemp -d "${TMPDIR:-/tmp}/k31clockd.XXXXXX") || die "mktemp"
   for n in $nodes; do
@@ -1103,6 +1636,7 @@ case "$CMD" in
   export-weights) export_weights "$@" ;;
   prune) prune "$@" ;;
   init) init "$@" ;;
+  pull-weights) pull_weights "$@" ;;
   topology-check) topology_check ;;
   *) sed -n '2,/^set -u$/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

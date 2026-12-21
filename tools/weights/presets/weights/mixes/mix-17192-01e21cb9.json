@@ -1,0 +1,40 @@
+{
+ "schema": 1,
+ "name": "mix-17192-01e21cb9",
+ "kind": "mix",
+ "base": "experts-exl3-3-957a2cfd",
+ "mx": "experts-mxfp4-957a2cfd",
+ "aid": "957a2cfd",
+ "n_mx": 17192,
+ "sha256": "01e21cb9af28b3652f541c618e6af40d8b2588e52d6fdbd60949c3eb75e649ec",
+ "extra_bytes_an_expert": 4959502,
+ "nodes": {
+  "tp": {
+   "mx": 14664,
+   "extra_bytes": 72726141595,
+   "extra_bytes_a_rank": 9090767699
+  },
+  "p0": {
+   "mx": 632,
+   "extra_bytes": 3134405448
+  },
+  "p1": {
+   "mx": 632,
+   "extra_bytes": 3134405448
+  },
+  "p2": {
+   "mx": 632,
+   "extra_bytes": 3134405448
+  },
+  "p3": {
+   "mx": 632,
+   "extra_bytes": 3134405448
+  }
+ },
+ "layers_mixed": 92,
+ "source": {
+  "kind": "lab",
+  "from": "set A: in MXFP4 the experts with the largest sum of gate^2 x EXL3-3 error over a coding / operations text (KL 0.0146 to the original model; all EXL3-3: 0.0286)",
+  "made_unix": 1796282689
+ }
+}

@@ -8,14 +8,41 @@ Pendant 4 台の **12 台**、Pendant なしの **8 台（TP8 単体・Slice-8�
 `1/2/3/4-bit` ＋ ライブ切替式 `高精度 2パス Self-SpecTree Decode`）**、およびネイティブ C++/CUDA マルチモーダル
 **Vision（`MoonViT` BF16）** に対応します。12 台の **3/4 bit 混成**（`EXL3-3 + MXFP4 21 %`）では `8× B300` FP32 教師ロジットに対する
 応答 Top-1 一致率 **`97.54 %`（KLD `0.00712`）**、Prefill **`約 929 tok/s`**、Decode **`35.1〜37.5 tok/s`**（`1.31M` KV）に到達します。
-パッケージ **R4 · 20261216-d5ed943f**。
+パッケージ **R4 · 20261221-e01bee34**。
 
-一式に入っているのは、Fiore-lab が書いたものです（`k31-20261216-d5ed943f.files.tar.zst`）。エンジン、Pendant のデーモン、
+一式に入っているのは、Fiore-lab が書いたものです（`k31-20261221-e01bee34.files.tar.zst`）。エンジン、Pendant のデーモン、
 OpenAI 互換の API（窓口）、パネル（Expert Atlas）、ランチャー、起動スクリプト、ウェイトの道具です。第三者のものは、
 パネルのフォントと、構造化出力（既定でオフ）の文法エンジン llguidance（MIT、`bin/libllguidance.so`）だけです
-（「ライセンス」の節）。インストールのときに、head でイメージ `k31:20261216-d5ed943f` を組み立てます。その下の runtime
+（「ライセンス」の節）。インストールのときに、head でイメージ `k31:20261221-e01bee34` を組み立てます。その下の runtime
 k31-runtime:r4 は、配布元から直接取って head で作ります（NVIDIA の CUDA のベースイメージと CUDA のリポジトリ、Ubuntu、PyPI）。
 ウェイトも一式に入っていません。Hugging Face から落とします。
+
+## 誰のためのエンジンか
+
+Kimi K3.1-Pro を DGX Spark のクラスタで動かせること自体に意味がある人のためのエンジンです。対象は広くありません。
+
+向いている人:
+
+- データを外に出せず、この規模のモデルを手元で動かす必要がある。
+- データセンター向けの GPU サーバーは持てないが、DGX Spark を 4 台から 16 台なら置ける。
+- 1 人か少人数で、長い文脈を使う（8 台以上で KV は最大 `1.31M` トークン）。
+- 量子化や分散推論の方法と、その測定結果に関心がある（[benchmarks/BENCHMARKS_ja.md](benchmarks/BENCHMARKS_ja.md)）。
+
+向いていない人:
+
+- API で足りる。
+- 多人数に同時に提供したい。同時に推論できるのは 8 本までです。
+- DGX Spark（GB10）以外の GPU で動かしたい。エンジンは GB10 専用です。
+
+入れる前に知っておいてほしいこと:
+
+- **長い入力は待ちます。** 128K トークンの入力では、最初の 1 トークンが出るまで 8〜12 台で約 2 分強、4 台で約 4 分半〜5 分半
+  です（実測は benchmarks/BENCHMARKS_ja.md の §7.1）。会話の続きは KV を使い回すので、2 回目からは短く済みます。
+- **メモリの余裕は小さいです。** 稼働中の空きメモリは 1 台あたり 3〜5 GB ほどで、どれかの台が 2 GB（既定）を下回ると
+  エンジンは止まります。エンジンの台で、ほかの重い処理を動かさないでください。
+- **1 台止まると全体が止まります。** すべての台が 1 つのモデルを分けて持っているためです。
+- **出力は元のモデルと完全には同じではありません。** 12 台以下の構成は expert を量子化しています。元のモデルとの一致の
+  度合いは「構成」の表と benchmarks にあります。
 
 ## R4 で新しくなったこと（20261213-de1ff60c [R3] から）
 
@@ -39,8 +66,8 @@ k31-runtime:r4 は、配布元から直接取って head で作ります（NVIDI
   - `[ LAUNCH ]`（および `k31-launch choose`）を **① `使うノード`**（`8台` / `12台` / `16台` プリセット、または Pendant 2〜8 台の個別選択）→
     **② `使いたいウェイト`**（`EXL3 3bit + MXFP4`、`EXL3 3bit`、`MXFP4`、`EXL3 3bit + ARQ`、`EXL3 2bit + ARQ (Slice-8)`、
     `non-expert`、`head`、`DSpark`、`SpecTree`、`KV サイズ`、`同時推論`）→ **③ `チェック` / `起動`** の流れに統一しました。
-  - 手動の「ウェイト切り分け画面」をなくし、`head` の `~/kimi31/source/` に未切り出しのベースウェイトを置いて `起動` を押すだけで、
-    未転送のエンジン本体コンテナ（`k31:20261216-d5ed943f`）の配布と未配置ウェイトの切り出し・転送・照合を自動で行います。2 回目以降は
+  - 手動の「ウェイト切り分け画面」をなくし、`head` の `~/expertatlas/kimi31/source/` に未切り出しのベースウェイトを置いて `起動` を押すだけで、
+    未転送のエンジン本体コンテナ（`k31:20261221-e01bee34`）の配布と未配置ウェイトの切り出し・転送・照合を自動で行います。2 回目以降は
     各ノードの分配済みファイルを読み取り専用で開くため、**再配布ゼロ・ディスク書き込みゼロ**で即起動します（分配完了後は `head` の
     `source/` を消しても起動できます）。
 - **起動時チェックを単独実行する `チェック` ボタン（`k31-launch dist-check`）**:
@@ -52,7 +79,7 @@ k31-runtime:r4 は、配布元から直接取って head で作ります（NVIDI
     ステップでは高速 Linear 経路へゼロオーバーヘッドでバイパスして prefill 速度（925〜950 tok/s）を維持し、`自動判別`（`auto`、既定）
     では構成・温度・思考状態・予測確信度・採択トークン長からステップごとに自動で切り替えます（稼働中も `[ NODE ]` から即時切替可）。
 - **8 台 TP8 単体（Slice-8）対応・パネル内の `使い方` タブ・`使用頻度データ`（既定 `なし`）**:
-  - Pendant なしの **8 台（TP8 単体）** で 4K 整列・CRC64 + SHA-256 検証済みの共通最小単位（Slice-8、`~/kimi31/s8_cache/`）による起動に
+  - Pendant なしの **8 台（TP8 単体）** で 4K 整列・CRC64 + SHA-256 検証済みの共通最小単位（Slice-8、`~/expertatlas/kimi31/s8_cache/`）による起動に
     対応しました。
   - パネル上部にディレクトリ構成・必要ディスク容量・ダウンロード手順・API 例をまとめた **`使い方`** タブを追加しました。従来の「学習データ」は
     **`使用頻度データ`** に名称を改め、ライブ入れ替えに合わせて既定を `なし` にしました。
@@ -74,7 +101,7 @@ k31-runtime:r4 は、配布元から直接取って head で作ります（NVIDI
   約 **925〜950 tok/s**、decode の 1 ステップ（文脈 16K、1 / 2 / 4 / 8 行）が **59.7 / 70.7 / 92.2 / 121.65 ms**（長めの decode で
   **25〜27 tok/s**）になりました。
 - **推論がないときの GPU クロック省電力（`k31_clockd`、`IDLE_CLOCK=1`）**: 要求も入れ替えもない時間が 30 秒続くと全台の GPU を
-  300 MHz に下げ、次の要求を渡す前に自動で戻します（各台へ `~/kimi31/bin/k31-install.sh clockd install` で一度だけ常駐を導入。
+  300 MHz に下げ、次の要求を渡す前に自動で戻します（各台へ `~/expertatlas/kimi31/bin/k31-install.sh clockd install` で一度だけ常駐を導入。
   パネルの [ NODE ] に `クロック制御 ● 動いている台/全台` と省電力中の月の印が出ます）。
 - **パネル（Expert Atlas）の進化**:
   - **ライブ移動アニメーションと 4bit / 3bit 整列**: 同心円リング上で 4bit 昇格（9 時方向へ反時計回り）と 3bit 降格（時計回り）の
@@ -114,7 +141,10 @@ k31-runtime:r4 は、配布元から直接取って head で作ります（NVIDI
 | expert | MXFP4（公開時のまま） | 21 %（17,192 個）を MXFP4、残りを EXL3 3bit（ライブ入れ替え） | EXL3 3bit（+ MXFP4 混成）または EXL3 2bit + 3/4bit ARQ | 100 % VRAM 常駐 `EXL3 1/2bit + 3/4bit ARQ`（＋ライブ `2パス Decode`）、または NVMe `2/3/4bit` |
 | expert のマップ | `standard-map.bin` | `pendant4-map.bin`（Pendant は TP ランク 2・5・6・7 に） | なし（TP 8 等分 Slice-8） | なし（Dual-Half Slice-8） |
 | 方法A 応答 KLD / Top-1（対 `8× B300` FP32） | 下限のまま | **`0.00712` / `97.54 %`** | **`0.01500` / `95.77 %`**（`2/3/4bit ARQ`） | **`0.02609` / `94.83 %`**（2パス）・`0.01666` / `95.23 %`（NVMe `2/3/4b`） |
+| 方法A 全 `512` カット・`E8-1.15bpw` のカードと同じ数え方（応答 KLD / Top-1、Prefill 経路） | 未測定 | **`0.01501` / `96.78 %`** | **`0.03145` / `94.43 %`** | `0.06596` / `91.08 %` |
 | Prefill / Decode 速度（`EXL3 5bit` NE, `SpecTree`） | 約 930+ / 約 27+ tok/s | **`約 929` / `35.1〜37.5 tok/s`**（`1.31M` KV） | **`901〜934` / `32.3〜33.7 tok/s`**（最大 `1.31M` KV） | **`465〜568` / `24〜61 tok/s`**（1パス）または **`13.5〜17.7 tok/s`**（2パス） |
+
+方法A の 2 行は条件が違います。上の行は `11` カットの部分集合を、応答の見出しを含まない数え方で採点した値、下の行は全 `512` カットを `E8-1.15bpw` のカード（応答 KLD `0.07391` / Top-1 `90.54 %`）と同じ数え方で採点した値です。カードとの比較には下の行を使ってください（詳細は [benchmarks/BENCHMARKS_ja.md](benchmarks/BENCHMARKS_ja.md) の §8）。
 
 すべて同じイメージです。構成の違いは `[ LAUNCH ]` で選ぶノードとウェイト形式だけなので、1 つの艦隊でパネルから自在に
 切り替えられます。non-expert は BF16（公開時のまま）か EXL3 5bit（decode が約 2 割速く、KV に回せるメモリが増える）です。
@@ -139,17 +169,17 @@ k31-runtime:r4 は、配布元から直接取って head で作ります（NVIDI
 
 ## 始め方
 
-    v=20261216-d5ed943f; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
+    v=20261221-e01bee34; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
     mkdir k31-$v && cd k31-$v && curl -fLO $u/SHA256SUMS
     awk '{print $2}' SHA256SUMS | while read -r f; do curl -fLO "$u/$f"; done
     sha256sum -c SHA256SUMS                                    # 全部 OK
     cp topology.example.yaml my-topology.yaml                  # 自分の艦隊（台、アドレス、デバイス）を書く
     bash k31-bootstrap.sh k31-$v.files.tar.zst --topology my-topology.yaml   # ここでイメージを組み立て、入れる
-    ~/kimi31/bin/k31-install.sh topology-check                 # TOPOLOGY OK
+    ~/expertatlas/kimi31/bin/k31-install.sh topology-check                 # TOPOLOGY OK
 
 このあと head で:
 
-1. **ベースウェイトを入手**して `head` の `~/kimi31/source/` に置く（Hugging Face から。マップはこの一式から。パネル上部の `使い方` タブに一覧とコマンド例あり）。
+1. **ベースウェイトを入手**して `head`（または指定した保存ノード）の `~/expertatlas/kimi31/source/` に置く（`~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp4|tp8|tp8-pen4|tp8-pen8 --source-nodes "<ノードID,...>"` で Hugging Face から自動取得・SHA256 照合可。マップはこの一式から。パネル上部の `使い方` タブに一覧とコマンド例あり）。
 2. **ノードとウェイトを選んで起動する**: パネル（`http://<head>:8141/panel`）の `[ LAUNCH ]` で **使うノード**（`8台` / `12台` / `16台` 等）と **ウェイト形式** を選び、任意で **`チェック`** を押して確認したあと **`起動`** を押す（コマンドでは `k31-launch choose --pendants pen4 --format exl3-3+mxfp4 --non-expert exl3-5` → `k31-launch dist-check` → `k31-launch start --check`）。初回は `source/` から自動で切り出し・転送され（約 20 分）、2 回目以降は転送ゼロで約 3.5 分で起動します（head の空きが足りないときは `k31-weights make` で元を 1 つずつ順番に切り分けることも可能）。
 3. **API / [ CHAT ] を使う**: `http://<head>:8131/v1` の OpenAI 互換 API（モデル名 `kimi-k3.1-pro`）、またはパネル内の `[ CHAT ]`。
 
@@ -163,17 +193,20 @@ k31-runtime:r4 は、配布元から直接取って head で作ります（NVIDI
 | ウェイトの部品の形式: 元のファイルから部品への切り方、マップ・割り当て・配置の形、エンジンが確かめること（道具を使わずに、または AI と切り分ける・確かめるとき） | [K31_WEIGHTS_FORMAT_ja.md](K31_WEIGHTS_FORMAT_ja.md) | [K31_WEIGHTS_FORMAT_en.md](K31_WEIGHTS_FORMAT_en.md) | [K31_WEIGHTS_FORMAT_zh-CN.md](K31_WEIGHTS_FORMAT_zh-CN.md) |
 | 精度（`8× NVIDIA B300` FP32 教師ロジット方法A・全 11 分野）および 12 / 8 / 4 台・Vision の実測速度ベンチマーク | [benchmarks/BENCHMARKS_ja.md](benchmarks/BENCHMARKS_ja.md) | [benchmarks/BENCHMARKS_en.md](benchmarks/BENCHMARKS_en.md) | [benchmarks/BENCHMARKS_zh-CN.md](benchmarks/BENCHMARKS_zh-CN.md) |
 
-日本語が元で、英語と中国語はその訳です。ウェイトの道具、ランチャー、窓口のソース（Python とシェル）は、リリースの
-`k31-<Version>.files.tar.zst` の中の `k31/tools/` にあります（エンジンと Pendant のデーモンはバイナリだけです）。
+日本語が元で、英語と中国語はその訳です。エンジン（`k31`）と Pendant デーモン（`pexd`）の C++/CUDA ソースコード（`include/`、`kernels/`、`host/`、`tests/pex/`、`Makefile`）およびツール・ランチャー・窓口のソース（`tools/`）は本リポジトリで公開しています（リリースの `k31-<Version>.files.tar.zst` にはビルド済みの `k31/bin/` と `k31/tools/` が入っています）。
 
 ## ウェイト
 
-| 中身 | Hugging Face |
-|---|---|
-| 元のモデル | [moonshotai/Kimi-K3.1-Pro](https://huggingface.co/moonshotai/Kimi-K3.1-Pro)、revision `d9e99b0792a5e93b78ea9bea62a68167e36ddd9e` |
-| DSpark（下書き役） | [Inferact/Kimi-K3.1-Pro-DSpark](https://huggingface.co/Inferact/Kimi-K3.1-Pro-DSpark)、revision `e4e6e6261e9f8b6d5f249f9627eb6b109d762d5f` |
-| non-expert の EXL3 5bit（任意） | [fiore-lab/Kimi-K3.1-Pro-non-expert-EXL3-5bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-non-expert-EXL3-5bit) |
-| expert の EXL3 3bit（12 台） | [fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit) |
+| 中身 | `source/` 配下のパス | 使う構成 | Hugging Face |
+|---|---|---|---|
+| 元のモデル（BF16 NE + MXFP4 expert + Vision） | `original/Kimi-K3.1-Pro/` | 全構成で必須 | [moonshotai/Kimi-K3.1-Pro](https://huggingface.co/moonshotai/Kimi-K3.1-Pro)、revision `d9e99b0792a5e93b78ea9bea62a68167e36ddd9e` |
+| DSpark（下書き役） | `dspark/Kimi-K3.1-Pro-DSpark/` | 全構成（推奨） | [Inferact/Kimi-K3.1-Pro-DSpark](https://huggingface.co/Inferact/Kimi-K3.1-Pro-DSpark)、revision `e4e6e6261e9f8b6d5f249f9627eb6b109d762d5f` |
+| non-expert EXL3 5bit ＋ head EXL3 6bit | `ne-exl3-v3/` | 全構成（推奨） | [fiore-lab/Kimi-K3.1-Pro-non-expert-EXL3-5bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-non-expert-EXL3-5bit) |
+| expert EXL3 3bit | `exl3-3-v3/` | 12 台（`TP8 + Pen4`） | [fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit) |
+| expert EXL3 2bit | `exl3-2-v3/` | 8 台（`TP8`）・4 台（`TP4`） | [fiore-lab/Kimi-K3.1-Pro-experts-EXL3-2bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-2bit) |
+| expert EXL3 1bit | `exl3-1-v3/` | 4 台（`TP4`） | [fiore-lab/Kimi-K3.1-Pro-experts-EXL3-1bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-1bit) |
+| expert ARQ 残差 R1（3bit 相当） | `arq-k2r1/` | 8 台（`TP8`）・4 台（`TP4`） | [fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R1-3bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R1-3bit) |
+| expert ARQ 残差 R2（4bit 相当） | `arq-k2r2/` | 8 台（`TP8`）・4 台（`TP4`） | [fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R2-4bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R2-4bit) |
 
 ## セキュリティ
 

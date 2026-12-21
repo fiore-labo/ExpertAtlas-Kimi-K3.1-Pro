@@ -7,13 +7,39 @@
 不使用 Pendant 的 **8 台（TP8 单体 · Slice-8）**配置，以及仅需 **4 台（TP4 单体 · 100 % VRAM 常驻 `1/2/3/4-bit` + 在线切换
 高精度双遍 `Self-SpecTree` 解码）**配置，并原生内置无 PyTorch 依赖的 C++/CUDA 多模态 **Vision（`MoonViT` BF16）**。在 12 台
 **3/4 bit 混合**（`EXL3-3 + MXFP4 21 %`）下，相对 `8× B300` FP32 教师 logits 的回答 Top-1 一致率达 **`97.54 %`（KLD `0.00712`）**，
-Prefill **`约 929 tok/s`**，Decode **`35.1–37.5 tok/s`**（`1.31M` KV）。软件包版本 **R4 · 20261216-d5ed943f**。
+Prefill **`约 929 tok/s`**，Decode **`35.1–37.5 tok/s`**（`1.31M` KV）。软件包版本 **R4 · 20261221-e01bee34**。
 
-软件包包含 Fiore-lab 编写的文件（`k31-20261216-d5ed943f.files.tar.zst`）：推理引擎、Pendant 守护进程、OpenAI 兼容的 API
+软件包包含 Fiore-lab 编写的文件（`k31-20261221-e01bee34.files.tar.zst`）：推理引擎、Pendant 守护进程、OpenAI 兼容的 API
 （前端）、面板（Expert Atlas）、启动器（launcher）、启动脚本和权重工具。软件包中的第三方部分只有面板的字体和结构化输出
 （默认关闭）的语法引擎 llguidance（MIT，`bin/libllguidance.so`，见“许可”）。安装时在 head 上组装镜像
-`k31:20261216-d5ed943f`；其下的运行时 k31-runtime:r4 在 head 上直接从各发布方的来源构建（NVIDIA 的 CUDA 基础镜像与 CUDA 软件源、
+`k31:20261221-e01bee34`；其下的运行时 k31-runtime:r4 在 head 上直接从各发布方的来源构建（NVIDIA 的 CUDA 基础镜像与 CUDA 软件源、
 Ubuntu、PyPI）。软件包中也不含权重，权重从 Hugging Face 下载。
+
+## 适合谁使用
+
+这个引擎面向这样的人：能在 DGX Spark 集群上运行 Kimi K3.1-Pro，这件事本身对他有意义。适用面并不宽。
+
+适合：
+
+- 数据不能离开本地，需要在自己的机器上运行这个规模的模型；
+- 用不上数据中心级的 GPU 服务器，但可以放 4 到 16 台 DGX Spark；
+- 一个人或小团队使用长上下文（8 台及以上时 KV 最多 `1.31M` token）；
+- 关心量化和分布式推理的方法及其实测结果（[benchmarks/BENCHMARKS_zh-CN.md](benchmarks/BENCHMARKS_zh-CN.md)）。
+
+不适合：
+
+- 用 API 就够了；
+- 想同时给很多人提供服务：同时推理最多 8 路；
+- 想在其他 GPU 上运行：本引擎只支持 GB10（DGX Spark）。
+
+安装前请了解：
+
+- **长输入需要等待。** 输入 128K token 时，到第一个 token 输出，8〜12 台约 2 分钟多，4 台约 4 分半到 5 分半
+  （实测见 benchmarks/BENCHMARKS_ja.md 第 7.1 节）。后续轮次会复用 KV，所以很快。
+- **内存余量很小。** 运行中每台的可用内存约 3〜5 GB；任何一台低于 2 GB（默认值）时，引擎会停止。
+  不要在引擎的节点上运行其他占资源的任务。
+- **一台停止，整个引擎就停止。** 因为所有节点分担同一个模型。
+- **输出与原模型不完全相同。** 12 台及以下的配置对 expert 做了量化。接近程度见“配置”表和 benchmarks/。
 
 ## R4 新增内容（相对 20261213-de1ff60c [R3]）
 
@@ -37,8 +63,8 @@ Ubuntu、PyPI）。软件包中也不含权重，权重从 Hugging Face 下载�
   - `[ LAUNCH ]`（以及 `k31-launch choose`）统一为 **① 选择节点**（`8n` / `12n` / `16n` 预设，或任意勾选 2〜8 台 Pendant）→
     **② 选择权重格式**（`EXL3 3bit + MXFP4`、`EXL3 3bit`、`MXFP4`、`EXL3 3bit + ARQ`、`EXL3 2bit + ARQ (Slice-8)`、
     `non-expert`、`head`、`DSpark`、`SpecTree`、`KV 大小`、`并发推理数`）→ **③ `Check` / `Start`**。
-  - 取消了单独的手动切分标签页：只需在 `head` 的 `~/kimi31/source/` 中放入未切分的基础权重并点击 `Start`，缺少引擎容器镜像
-    （`k31:20261216-d5ed943f`）的节点会自动接收镜像，未放置的权重切片会自动从 `source/` 切分、校验并通过 200GbE RoCE 分发。第 2 次及之后启动
+  - 取消了单独的手动切分标签页：只需在 `head` 的 `~/expertatlas/kimi31/source/` 中放入未切分的基础权重并点击 `Start`，缺少引擎容器镜像
+    （`k31:20261221-e01bee34`）的节点会自动接收镜像，未放置的权重切片会自动从 `source/` 切分、校验并通过 200GbE RoCE 分发。第 2 次及之后启动
     直接以只读方式打开各节点本地文件，**零网络重传、零磁盘写入**（分发完成后即使删除 `head` 上的 `source/` 也可照常启动）。
 - **单独执行启动前检查的 `Check` 按钮（`k31-launch dist-check`）**：
   - 点击 `Check` 即可在不执行任何传输或启动的情况下，以约 0.2 秒**单独执行与点击 `Start` 时完全相同的启动前检查**——包括配置/端口/KV
@@ -49,7 +75,7 @@ Ubuntu、PyPI）。软件包中也不含权重，权重从 Hugging Face 下载�
     快速线性路径（保持 925–950 tok/s 的 prefill 速度）；默认 `Auto`（`auto`）按配置、温度、思考状态、预测置信度与采纳长度逐歩自动切换
     （运行中也可在 `[ NODE ]` 或通过 `POST /v1/schedule` 实时切换）。
 - **支持 8 台 TP8 单体（Slice-8）、内置 `Guide` 标签页与 `Usage data`（默认 `None`）**：
-  - 支持在无 Pendant 的 **8 台 TP 节点**上通过 4K 对齐、CRC64 + SHA-256 校验的最小公共单元（Slice-8，`~/kimi31/s8_cache/`）直接运行。
+  - 支持在无 Pendant 的 **8 台 TP 节点**上通过 4K 对齐、CRC64 + SHA-256 校验的最小公共单元（Slice-8，`~/expertatlas/kimi31/s8_cache/`）直接运行。
   - 面板顶部新增 **`Guide`**（`使い方`）页面，汇总目录结构、磁盘空间需求、Hugging Face 下载命令及 API/CLI 示例。原“学习数据”更名为
     **`Usage data`**（`使用頻度データ`），默认改为 `None`（不加载）。
 
@@ -65,7 +91,7 @@ Ubuntu、PyPI）。软件包中也不含权重，权重从 Hugging Face 下载�
 - **12 台 · 3/4 bit 混合提速**：面向 GB10 的混合 MoE 内核与 prefill 流水线优化后，128K 代码基准 prefill 达 **约 925–950 tok/s**，
   16K 上下文 decode 单步（1 / 2 / 4 / 8 行）缩短至 **59.7 / 70.7 / 92.2 / 121.65 ms**（持续 decode **25–27 tok/s**）。
 - **无推理时的 GPU 时钟节能（`k31_clockd`，`IDLE_CLOCK=1`）**：30 秒内既无请求也无替换时，前端将全部节点的 GPU 降至 300 MHz，
-  并在下一请求到来前自动恢复（在 head 上执行一次 `~/kimi31/bin/k31-install.sh clockd install` 即可；`[ NODE ]` 显示时钟控制状态与月亮图标）。
+  并在下一请求到来前自动恢复（在 head 上执行一次 `~/expertatlas/kimi31/bin/k31-install.sh clockd install` 即可；`[ NODE ]` 显示时钟控制状态与月亮图标）。
 - **面板（Expert Atlas）升级**：
   - **同心圆实时升降级动画与 4/3bit 分区对齐**：升级为 4bit 的 expert 沿该层圆环逆时针飞向 9 点钟方向，降级为 3bit 的顺时针移动，
     每层圆环内 4bit 与 3bit 弧段始终清晰分界、不会散乱。
@@ -101,7 +127,10 @@ Ubuntu、PyPI）。软件包中也不含权重，权重从 Hugging Face 下载�
 | expert | MXFP4（发布时原样） | 21 %（17,192 个）为 MXFP4，其余为 EXL3 3bit（实时替换） | EXL3 3bit（+ MXFP4 混合）或 EXL3 2bit + 3/4bit ARQ | 100 % VRAM 常驻 `EXL3 1/2bit + 3/4bit ARQ`（+ 在线双遍解码），或 NVMe `2/3/4bit` |
 | expert 映射（map） | `standard-map.bin` | `pendant4-map.bin`（Pendant 接在 TP rank 2、5、6、7 上） | 无（TP 8 等分 Slice-8） | 无（双半片 Slice-8） |
 | 方法 A 回答 KLD / Top-1（对 `8× B300` FP32） | 即下限 | **`0.00712` / `97.54 %`** | **`0.01500` / `95.77 %`**（`2/3/4bit ARQ`） | **`0.02609` / `94.83 %`**（双遍）· `0.01666` / `95.23 %`（NVMe `2/3/4b`） |
+| 方法 A 全部 `512` 个切片 · 与 `E8-1.15bpw` 卡片相同的统计口径（回答 KLD / Top-1，Prefill 路径） | 未测 | **`0.01501` / `96.78 %`** | **`0.03145` / `94.43 %`** | `0.06596` / `91.08 %` |
 | Prefill / Decode 速度（`EXL3 5bit` NE, `SpecTree`） | 约 930+ / 约 27+ tok/s | **`约 929` / `35.1–37.5 tok/s`**（`1.31M` KV） | **`901–934` / `32.3–33.7 tok/s`**（最高 `1.31M` KV） | **`465–568` / `24–61 tok/s`**（单遍）或 **`13.5–17.7 tok/s`**（双遍） |
+
+方法 A 的两行条件不同：上一行是 `11` 个切片的子集、且不含回答消息头的口径；下一行是全部 `512` 个切片、与 `E8-1.15bpw` 卡片（回答 KLD `0.07391` / Top-1 `90.54 %`）相同的口径。与卡片比较时请使用下一行（详见 [benchmarks/BENCHMARKS_zh-CN.md](benchmarks/BENCHMARKS_zh-CN.md) 的 §7）。
 
 所有配置均使用同一个镜像：只需在 `[ LAUNCH ]` 中选择所用节点与权重格式，即可在同一集群上面板自由切换。
 non-expert 可以用 BF16（发布时原样）或 EXL3 5bit（decode 约快 20 %，可给 KV 留出更多内存）。
@@ -124,17 +153,17 @@ MXFP4 与 EXL3 3bit 而无需暂停推理（也可关闭实时替换，按使用
 
 ## 开始
 
-    v=20261216-d5ed943f; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
+    v=20261221-e01bee34; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
     mkdir k31-$v && cd k31-$v && curl -fLO $u/SHA256SUMS
     awk '{print $2}' SHA256SUMS | while read -r f; do curl -fLO "$u/$f"; done
     sha256sum -c SHA256SUMS                                    # 全部 OK
     cp topology.example.yaml my-topology.yaml                  # 写入自己的集群：节点、地址、设备
     bash k31-bootstrap.sh k31-$v.files.tar.zst --topology my-topology.yaml   # 在此组装镜像，然后安装
-    ~/kimi31/bin/k31-install.sh topology-check                 # TOPOLOGY OK
+    ~/expertatlas/kimi31/bin/k31-install.sh topology-check                 # TOPOLOGY OK
 
 之后在 head 上：
 
-1. **获取基础权重**，仅放到 `head` 的 `~/kimi31/source/`（从 Hugging Face 下载；映射文件来自本软件包；目录与命令示例见面板顶部的 `Guide` 页面）。
+1. **获取基础权重**，仅放到 `head` 的 `~/expertatlas/kimi31/source/`（从 Hugging Face 下载；映射文件来自本软件包；目录与命令示例见面板顶部的 `Guide` 页面）。
 2. **选择节点与权重并启动**：在面板（`http://<head>:8141/panel?lang=en`）的 `[ LAUNCH ]` 中选择 **Nodes**（`8n` / `12n` / `16n` 等）和 **权重格式**，可先点击 **`Check`** 单独运行启动前检查，再点击 **`Start`** 启动（或用命令行：`k31-launch choose --pendants pen4 --format exl3-3+mxfp4 --non-expert exl3-5` → `k31-launch dist-check` → `k31-launch start --check`）。首次启动会自动从 `source/` 切分并分发（约 20 分钟），第 2 次起零重传直接启动（约 3.5 分钟；若 `head` 磁盘空间较紧，仍可用 `k31-weights make` 每次放 1 种源权重按顺序切分）。
 3. **使用 API / `[ CHAT ]`**：`http://<head>:8131/v1`，OpenAI 兼容（模型名 `kimi-k3.1-pro`），或直接使用面板内的 `[ CHAT ]`。
 
@@ -148,17 +177,20 @@ MXFP4 与 EXL3 3bit 而无需暂停推理（也可关闭实时替换，按使用
 | 权重部件的格式：如何把原始文件切成部件，映射、分配表、放置的格式，引擎检查的内容（不用工具、手工或借助 AI 切分或核对时） | [K31_WEIGHTS_FORMAT_ja.md](K31_WEIGHTS_FORMAT_ja.md) | [K31_WEIGHTS_FORMAT_en.md](K31_WEIGHTS_FORMAT_en.md) | [K31_WEIGHTS_FORMAT_zh-CN.md](K31_WEIGHTS_FORMAT_zh-CN.md) |
 | 精度（`8× NVIDIA B300` FP32 教师 logits 方法 A · 全部 11 领域）及 12 / 8 / 4 台与 Vision 实测吞吐基准 | [benchmarks/BENCHMARKS_ja.md](benchmarks/BENCHMARKS_ja.md) | [benchmarks/BENCHMARKS_en.md](benchmarks/BENCHMARKS_en.md) | [benchmarks/BENCHMARKS_zh-CN.md](benchmarks/BENCHMARKS_zh-CN.md) |
 
-日文文档为原文，英文和中文是其翻译。权重工具、启动器和前端的源代码（Python 和 shell）在发布的
-`k31-<Version>.files.tar.zst` 中的 `k31/tools/` 下（引擎和 Pendant 守护进程只有二进制）。
+日文文档为原文，英文和中文是其翻译。引擎（`k31`）与 Pendant 守护进程（`pexd`）的完整 C++/CUDA 源代码（`include/`、`kernels/`、`host/`、`tests/pex/`、`Makefile`）以及权重工具、启动器和前端的源代码（`tools/`）均在本仓库公开（发布包 `k31-<Version>.files.tar.zst` 内包含预编译的 `k31/bin/` 与 `k31/tools/`）。
 
 ## 权重
 
-| 内容 | Hugging Face |
-|---|---|
-| 原模型 | [moonshotai/Kimi-K3.1-Pro](https://huggingface.co/moonshotai/Kimi-K3.1-Pro)，revision `d9e99b0792a5e93b78ea9bea62a68167e36ddd9e` |
-| DSpark（草稿模型） | [Inferact/Kimi-K3.1-Pro-DSpark](https://huggingface.co/Inferact/Kimi-K3.1-Pro-DSpark)，revision `e4e6e6261e9f8b6d5f249f9627eb6b109d762d5f` |
-| non-expert 的 EXL3 5bit（可选） | [fiore-lab/Kimi-K3.1-Pro-non-expert-EXL3-5bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-non-expert-EXL3-5bit) |
-| expert 的 EXL3 3bit（12 台） | [fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit) |
+| 内容 | `source/` 下路径 | 适用配置 | Hugging Face |
+|---|---|---|---|
+| 原模型（BF16 NE + MXFP4 expert + Vision） | `original/Kimi-K3.1-Pro/` | 全部配置必需 | [moonshotai/Kimi-K3.1-Pro](https://huggingface.co/moonshotai/Kimi-K3.1-Pro)，revision `d9e99b0792a5e93b78ea9bea62a68167e36ddd9e` |
+| DSpark（草稿模型） | `dspark/Kimi-K3.1-Pro-DSpark/` | 全部配置（推荐） | [Inferact/Kimi-K3.1-Pro-DSpark](https://huggingface.co/Inferact/Kimi-K3.1-Pro-DSpark)，revision `e4e6e6261e9f8b6d5f249f9627eb6b109d762d5f` |
+| non-expert EXL3 5bit + head EXL3 6bit | `ne-exl3-v3/` | 全部配置（推荐） | [fiore-lab/Kimi-K3.1-Pro-non-expert-EXL3-5bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-non-expert-EXL3-5bit) |
+| expert EXL3 3bit | `exl3-3-v3/` | 12 台（`TP8 + Pen4`） | [fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit) |
+| expert EXL3 2bit | `exl3-2-v3/` | 8 台（`TP8`）、4 台（`TP4`） | [fiore-lab/Kimi-K3.1-Pro-experts-EXL3-2bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-2bit) |
+| expert EXL3 1bit | `exl3-1-v3/` | 4 台（`TP4`） | [fiore-lab/Kimi-K3.1-Pro-experts-EXL3-1bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-EXL3-1bit) |
+| expert ARQ 残差 R1（3bit） | `arq-k2r1/` | 8 台（`TP8`）、4 台（`TP4`） | [fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R1-3bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R1-3bit) |
+| expert ARQ 残差 R2（4bit） | `arq-k2r2/` | 8 台（`TP8`）、4 台（`TP4`） | [fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R2-4bit](https://huggingface.co/fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R2-4bit) |
 
 ## 安全
 
