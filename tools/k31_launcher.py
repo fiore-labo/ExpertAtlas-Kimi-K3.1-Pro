@@ -161,7 +161,7 @@ SETTINGS = {
                   ["Forward 実行中に候補抽出・RoCE AllGather・結果 D2H を同一ストリームへ直列投入し、ステップあたりの CPU 同期待ちを 1 回に統合する（K31_FUSE_SYNC）。"]),
     "SV_BURST": (4, INT(1, 16), "start", G_GPU, "1パス自律ロックステップ・バースト数",
                  ["単一レーン 1パス推論時に、管理 LAN の毎ステップ制御通信を省いて全ランク自律ロックステップで連続実行するステップ数（1〜16、既定 4、1 で毎ステップ通信）（K31_SV_BURST）。"]),
-    "DSP_P12": (1, BOOL, "start", G_P12, "DSpark 下書きモデル 12bit 可逆圧縮",
+    "DSP_P12": (1, BOOL, "start", G_P12, "DSpark draft モデル 12bit 可逆圧縮",
                 ["DSpark（下書きモデル・Markov Head）の BF16 重みを 0 ULP ビット完全一致のまま 12bit 可逆形式（P12）で保持する（約 116 MB/ランク節約・DRAM 読込 25 % 削減。外れ値の多い列は自動除外）（K31_DSP_P12）。"]),
     "REM_P12": (1, BOOL, "start", G_P12, "DSA Indexer wq_b 12bit 可逆直接ロード",
                 ["長文脈 DSA Indexer の大型 BF16 射影 wq_b [4096, 1536]×24層を重複 BF16 なしで直接 12bit 可逆形式（P12）へロードし、常駐 VRAM と Decode 毎ステップの DRAM 読込を約 74.5 MB/ランク削減する（TP4・TP8・TP8+Pendant 共通）（K31_REM_P12）。"]),
@@ -178,7 +178,7 @@ SETTINGS = {
                           ["1パス目の層実行中（xl_log 監視）・サブステップ中・Prefill 直後・2パス検証裏の 4 段階で SSD O_DIRECT 先読みを重ね、昇格待ち時間を圧縮する（K31_TP4_2PASS_OVERLAP）。"]),
     "S8_KL_CAP": (0, INT(0, 896), "start", G_TP4, "TP4 Prefill 昇格上限 (KL CAP)",
                   ["TP4 Prefill 時に 1 層あたり NVMe から高ビット昇格する expert 数の基準上限（層の総 KL 感度に比例配分）。自動 = 既定値（64）。32〜64 で Prefill 速度と精度のバランスを調整できる（K31_S8_KL_CAP）。"]),
-    "RANK_PORT": (29700, INT(1024, 65535), "start", G_NODES, "待ち合わせのポート", []),
+    "RANK_PORT": (29700, INT(1024, 65535), "start", G_NODES, "待受ポート", []),
     # "now": in k31.conf for the next start, and while the
     # endpoint runs moved at once (k31ctl.sh cores: every node's threads re-pinned, the containers' cpusets changed)
     "ENGINE_CORES": ("a725", ENUM("a725", "os"), "now", G_NODES, "CPU", ["エンジンと Pendant のスレッドを置く CPU コア。A725 は A725 だけ（熱が少ない）、A725/X925 は全部のコア（通信のスレッドは X925）。",
@@ -193,11 +193,11 @@ SETTINGS = {
     # a mixed set: weights/mixes/<name>.json + <name>.u8 on the head (k31_mix.py
     # makes them; the start copies the u8 to every node's log directory): which experts are read in MXFP4 from the set's
     # second part, the rest in EXL3-3 from EXPERTS (the set's base)
-    "TP_WORLD": ("auto", ENUM("auto", "4", "8"), "start", G_NODES, "使う TP ノード数",
+    "TP_WORLD": ("auto", ENUM("auto", "4", "8"), "start", G_NODES, "TPノード数",
                  ["起動に使う TP ノード数（4: 先頭 4 台 TP4 単体 Slice-8、8: 8 台 TP8）。auto: topology.yaml と EXPERTS 設定から自動判定。"]),
     "TOPOLOGY": ("auto", ENUM("auto", "full", "ring4"), "start", G_NODES, "TP 配線トポロジー",
                  ["TP ノード間の ConnectX-7 配線方式。auto: 4 台時はスイッチ（full）かスイッチなし直結リング（ring4）かを LLDP と /24 サブネットから自動判定（8 台以上は full）。full: 200GbE スイッチ接続。ring4: 4 台スイッチなし直結リング（port 0 → 次ノード port 1 交差配線、4 半分 200Gb/s × 2 方向）。"]),
-    "PENDANTS": ("auto", TEXT(r"^(auto|none|[0-9, ]{0,80})$"), "start", G_NODES, "使う Pendant ノード",
+    "PENDANTS": ("auto", TEXT(r"^(auto|none|[0-9, ]{0,80})$"), "start", G_NODES, "Pendantノード",
                  ["起動に使う Pendant ノード ID（カンマ区切り）。none: 0 台（4 台 TP4 単体 / 8 台 TP8 単体）。auto: 現在の EXPERTS 設定から自動判定。"]),
     "SOURCE_NODES": ("auto", TEXT(r"^(auto|[0-9, ]{0,80})$"), "start", G_W, "ウェイト保存ノード",
                      ["切り分け前のベースウェイト（source/）を置くノード ID（カンマか空白で並べる。head ノードを含めて指定可能）。",
@@ -231,7 +231,7 @@ SETTINGS = {
                ["画像入力（MoonViT + PatchMergerV2 BF16, 853 MiB）の有効化。auto: weights/parts/vision/vision.safetensors があれば自動有効化。off: 無効（追加メモリ 0 MB）。"]),
     "EXTRA_ENV": ("K31_MOE_PLANE8=0 K31_PF_BF16=1 K31_XLIVE=1 K31_DSP_LOG=0", WORDS, "start", G_MODEL, "そのほかの環境変数",
                   ["エンジンに渡す K31_*（K31_MOE_PLANE16=0 は Pendant では使えない）。ウェイトの読み方のキー（K31_NE、K31_HEAD、K31_XMX、K31_X3、K31_PEX など）は部品から決まる: ここに書くと上書きになり、起動画面に「ウェイトの上書きあり（保証しない）」と出る。"]),
-    "MEM_STOP_GB": (2, INT(2, 16), "start", G_MEM, "止める空きメモリ", ["起動中も動作中も、どれかの台の MemAvailable がこれを下回ったら全部止める（2 GB 以上）。"]),
+    "MEM_STOP_GB": (2, INT(2, 16), "start", G_MEM, "メモリ残量がこれを下回ったらエンジン停止", ["起動中も動作中も、どれかの台の MemAvailable がこれを下回ったら全部止める（2 GB 以上）。"]),
     "DROP_CACHES": (1, BOOL, "start", G_MEM, "起動前にキャッシュを捨てる", ["16 台の page cache を起動の前に捨てる。"]),
     "READY_TIMEOUT": (900, INT(120, 7200), "start", G_MEM, "起動の待ち時間", ["エンジンの準備ができるまで待つ秒数。"]),
     "FRONT_PORT": (8131, INT(1024, 65535), "start", G_SRV, "API のポート", ["フロント（OpenAI 互換）のポート。"]),
@@ -258,10 +258,10 @@ SETTINGS = {
                       ["TP8+Pendant（EXL3-3 + MXFP4 混成）で起動時に Pendant 1 台あたりへ 4bit (MXFP4) で常駐させる expert 枠数。",
                        "既定は「自動」: 起動完了時の空きメモリが約 3 GB になる枠数を構成から自動計算します（Pendant 4 台時は 848 枠/台・約 4.21 GB/台、4 台計 3,392 枠）。「指定」に切り替えると任意の枠数に固定できます。"]),
     "BYTE_RESUME": ("on", ENUM("on", "log", "off"), "start", G_SRV, "byte resume", ["次のターンの prompt を、前の応答の token の切れ目に合わせてキャッシュを続ける。"]),
-    "SMOKE": (1, BOOL, "start", G_SRV, "起動後の試し", ["起動の最後に 1 つ質問して答えを確かめる。"]),
+    "SMOKE": (1, BOOL, "start", G_SRV, "起動時推論テスト", ["起動の最後に 1 つ質問して答えを確かめる。"]),
     # the front's Clock: every node's GPU clock down (300 MHz) after IDLE_CLOCK_S seconds with nothing on the engine, up before the next
     # job; each node needs k31_clockd.py (root: k31-install.sh clockd install), a node without it is left as it is
-    "IDLE_CLOCK": (1, BOOL, "start", G_SRV, "推論がないときの GPU クロック", ["オン: 推論がない時間が続いたら全台の GPU を 300 MHz に下げ、次の要求の前に戻す（パネルの [ NODE ] に月の印）。各台に k31_clockd（k31-install.sh clockd install、root）が要る。入っていない台はそのまま。",
+    "IDLE_CLOCK": (1, BOOL, "start", G_SRV, "GPUアイドリング", ["オン: 推論がない時間が続いたら全台の GPU を 300 MHz に下げ、次の要求の前に戻す（パネルの [ NODE ] に月の印）。各台に k31_clockd（k31-install.sh clockd install、root）が要る。入っていない台はそのまま。",
                                                                          "オフ: クロックに触らない。"]),
     "IDLE_CLOCK_S": (30, INT(5, 3600), "start", G_SRV, "クロックを下げるまでの秒数", ["要求も入れ替えもない時間がこの秒数続いたら下げる。"]),
     "IDLE_CLOCK_PORT": (8139, INT(1024, 65535), "start", G_SRV, "クロックの常駐のポート", ["各台の k31_clockd のポート（clockd install と同じ値）。"]),
@@ -273,7 +273,7 @@ SETTINGS = {
     "STRUCTURED": (1, BOOL, "start", G_SRV, "構造化出力", ["オン（既定）: response_format（json_object / json_schema）と、tool_choice の required・名前を指定した呼び出しを、その JSON の形に縛る。",
                                                           "オフ: 前と同じ（縛らない）。"]),
     "STRUCTURED_AUTO": (0, BOOL, "start", G_SRV, "構造化出力: auto のツール", ["tool_choice が auto か無しのときも、ツールの呼び出しを縛る。"]),
-    "STRUCTURED_DRAFTS": (1, BOOL, "start", G_SRV, "構造化出力: 下書き", ["縛った答えでも DSpark の下書きを使う。オフ: 答えは 1 ステップ 1 トークン（思考は下書きあり）。"]),
+    "STRUCTURED_DRAFTS": (1, BOOL, "start", G_SRV, "構造化出力: DSpark draft", ["縛った答えでも DSpark の下書きを使う。オフ: 答えは 1 ステップ 1 トークン（思考は下書きあり）。"]),
     "STRUCTURED_ROW2_TEXT": (0, BOOL, "start", G_SRV, "構造化出力: 呼び出しの前の文", ["response_format とツール（auto）が一緒のとき、呼び出しの前に文を置ける形にする。"]),
     "STRUCTURED_WAIT_S": (15, INT(1, 120), "start", G_SRV, "構造化出力: 待ち", ["エンジンに接続し直したあと、要求が語彙の受け渡しを待つ秒数。"]),
     # the engine ranks', the Pendant daemons', the front's

@@ -916,7 +916,7 @@ Example (always call one of the tools / call a chosen tool once; add one of the 
   The clock it goes back to is the node's `gpu-clock-cap.service` (`nvidia-smi -lgc low,high`) if there is one, else no lock
   (or give it, e.g. `--up 300,2200`). The daemon takes requests from the head only. If the GPU is used while the clock is down
   (another program, for example), the daemon puts it back by itself. A node without the daemon is left as it is. To stop
-  using it, turn off "GPU clock with no inference" (`IDLE_CLOCK`) in Engine settings; the seconds before the clocks go down are
+  using it, turn off "GPU idling" (`IDLE_CLOCK`) in Engine settings; the seconds before the clocks go down are
   `IDLE_CLOCK_S` (both from the next start).
   The daemon is a service apart from the engine: each node's systemd starts and stops it (it comes up with the node and is
   started again if it falls). "Clock control ● running nodes/all" under the [ NODE ] title shows how it is (also while the engine
@@ -937,7 +937,7 @@ Example (always call one of the tools / call a chosen tool once; add one of the 
 | `ERROR no source for ne` from `k31-weights plan` or `make` | The EXL3 5bit source (`source/ne-exl3-v3/`) is not registered yet (§6). Download and place it, or make the parts without ne5 and head6 |
 | `NOTE free memory in blocks of 2 MB or more: … %` in the start log | Information shown every time: the share of each node's free memory that is in blocks of 2 MB or more. If it is below 50 % on a TP node, the line in the next row appears |
 | `NOTE memory in small pieces on …` in the start log | That node's memory is fragmented, and reading long prompts is about 20 % slower. Rebooting that node (OS) fixes it. After heavy work, restart once before use |
-| Everything stopped midway | The free memory (MemAvailable) on some node fell below the "Min free memory" setting (止める空きメモリ; default 2 GB). Lower the KV or the number of concurrent inferences |
+| Everything stopped midway | The free memory (MemAvailable) on some node fell below the "Stop engine if free memory drops below" setting (メモリ残量がこれを下回ったらエンジン停止; default 2 GB). Lower the KV or the number of concurrent inferences |
 | A Pendant node broke | Put in a replacement node with the same wiring (connected to the same TP node), fix the topology, and make the expert part again |
 | Inference seems stuck | Save the state with "Dump" on [ NODE ], and give it to the maker |
 | The panel does not open | Check with `~/expertatlas/kimi31/bin/k31-install.sh status`. Restart it with `~/expertatlas/kimi31/bin/k31-install.sh launcher restart`. The log is `/run/k31/launcher.log` |
