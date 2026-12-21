@@ -119,15 +119,14 @@ SETTINGS = {
                        ["1 つの要求（prompt と応答の合計）の上限。16,384 の倍数。フロントの --context。モデルの上限は 1,048,576。"]),
     "KV_SIZE": (0, INT(0, 4194304, 16384), "start", G_KV, "KV サイズ",
                 ["pool の KV が持てる位置の合計（全部の会話で分け合う）。16,384 の倍数。エンジンの --cmax。max model len 以上。",
-                 "0 = 構成に合わせる（TP4 DCP4: 606,208、TP8 EXL3 5bit: 1,310,720、BF16: 1,048,576）。",
+                 "自動: 構成に合わせる（TP4 DCP4: 606,208、TP8 EXL3 5bit: 1,310,720、BF16: 1,048,576）。",
                  "1 ランクの KV は KV サイズ ÷ DCP × 30.8 KB（DCP2 で 1,310,720: 20.2 GB）。"]),
     "DCP": ("4", ENUM("1", "2", "4", "8"), "start", G_KV, "KV の分担 (DCP)", ["KV を何台で分けて持つか。大きいほど 1 台の KV は小さく、長い文脈が入る。"]),
     "POOL": (1, BOOL, "start", G_KV, "pool cache", ["会話の KV と状態を残し、次のターンで続きから計算する。同時推論に要る。"]),
     # the conversations whose state is kept; the engine gets twice as many saved states (K31_POOL_SNAPS: S0 and the end S2
     # of each, host/serve.cpp). Was POOL_SNAPS (the states themselves); a conf with it is read as half (conf_read)
-    "POOL_SESSIONS": (8, INT(0, 32), "start", G_KV, "キャッシュ可能セッション",
-                      ["続きから計算できるように状態を残せる会話の数（実行中の会話も含む）。1 会話に状態 2 つ（約 122 MB/ランク）。エンジンにはこの 2 倍を渡す（K31_POOL_SNAPS）。",
-                       "既定は 8（0 を指定すると non-expert に合わせる: EXL3 5bit は 8、BF16 は 6）。"]),
+    "POOL_SESSIONS": (8, INT(1, 32), "start", G_KV, "キャッシュ可能セッション",
+                      ["続きから計算できるように状態を残せる会話の数（実行中の会話も含む、既定 8）。1 会話に状態 2 つ（約 122 MB/ランク）。エンジンにはこの 2 倍を渡す（K31_POOL_SNAPS）。"]),
     "MAX_TOKENS": (196608, INT(1024, 1048576), "start", G_SIZE, "max_tokens の既定", ["要求が max_tokens を指定しないときの 1 回の応答の上限。"]),
     "THINKING_SHARE": (60, INT(0, 100), "live", G_SIZE, "思考の上限", ["max_tokens のうち思考に使える割合。0 か 100 で上限なし。推論画面の [ REASONING CONTROL ] と同じ値。"]),
     "THINKING_AT_BUDGET": (1, BOOL, "live", G_SIZE, "上限の手前で整理", ["思考の上限の少し手前で一度、思考を整理させて続ける。"]),
@@ -178,7 +177,7 @@ SETTINGS = {
     "TP4_2PASS_OVERLAP": (1, BOOL, "start", G_TP4, "2パス非同期 NVMe 先読みオーバーラップ",
                           ["1パス目の層実行中（xl_log 監視）・サブステップ中・Prefill 直後・2パス検証裏の 4 段階で SSD O_DIRECT 先読みを重ね、昇格待ち時間を圧縮する（K31_TP4_2PASS_OVERLAP）。"]),
     "S8_KL_CAP": (0, INT(0, 896), "start", G_TP4, "TP4 Prefill 昇格上限 (KL CAP)",
-                  ["TP4 Prefill 時に 1 層あたり NVMe から高ビット昇格する expert 数の基準上限（層の総 KL 感度に比例配分）。0 = エンジン自動既定（64）。32〜64 で Prefill 速度と精度のバランスを調整できる（K31_S8_KL_CAP）。"]),
+                  ["TP4 Prefill 時に 1 層あたり NVMe から高ビット昇格する expert 数の基準上限（層の総 KL 感度に比例配分）。自動 = 既定値（64）。32〜64 で Prefill 速度と精度のバランスを調整できる（K31_S8_KL_CAP）。"]),
     "RANK_PORT": (29700, INT(1024, 65535), "start", G_NODES, "待ち合わせのポート", []),
     # "now": in k31.conf for the next start, and while the
     # endpoint runs moved at once (k31ctl.sh cores: every node's threads re-pinned, the containers' cpusets changed)
@@ -189,7 +188,8 @@ SETTINGS = {
     # weights/parts/ of every node; weights/catalog/ on the head): the experts part (its format and its map: which Pendants)
     # and base always, ne5 / head6 / dspark as chosen; the launch screen chooses them
     "EXPERTS": ("", TEXT(r"^([A-Za-z0-9._-]{1,64})?$"), "start", G_W, "expert",
-                ["使う expert の部品（形式と割り当て。ウェイトの画面で作る）。Pendant の台数と node はその部品のマップで決まる。空: 未選択（起動できない）。"]),
+                ["ロードする切り分け済み expert 部品名（experts-s8-tp4、experts-s8-tp8、experts-exl3-3-<id> など）。",
+                 "既定は空（未選択・そのままでは起動不可）で、起動画面 [ LAUNCH ] で構成を選ぶと自動設定されます。Pendant の台数と接続先ノードは部品のマップで決まります。"]),
     # a mixed set: weights/mixes/<name>.json + <name>.u8 on the head (k31_mix.py
     # makes them; the start copies the u8 to every node's log directory): which experts are read in MXFP4 from the set's
     # second part, the rest in EXL3-3 from EXPERTS (the set's base)
@@ -200,25 +200,33 @@ SETTINGS = {
     "PENDANTS": ("auto", TEXT(r"^(auto|none|[0-9, ]{0,80})$"), "start", G_NODES, "使う Pendant ノード",
                  ["起動に使う Pendant ノード ID（カンマ区切り）。none: 0 台（4 台 TP4 単体 / 8 台 TP8 単体）。auto: 現在の EXPERTS 設定から自動判定。"]),
     "SOURCE_NODES": ("auto", TEXT(r"^(auto|[0-9, ]{0,80})$"), "start", G_W, "ウェイト保存ノード",
-                     ["切り分け前のベースウェイト（source/）を置くノード ID（カンマまたは空白区切り。head ノードを含めて指定可能）。auto: topology.yaml の source_nodes（未指定時は head のみ）。"]),
+                     ["切り分け前のベースウェイト（source/）を置くノード ID（カンマか空白で並べる。head ノードを含めて指定可能）。",
+                      "既定は auto: topology.yaml の source_nodes（未指定時は head ノードのみ）を使います。"]),
     "EXPERT_FMT": ("auto", ENUM("auto", "exl3-3+mxfp4", "exl3-3", "mxfp4", "exl3-3+arq", "exl3-2+arq", "exl3-1+2+arq"), "start", G_W, "expert ウェイト形式",
-                   ["使うノード構成に対してロードする expert の量子化形式。auto: 現在の EXPERTS / EXPERTS_MIX / EXPERTS_ARQ から自動判定。"]),
+                   ["使うノード構成に対してロードする expert の量子化構成（exl3-1+2+arq / exl3-2+arq / exl3-3+mxfp4 / exl3-3 / mxfp4 / exl3-3+arq）。",
+                    "既定は auto: いまの EXPERTS / EXPERTS_MIX / EXPERTS_ARQ の設定から自動判定します。"]),
     "EXPERTS_MIX": ("", TEXT(r"^([A-Za-z0-9._-]{1,64})?$"), "start", G_W, "expert の混成",
-                    ["expert のビットの割り当て（混成のセット。k31_mix.py で作る）。選んだ expert を MXFP4 で、残りを EXPERTS（EXL3-3）で読む。セットの base が EXPERTS と同じで、MXFP4 の部品が同じマップであること。空: 混成しない。"]),
+                    ["TP8+Pendant の EXL3-3 + MXFP4 混成時に使う 4bit 初期割り当てセット名（選んだ expert を MXFP4 4bit、残りを EXL3 3bit でロード。例: 同梱プリセット mix-17192-3805ab5f）。",
+                     "既定は空（混成なし）。TP4 / TP8 単体では空のまま使い、12 台混成を選ぶと [ LAUNCH ] が自動でセットを設定します。"]),
     "EXPERTS_ARQ": ("", TEXT(r"^([A-Za-z0-9._-]{1,64})?$"), "start", G_W, "expert の ARQ",
-                    ["ARQ v4.0 (PAIR_TCQ 1.25b) の動的 4bit キャッシュ部品（EXL3-3 と同じマップの experts-arq-<aid>）。Soft-Pin 100% で全 expert を動的に昇格・降格する。EXPERTS_MIX とは排他。空: ARQ を使わない。"]),
+                    ["12 台 EXL3-3 + ARQ 構成専用の動的 4bit キャッシュ部品名（EXL3-3 と同じマップの experts-arq-<aid>）。EXPERTS_MIX とは排他。",
+                     "既定は空（不使用）。TP4 / TP8 単体の Slice-8 ARQ 構成は s8_cache/ を直接読むため、空のまま動作します。"]),
     # a placement: weights/placements/<name>.json + .map (k31_place.py) or panel/placements/ (the panel's expert移動 · 保存); the
     # start copies the slices of the moved experts to the nodes first when they are not there (k31_weights.py place build)
     "PLACEMENT": ("", TEXT(r"^([A-Za-z0-9._-]{1,64})?$"), "start", G_W, "expert の配置",
-                  ["どの expert を Pendant に置くか（Pendant の割合の目標から作る。パネルの expert移動・k31_place.py）。expert の部品と混成のセットが同じであること。空: 部品のマップのまま。"]),
+                  ["Pendant 構成でどの expert を Pendant 側に置くかのカスタム配置名（例: 同梱プリセット place-p4-25、またはパネルの expert移動・保存で作成）。",
+                   "既定は空: 切り分け部品の元マップの配置をそのまま使います。"]),
     # the learning data: <panel dir>/usage/<name>.json (the panel's 学習データ保存, the presets' seed-ops8); the ring's order
     # and expert最適化 read it plus the run's counts. Nothing is saved at a stop any more
     "LEARN": ("", TEXT(r"^([A-Za-z0-9._-]{1,64})?$"), "start", G_W, "使用頻度データ",
-              ["起動時に読む使用頻度データ（expert の使用回数。パネルの 使用頻度データ保存 で作る。1 つだけ）。円の並びと expert最適化 は、これに今回の回数を足して使う。停止しても保存しない。空（既定）: 読まない（今回の回数だけ）。"]),
+              ["起動時に読み込む過去の expert 使用回数データ（パネル [ BITS ] の「使用頻度データ保存」で作成したもの、または同梱 seed-ops8）。円の並び順と expert最適化 はこれに今回の回数を足して使います（停止時に自動保存はしません）。",
+               "既定は空: 過去データは読み込まず、今回の起動中の回数だけを使います。"]),
     "NON_EXPERT": ("bf16", ENUM("bf16", "exl3-5"), "start", G_W, "non-expert",
-                   ["non-expert（attention・KDA・共有の層など）のウェイト。BF16: 元のウェイト（TP 1 台 14 GB、12 bit の可逆形で持つ）。EXL3 5bit: 量子化（1 台 3.9 GB、空きが 10 GB ほど増える）。"]),
+                   ["Attention・KDA・共有 expert などの非 expert 層の精度。BF16 は元の重み（12bit 可逆保持で約 14 GB/台、16 台構成向け）、EXL3 5bit は量子化重み（約 3.9 GB/台、空きメモリが約 10 GB/台増え・decode 約 2 割高速）。",
+                    "単体の初期値は BF16 ですが、[ LAUNCH ] で TP4・TP8・TP8+Pendant 4 台構成を選ぶと EXL3 5bit に自動設定されます。"]),
     "HEAD": ("bf16", ENUM("bf16", "exl3-6"), "start", G_W, "head",
-             ["head（出力の層）のウェイト。BF16: 部品 base の中。EXL3 6bit: 部品 head6 が要る。"]),
+             ["出力層（head）のウェイト精度。BF16 は部品 base 内（約 5.2 GB/台）、EXL3 6bit は部品 head6（約 1.9 GB/台）。",
+              "単体の初期値は BF16（TP8+Pendant 構成で使用）で、[ LAUNCH ] で TP4・TP8 単体構成を選ぶと空きメモリを確保するため EXL3 6bit に自動設定されます。"]),
     "VISION": ("auto", ENUM("auto", "on", "off"), "start", G_MODEL, "Vision (MoonViT)",
                ["画像入力（MoonViT + PatchMergerV2 BF16, 853 MiB）の有効化。auto: weights/parts/vision/vision.safetensors があれば自動有効化。off: 無効（追加メモリ 0 MB）。"]),
     "EXTRA_ENV": ("K31_MOE_PLANE8=0 K31_PF_BF16=1 K31_XLIVE=1 K31_DSP_LOG=0", WORDS, "start", G_MODEL, "そのほかの環境変数",
@@ -232,17 +240,23 @@ SETTINGS = {
     "PANEL_DIR": ("/w/panel", PATH, "readonly", G_SRV, "パネルの保存先", ["パネルの設定・保存した割り当て・思考の設定（コンテナの中のパス）。"]),
     "SWAP": (1, BOOL, "start", G_SRV, "稼働中の入れ替え", ["パネルの expert移動 で、稼働中に expert を TP と Pendant の間で入れ替える。"]),
     "LIVE_MIX": (1, BOOL, "start", G_W, "3/4bit ライブ入れ替え",
-                 ["EXL3-3 + MXFP4 混成時に、推論を一切止めずに裏スレッドで実使用頻度・KL 感度（Soft-Pin）に応じて MXFP4 と EXL3-3 をリアルタイムに入れ替える。オフ: 起動時の割り当てテーブルに固定。"]),
+                 ["既定はオン: 推論を一切止めずに裏スレッドで実使用頻度・KL 感度（Soft-Pin）に応じて高ビット枠と低ビット枠の expert をリアルタイムに入れ替えます。",
+                  "オフ: 起動時の初期割り当てに固定します。"]),
     "PROMO_TP4_X2": (0, INT(0, 66976), "start", G_W, "TP4 2bit 昇格枠",
-                     ["TP4（1/2/3/4bit 構成）で起動時に常時 2bit へ昇格して保持する expert 枠数（0 = 空きメモリ約 3 GB になる既定枠数）。"]),
+                     ["TP4（1/2/3/4bit 構成）で起動時に常時 2bit へ昇格して保持する expert 枠数。",
+                      "既定は「自動」: 起動完了時の空きメモリが約 3 GB になる枠数を構成から自動計算します（606K KV 時は 2,850 枠・約 2.94 GB/台）。「指定」に切り替えると任意の枠数に固定できます。"]),
     "PROMO_TP4_ARQ": (0, INT(0, 32000), "start", G_W, "TP4 3/4bit 昇格枠",
-                      ["TP4（1/2/3/4bit・2/3/4bit 構成）で起動時に常時 3/4bit (ARQ) へ昇格して保持する expert 枠数（0 = 空きメモリ約 3 GB になる既定枠数）。"]),
+                      ["TP4（1/2/3/4bit・2/3/4bit 構成）で起動時に常時 3/4bit (ARQ) へ昇格して保持する expert 枠数。",
+                       "既定は「自動」: 起動完了時の空きメモリが約 3 GB になる枠数を構成から自動計算します（1/2/3/4bit・606K KV 時は 810 枠・約 1.23 GB/台）。「指定」に切り替えると任意の枠数に固定できます。"]),
     "PROMO_TP8_ARQ": (0, INT(0, 64000), "start", G_W, "TP8 3/4bit 昇格枠",
-                      ["TP8（2/3/4bit・3/4bit ARQ 構成）で起動時に常時 3/4bit (ARQ) へ昇格して保持する expert 枠数（0 = 空きメモリ約 3 GB になる既定枠数）。"]),
+                      ["TP8 単体（2/3/4bit・3/4bit ARQ 構成）で起動時に常時 3/4bit (ARQ) へ昇格して保持する expert 枠数。",
+                       "既定は「自動」: 起動完了時の空きメモリが約 3 GB になる枠数を構成から自動計算します（1.18M KV 時は 5,610 枠・約 4.22 GB/台）。「指定」に切り替えると任意の枠数に固定できます。"]),
     "PROMO_MIX_TP": (0, INT(0, 82432), "start", G_W, "TP 4bit (MXFP4) 昇格枠",
-                     ["TP8+Pendant（EXL3-3 + MXFP4 混成）で起動時に TP 側へ 4bit (MXFP4) で昇格して保持する expert 枠数（0 = 空きメモリ約 3 GB になる既定枠数）。"]),
+                     ["TP8+Pendant（EXL3-3 + MXFP4 混成）で起動時に TP 8 台側へ 4bit (MXFP4) で常駐させる合計 expert 枠数。",
+                      "既定は「自動」: 起動完了時の空きメモリが約 3 GB になる枠数を構成から自動計算します（1.05M KV 時は 18,560 枠・約 11.53 GB/台）。「指定」に切り替えると任意の枠数に固定できます。"]),
     "PROMO_MIX_PEN": (0, INT(0, 32000), "start", G_W, "Pendant 4bit (MXFP4) 昇格枠（1台あたり）",
-                      ["TP8+Pendant（EXL3-3 + MXFP4 混成）で起動時に Pendant 1 台あたりへ 4bit (MXFP4) で昇格して保持する expert 枠数（0 = 空きメモリ約 3 GB になる既定枠数）。"]),
+                      ["TP8+Pendant（EXL3-3 + MXFP4 混成）で起動時に Pendant 1 台あたりへ 4bit (MXFP4) で常駐させる expert 枠数。",
+                       "既定は「自動」: 起動完了時の空きメモリが約 3 GB になる枠数を構成から自動計算します（Pendant 4 台時は 848 枠/台・約 4.21 GB/台、4 台計 3,392 枠）。「指定」に切り替えると任意の枠数に固定できます。"]),
     "BYTE_RESUME": ("on", ENUM("on", "log", "off"), "start", G_SRV, "byte resume", ["次のターンの prompt を、前の応答の token の切れ目に合わせてキャッシュを続ける。"]),
     "SMOKE": (1, BOOL, "start", G_SRV, "起動後の試し", ["起動の最後に 1 つ質問して答えを確かめる。"]),
     # the front's Clock: every node's GPU clock down (300 MHz) after IDLE_CLOCK_S seconds with nothing on the engine, up before the next
@@ -355,6 +369,9 @@ def dsp_cost_of(vals):
         got = next((v for (f, n, _), v in sorted(DSP_COST_AUTO.items()) if f == fmt and n == npex), None)
     return got or DSP_COST_AUTO.get(("exl3-3", 4, "exl3-5")) or DSP_COST_FALLBACK
 GROUPS = [G_MODEL, G_KV, G_SIZE, G_FOLD, G_CLOSE, G_MULTI, G_SPEC, G_GPU, G_P12, G_TP4, G_NODES, G_W, G_MEM, G_SRV, G_LOG, G_DUMP]
+GROUP_HELP = {
+    G_W: ["通常は起動画面 [ LAUNCH ] で構成を選ぶと連動して自動設定される項目です。手動で個別に切り替える場合だけ変更します（各行の i で役割と既定値の動作を表示）。"],
+}
 # Readonly internal container paths & schema version are omitted from [ ENGINE SETTINGS ]; all user-configurable items are shown.
 ES_HIDE = {
     "MODEL", "CONF_SCHEMA", "PANEL_DIR",
@@ -1881,6 +1898,99 @@ def _tp8_s8_arq_budget(vals):
     return int(arq_mib), round(arq_bytes / 1e9, 2), fkv_gb, def_slots, eff_slots, fkv_slots
 
 
+def _mix_promo_defaults(vals, n_pex):
+    """Return (def_tp, def_pen, tp_owned, min_pen_owned) for TP8+Pendant EXL3-3 + MXFP4 (~3 GB free at startup)."""
+    tp_owned, pen_owned_list = _active_map_counts(vals, n_pex)
+    max_pen_owned = max(pen_owned_list) if pen_owned_list else 8448
+    min_pen_owned = min(pen_owned_list) if pen_owned_list else 8435
+    kv_tok = int(resolved(vals, "KV_SIZE") or 0)
+    pool_on = bool(int(vals.get("POOL") or 0))
+    pool_s = (int(resolved(vals, "POOL_SESSIONS") or 0) if pool_on else 0)
+    ds_on = bool(int(vals.get("DSPARK") or 0))
+    ds_p12 = bool(int(vals.get("DSP_P12", 1)))
+    dcp_v = max(1, int(str(vals.get("DCP") or "4").strip() or "4"))
+    ml12 = _mlat12_on(vals, kv_tok, tp4_dcp=0)
+    ref_kv_b = _tp4_kv_alloc_bytes(1048576, 4, False, True)
+    cur_kv_b = _tp4_kv_alloc_bytes(kv_tok, dcp_v, ml12, pool_on)
+    ne_delta_b = 0 if vals.get("NON_EXPERT") == "exl3-5" else 9_800_000_000
+    hd_delta_b = 0 if vals.get("HEAD") == "bf16" else -3_300_000_000
+    cur_ds_b = (980_000_000 if ds_p12 else 1_100_000_000) if ds_on else 0
+    tp_avail_b = (
+        18560 * 621_312
+        + (48668 - tp_owned) * 1_572_096
+        + (ref_kv_b - cur_kv_b)
+        + int(round((8 - pool_s) * 122_825_000))
+        + (980_000_000 - cur_ds_b)
+        - ne_delta_b
+        - hd_delta_b
+    )
+    def_tp = max(0, min(tp_owned, int(tp_avail_b // 621_312)))
+    pen_avail_b = 848 * 4_970_496 + (8448 - max_pen_owned) * 8 * 1_572_096
+    def_pen = max(0, min(min_pen_owned, int(pen_avail_b // 4_970_496)))
+    return def_tp, def_pen, tp_owned, min_pen_owned
+
+
+def auto_int_of(vals):
+    """Automatic resolved value and custom-input min for every INT setting where 0 = automatic."""
+    is_tp4 = _is_tp4_conf(vals)
+    kv_auto = resolved(dict(vals, KV_SIZE=0), "KV_SIZE")
+    if is_tp4:
+        pl4_1234 = _tp4_s8_plan(dict(vals, PROMO_TP4_X2=0, PROMO_TP4_ARQ=0, EXPERT_FMT="exl3-1+2+arq"))
+        def_tp4_x2 = pl4_1234["def_x2_slots"]
+        if _infer_efmt_from_conf(vals) == "exl3-2+arq":
+            pl4_234 = _tp4_s8_plan(dict(vals, PROMO_TP4_ARQ=0))
+            def_tp4_arq = max(256, int(round(pl4_234["def_arq_gb"] * 1e9 / 1_476_938)))
+        else:
+            def_tp4_arq = pl4_1234["def_arq_slots"]
+    else:
+        pl4_ref = _tp4_s8_plan({
+            "TP_WORLD": "4", "EXPERTS": "experts-s8-tp4", "EXPERT_FMT": "exl3-1+2+arq",
+            "KV_SIZE": 0, "DCP": "4", "POOL": vals.get("POOL", 1), "POOL_SESSIONS": 4,
+            "DSPARK": vals.get("DSPARK", 1), "DSP_P12": vals.get("DSP_P12", 1),
+            "VISION": vals.get("VISION", "auto"), "MLAT_12": vals.get("MLAT_12", "off"),
+            "PROMO_TP4_X2": 0, "PROMO_TP4_ARQ": 0, "NON_EXPERT": "exl3-5",
+        })
+        def_tp4_x2, def_tp4_arq = pl4_ref["def_x2_slots"], pl4_ref["def_arq_slots"]
+    efmt = _infer_efmt_from_conf(vals)
+    if not is_tp4 and efmt == "exl3-1+2+arq":
+        def_tp8_arq = 16800
+    elif not is_tp4 and efmt == "exl3-3+arq":
+        def_tp8_arq = 13400
+    elif not is_tp4:
+        def_tp8_arq = _tp8_s8_arq_budget(dict(vals, PROMO_TP8_ARQ=0))[3]
+    else:
+        def_tp8_arq = _tp8_s8_arq_budget({
+            "TP_WORLD": "8", "EXPERTS": "experts-s8-tp8", "KV_SIZE": 1179648,
+            "POOL": vals.get("POOL", 1), "POOL_SESSIONS": 8,
+            "DSPARK": vals.get("DSPARK", 1), "DSP_P12": vals.get("DSP_P12", 1),
+            "MLAT_12": vals.get("MLAT_12", "off"), "PROMO_TP8_ARQ": 0, "NON_EXPERT": "exl3-5",
+        })[3]
+    try:
+        T = topo()
+        tp_all = tp_order(T)
+        tp_w = _infer_tp_world_from_conf(vals, T, tp_all)
+        sel_pens = _infer_pendants_from_conf(vals, T, tp_all)
+    except Exception:
+        tp_w, sel_pens = (4 if is_tp4 else 8), []
+    has_pen = tp_w == 8 and len(sel_pens) > 0
+    n_pex = len(sel_pens) if has_pen else 4
+    mix_vals = vals if has_pen else dict(
+        vals, TP_WORLD="8", KV_SIZE=(1048576 if is_tp4 else vals.get("KV_SIZE", 0)),
+        NON_EXPERT=vals.get("NON_EXPERT", "exl3-5"), HEAD=("bf16" if is_tp4 else vals.get("HEAD", "bf16")),
+        POOL_SESSIONS=8, DCP="4", PLACEMENT="", EXPERTS="",
+    )
+    def_mix_tp, def_mix_pen, _, _ = _mix_promo_defaults(mix_vals, n_pex)
+    return {
+        "KV_SIZE": {"val": kv_auto, "min": 16384, "is_tp4": is_tp4, "by_ne": AUTO["KV_SIZE"]},
+        "S8_KL_CAP": {"val": 64, "min": 1},
+        "PROMO_TP4_X2": {"val": def_tp4_x2, "min": 256},
+        "PROMO_TP4_ARQ": {"val": def_tp4_arq, "min": 64},
+        "PROMO_TP8_ARQ": {"val": def_tp8_arq, "min": 64},
+        "PROMO_MIX_TP": {"val": def_mix_tp, "min": 1},
+        "PROMO_MIX_PEN": {"val": def_mix_pen, "min": 1},
+    }
+
+
 def promo_info_of(vals):
     """Compute configuration-specific default (~3 GB free at startup) and effective promotion slot counts + UI metadata."""
     try:
@@ -1953,33 +2063,7 @@ def promo_info_of(vals):
             })
         return out
     if efmt == "exl3-3+mxfp4":
-        tp_owned, pen_owned_list = _active_map_counts(vals, n_pex)
-        max_pen_owned = max(pen_owned_list) if pen_owned_list else 8448
-        min_pen_owned = min(pen_owned_list) if pen_owned_list else 8435
-        kv_tok = int(resolved(vals, "KV_SIZE") or 0)
-        pool_on = bool(int(vals.get("POOL") or 0))
-        pool_s = (int(resolved(vals, "POOL_SESSIONS") or 0) if pool_on else 0)
-        ds_on = bool(int(vals.get("DSPARK") or 0))
-        ds_p12 = bool(int(vals.get("DSP_P12", 1)))
-        dcp_v = max(1, int(str(vals.get("DCP") or "4").strip() or "4"))
-        ml12 = _mlat12_on(vals, kv_tok, tp4_dcp=0)
-        ref_kv_b = _tp4_kv_alloc_bytes(1048576, 4, False, True)
-        cur_kv_b = _tp4_kv_alloc_bytes(kv_tok, dcp_v, ml12, pool_on)
-        ne_delta_b = 0 if vals.get("NON_EXPERT") == "exl3-5" else 9_800_000_000
-        hd_delta_b = 0 if vals.get("HEAD") == "bf16" else -3_300_000_000
-        cur_ds_b = (980_000_000 if ds_p12 else 1_100_000_000) if ds_on else 0
-        tp_avail_b = (
-            18560 * 621_312
-            + (48668 - tp_owned) * 1_572_096
-            + (ref_kv_b - cur_kv_b)
-            + int(round((8 - pool_s) * 122_825_000))
-            + (980_000_000 - cur_ds_b)
-            - ne_delta_b
-            - hd_delta_b
-        )
-        def_tp = max(0, min(tp_owned, int(tp_avail_b // 621_312)))
-        pen_avail_b = 848 * 4_970_496 + (8448 - max_pen_owned) * 8 * 1_572_096
-        def_pen = max(0, min(min_pen_owned, int(pen_avail_b // 4_970_496)))
+        def_tp, def_pen, tp_owned, min_pen_owned = _mix_promo_defaults(vals, n_pex)
         raw_tp = int(vals.get("PROMO_MIX_TP") or 0)
         raw_pen = int(vals.get("PROMO_MIX_PEN") or 0)
         eff_tp = max(0, min(tp_owned, raw_tp)) if raw_tp > 0 else def_tp
@@ -2952,6 +3036,8 @@ def conf_read(with_bad=False):
                 got[keys.index("POOL_SESSIONS")] = str((int(old) + 1) // 2)      # the old POOL_SNAPS: states -> conversations
             for k, v in zip(keys, got):
                 if v != "__unset__":
+                    if k == "POOL_SESSIONS" and v.strip() == "0":
+                        continue      # legacy 0 -> use default (8)
                     x, why = check_value(k, v)
                     if x is not None:
                         vals[k], src[k] = x, "conf"
@@ -3092,6 +3178,7 @@ def conf_write(changes):
 def settings_view():
     vals, src = conf_read()
     th = thinking_read()
+    ai = auto_int_of(vals)
     keys = []
     for k, (dflt, rule, when, grp, label, helps) in SETTINGS.items():
         if when == "live":
@@ -3104,13 +3191,14 @@ def settings_view():
         keys.append({"key": k, "value": v, "default": dflt, "set": s != "default", "from": s, "when": when, "rule": rule,
                      "group": grp, "label": label, "help": helps, **({"ui": "radio", "names": RADIO[k]} if k in RADIO else {}),
                      **({"auto": AUTO[k], "resolved": resolved(vals, k)} if k in AUTO else {}),
+                     **({"auto_int": ai[k], "resolved": (ai[k]["val"] if v == 0 else v)} if k in ai else {}),
                      **({"resolved": dsp_cost_of(vals)} if k == "DSP_COST" else {}),
                      **({"es_hide": True} if k in ES_HIDE else {})})
     pending = []
     if L.state == "running" and L.start_conf:
         pending = [k for k in vals if SETTINGS[k][2] == "start" and L.start_conf.get(k) != vals[k]]
     return {"conf": L.conf, "saved_unix": int(os.path.getmtime(L.conf)) if os.path.exists(L.conf) else None, "state": L.state,
-            "groups": GROUPS, "keys": keys, "pending": pending}
+            "groups": GROUPS, "group_help": GROUP_HELP, "keys": keys, "pending": pending}
 
 
 def front_port():

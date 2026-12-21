@@ -627,6 +627,8 @@ h3{margin:0 0 10px;font-size:15px;font-weight:600;letter-spacing:-.01em}
 .es-row .cf-in{width:11em;height:30px;text-align:right}
 .es-row.wide .cf-in{text-align:left;font-family:var(--font-mono);font-size:12px}
 .es-row .cf-in.bad{border-color:var(--bad-text)}
+.es-auto{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.es-auto .cf-in{width:7.2em}
 .es-row.ro{opacity:.65}
 .es-row .err{grid-column:1/-1;font-size:12px;color:var(--bad-text)}
 .es-row .sch-hint{grid-column:1/-1}
@@ -1229,6 +1231,42 @@ select.pick option,.hubgrid option{background:#141A22;color:#e2e9f3}
 "/v1/models と応答に出す名前。": "Name shown in /v1/models and in responses.",
 "0 = non-expert に合わせる（EXL3 5bit: 1,310,720、BF16: 1,048,576）。": "0 = follow non-expert (EXL3 5bit: 1,310,720, BF16: 1,048,576).",
 "0 = non-expert に合わせる（EXL3 5bit: 8、BF16: 6）。": "0 = follow non-expert (EXL3 5bit: 8, BF16: 6).",
+"指定": "Custom",
+"自動 · {0}": "Auto · {0}",
+"自動: 構成に合わせる（TP4 DCP4: 606,208、TP8 EXL3 5bit: 1,310,720、BF16: 1,048,576）。": "Auto: match configuration (TP4 DCP4: 606,208; TP8 EXL3 5-bit: 1,310,720; BF16: 1,048,576).",
+"続きから計算できるように状態を残せる会話の数（実行中の会話も含む、既定 8）。1 会話に状態 2 つ（約 122 MB/ランク）。エンジンにはこの 2 倍を渡す（K31_POOL_SNAPS）。": "Number of conversations whose state is kept for continuation (including active ones; default 8). 2 saved states per conversation (~122 MB/rank); twice this count is passed to the engine (K31_POOL_SNAPS).",
+"TP4 Prefill 時に 1 層あたり NVMe から高ビット昇格する expert 数の基準上限（層の総 KL 感度に比例配分）。自動 = 既定値（64）。32〜64 で Prefill 速度と精度のバランスを調整できる（K31_S8_KL_CAP）。": "Baseline per-layer cap on experts promoted from NVMe during TP4 prefill (scaled by layer KL sensitivity). Auto = default (64). Tune between 32 and 64 to balance prefill speed and accuracy (K31_S8_KL_CAP).",
+"通常は起動画面 [ LAUNCH ] で構成を選ぶと連動して自動設定される項目です。手動で個別に切り替える場合だけ変更します（各行の i で役割と既定値の動作を表示）。": "These items are normally set automatically when you choose a configuration on [ LAUNCH ]. Change them here only for manual overrides (click i on each row for its role and default behavior).",
+"ロードする切り分け済み expert 部品名（experts-s8-tp4、experts-s8-tp8、experts-exl3-3-<id> など）。": "Sliced expert part name to load (e.g. experts-s8-tp4, experts-s8-tp8, experts-exl3-3-<id>).",
+"既定は空（未選択・そのままでは起動不可）で、起動画面 [ LAUNCH ] で構成を選ぶと自動設定されます。Pendant の台数と接続先ノードは部品のマップで決まります。": "Default is empty (not chosen; cannot start until set) and is populated automatically when you select a profile on [ LAUNCH ]. The part's map determines the Pendant count and target nodes.",
+"切り分け前のベースウェイト（source/）を置くノード ID（カンマか空白で並べる。head ノードを含めて指定可能）。": "Node IDs holding unsliced base weights under source/ (comma- or space-separated; may include the head node).",
+"既定は auto: topology.yaml の source_nodes（未指定時は head ノードのみ）を使います。": "Default is auto: uses topology.yaml source_nodes (or head node only if omitted).",
+"使うノード構成に対してロードする expert の量子化構成（exl3-1+2+arq / exl3-2+arq / exl3-3+mxfp4 / exl3-3 / mxfp4 / exl3-3+arq）。": "Expert quantization profile loaded for the selected node topology (exl3-1+2+arq / exl3-2+arq / exl3-3+mxfp4 / exl3-3 / mxfp4 / exl3-3+arq).",
+"既定は auto: いまの EXPERTS / EXPERTS_MIX / EXPERTS_ARQ の設定から自動判定します。": "Default is auto: inferred automatically from the current EXPERTS / EXPERTS_MIX / EXPERTS_ARQ settings.",
+"TP8+Pendant の EXL3-3 + MXFP4 混成時に使う 4bit 初期割り当てセット名（選んだ expert を MXFP4 4bit、残りを EXL3 3bit でロード。例: 同梱プリセット mix-17192-3805ab5f）。": "Initial 4-bit allocation set name for TP8+Pendant EXL3-3 + MXFP4 mixing (loads selected experts in MXFP4 4-bit and the rest in EXL3 3-bit; e.g. bundled preset mix-17192-3805ab5f).",
+"既定は空（混成なし）。TP4 / TP8 単体では空のまま使い、12 台混成を選ぶと [ LAUNCH ] が自動でセットを設定します。": "Default is empty (no mixing). Left empty on standalone TP4 / TP8; populated automatically by [ LAUNCH ] when 12-node mixing is selected.",
+"12 台 EXL3-3 + ARQ 構成専用の動的 4bit キャッシュ部品名（EXL3-3 と同じマップの experts-arq-<aid>）。EXPERTS_MIX とは排他。": "Dynamic 4-bit ARQ cache part name dedicated to 12-node EXL3-3 + ARQ (experts-arq-<aid> with the same map as EXL3-3; mutually exclusive with EXPERTS_MIX).",
+"既定は空（不使用）。TP4 / TP8 単体の Slice-8 ARQ 構成は s8_cache/ を直接読むため、空のまま動作します。": "Default is empty (unused). Standalone TP4 / TP8 Slice-8 ARQ profiles read s8_cache/ directly and keep this empty.",
+"Pendant 構成でどの expert を Pendant 側に置くかのカスタム配置名（例: 同梱プリセット place-p4-25、またはパネルの expert移動・保存で作成）。": "Custom placement name specifying which experts reside on Pendant nodes (e.g. bundled preset place-p4-25, or saved via Move experts on the panel).",
+"既定は空: 切り分け部品の元マップの配置をそのまま使います。": "Default is empty: uses the expert part's original map as-is.",
+"起動時に読み込む過去の expert 使用回数データ（パネル [ BITS ] の「使用頻度データ保存」で作成したもの、または同梱 seed-ops8）。円の並び順と expert最適化 はこれに今回の回数を足して使います（停止時に自動保存はしません）。": "Saved expert usage count data loaded at startup (created via Save usage data in [ BITS ], or bundled seed-ops8). Ring ordering and expert optimization add this run's counts to it (nothing is auto-saved on stop).",
+"既定は空: 過去データは読み込まず、今回の起動中の回数だけを使います。": "Default is empty: loads no prior data and uses only counts from the current run.",
+"Attention・KDA・共有 expert などの非 expert 層の精度。BF16 は元の重み（12bit 可逆保持で約 14 GB/台、16 台構成向け）、EXL3 5bit は量子化重み（約 3.9 GB/台、空きメモリが約 10 GB/台増え・decode 約 2 割高速）。": "Precision of non-expert layers (Attention, KDA, shared experts). BF16 keeps lossless 12-bit original weights (~14 GB/node, for 16-node fleets); EXL3 5-bit uses quantized weights (~3.9 GB/node, freeing ~10 GB/node and ~20 % faster decode).",
+"単体の初期値は BF16 ですが、[ LAUNCH ] で TP4・TP8・TP8+Pendant 4 台構成を選ぶと EXL3 5bit に自動設定されます。": "Raw default is BF16, while selecting TP4, TP8, or TP8+4 Pendants on [ LAUNCH ] automatically sets EXL3 5-bit.",
+"出力層（head）のウェイト精度。BF16 は部品 base 内（約 5.2 GB/台）、EXL3 6bit は部品 head6（約 1.9 GB/台）。": "Output layer (LM head) weight precision. BF16 lives in part base (~5.2 GB/node); EXL3 6-bit uses part head6 (~1.9 GB/node).",
+"単体の初期値は BF16（TP8+Pendant 構成で使用）で、[ LAUNCH ] で TP4・TP8 単体構成を選ぶと空きメモリを確保するため EXL3 6bit に自動設定されます。": "Raw default is BF16 (used on TP8+Pendant), while selecting standalone TP4 or TP8 on [ LAUNCH ] automatically sets EXL3 6-bit to save memory.",
+"既定はオン: 推論を一切止めずに裏スレッドで実使用頻度・KL 感度（Soft-Pin）に応じて高ビット枠と低ビット枠の expert をリアルタイムに入れ替えます。": "Default is On: background threads swap experts between high-bit and low-bit slots in real time by recent usage and KL sensitivity (Soft-Pin) without pausing inference.",
+"オフ: 起動時の初期割り当てに固定します。": "Off: keeps the startup allocation fixed.",
+"TP4（1/2/3/4bit 構成）で起動時に常時 2bit へ昇格して保持する expert 枠数。": "Expert slots permanently promoted to 2-bit at startup on TP4 (1/2/3/4-bit).",
+"既定は「自動」: 起動完了時の空きメモリが約 3 GB になる枠数を構成から自動計算します（606K KV 時は 2,850 枠・約 2.94 GB/台）。「指定」に切り替えると任意の枠数に固定できます。": "Default is Auto: calculates the slot count leaving ~3 GB free memory at startup (2,850 slots · ~2.94 GB/node at 606K KV). Switch to Custom to pin an explicit count.",
+"TP4（1/2/3/4bit・2/3/4bit 構成）で起動時に常時 3/4bit (ARQ) へ昇格して保持する expert 枠数。": "Expert slots permanently promoted to 3/4-bit (ARQ) at startup on TP4 (1/2/3/4-bit & 2/3/4-bit).",
+"既定は「自動」: 起動完了時の空きメモリが約 3 GB になる枠数を構成から自動計算します（1/2/3/4bit・606K KV 時は 810 枠・約 1.23 GB/台）。「指定」に切り替えると任意の枠数に固定できます。": "Default is Auto: calculates the slot count leaving ~3 GB free memory at startup (810 slots · ~1.23 GB/node on 1/2/3/4-bit at 606K KV). Switch to Custom to pin an explicit count.",
+"TP8 単体（2/3/4bit・3/4bit ARQ 構成）で起動時に常時 3/4bit (ARQ) へ昇格して保持する expert 枠数。": "Expert slots permanently promoted to 3/4-bit (ARQ) at startup on standalone TP8 (2/3/4-bit & 3/4-bit ARQ).",
+"既定は「自動」: 起動完了時の空きメモリが約 3 GB になる枠数を構成から自動計算します（1.18M KV 時は 5,610 枠・約 4.22 GB/台）。「指定」に切り替えると任意の枠数に固定できます。": "Default is Auto: calculates the slot count leaving ~3 GB free memory at startup (5,610 slots · ~4.22 GB/node at 1.18M KV). Switch to Custom to pin an explicit count.",
+"TP8+Pendant（EXL3-3 + MXFP4 混成）で起動時に TP 8 台側へ 4bit (MXFP4) で常駐させる合計 expert 枠数。": "Total expert slots permanently promoted to 4-bit (MXFP4) across the 8 TP nodes at startup on TP8+Pendant (EXL3-3 + MXFP4 mix).",
+"既定は「自動」: 起動完了時の空きメモリが約 3 GB になる枠数を構成から自動計算します（1.05M KV 時は 18,560 枠・約 11.53 GB/台）。「指定」に切り替えると任意の枠数に固定できます。": "Default is Auto: calculates the slot count leaving ~3 GB free memory at startup (18,560 slots · ~11.53 GB/node at 1.05M KV). Switch to Custom to pin an explicit count.",
+"TP8+Pendant（EXL3-3 + MXFP4 混成）で起動時に Pendant 1 台あたりへ 4bit (MXFP4) で常駐させる expert 枠数。": "Expert slots permanently promoted to 4-bit (MXFP4) per Pendant node at startup on TP8+Pendant (EXL3-3 + MXFP4 mix).",
+"既定は「自動」: 起動完了時の空きメモリが約 3 GB になる枠数を構成から自動計算します（Pendant 4 台時は 848 枠/台・約 4.21 GB/台、4 台計 3,392 枠）。「指定」に切り替えると任意の枠数に固定できます。": "Default is Auto: calculates the slot count leaving ~3 GB free memory at startup (848 slots/node · ~4.21 GB/node, 3,392 across 4 Pendants). Switch to Custom to pin an explicit count.",
 "0 か 1": "0 or 1",
 "思考の上限まで考えたとき、答えの前に思考を整理させる。推論画面の [ REASONING CONTROL ] と同じ値。": "When thinking reaches its limit, summarize thinking before answering. Same value as [ REASONING CONTROL ] on the inference screen.",
 "0 で無効 · 数えるのはキャッシュより後ろの新しい tokens": "0 disables · counts only new tokens after the cache",
@@ -5442,12 +5480,12 @@ function lnWeights(s) {
   // KV サイズ & 同時推論: editable directly on [ LAUNCH ]
   const kvK = ES.d && ES.d.keys.find((x) => x.key === 'KV_SIZE'), lnK = ES.d && ES.d.keys.find((x) => x.key === 'LANES'), lmK = ES.d && ES.d.keys.find((x) => x.key === 'LIVE_MIX');
   const kvRaw = Number(c.KV_SIZE != null ? c.KV_SIZE : (kvK ? kvK.value : 0)) || 0;
-  const kvAuto = c.NON_EXPERT === 'exl3-5' ? 1310720 : 1048576;
+  const kvAuto = kvK && kvK.auto_int ? esAutoVal(kvK, ES.d) : (String(c.TP_WORLD) === '4' || c.EXPERTS === 'experts-s8-tp4' ? 606208 : (c.NON_EXPERT === 'exl3-5' ? 1310720 : 1048576));
   const kvKey = JSON.stringify([kvRaw, kvAuto]);
   if (LN.kvKey !== kvKey && !LN.wBusy) {
     LN.kvKey = kvKey; const box = $('ln-kv'); box.textContent = '';
     const sl = el('select', 'cf-in'); sl.setAttribute('aria-label', tl('KV サイズ'));
-    const kvOpts = [0, 32768, 65536, 131072, 262144, 524288, 786432, 1048576, 1179648, 1310720, 1572864, 1835008, 2097152, 2621440, 3145728, 4194304];
+    const kvOpts = [0, 32768, 65536, 131072, 262144, 524288, 606208, 786432, 1048576, 1179648, 1310720, 1572864, 1835008, 2097152, 2621440, 3145728, 4194304];
     if (kvRaw > 0 && !kvOpts.includes(kvRaw)) { kvOpts.push(kvRaw); kvOpts.sort((a, b) => a - b); }
     for (const v of kvOpts) {
       const o = el('option', null, v === 0 ? tl('自動 · {0} token', fmt(kvAuto)) : tl('{0} token', fmt(v)));
@@ -5469,14 +5507,22 @@ function lnWeights(s) {
   const pFields = (s.promo && Array.isArray(s.promo.fields)) ? s.promo.fields : [];
   const pBox = $('ln-promo');
   pBox.hidden = !pFields.length;
-  const pKey = JSON.stringify(pFields);
-  const pFocused = pBox.contains(document.activeElement);
+  if (!LN.promoHelp) LN.promoHelp = {};
+  const pKey = JSON.stringify([pFields, LN.promoHelp, !!(ES.d && ES.d.keys)]);
+  const pFocused = pBox.contains(document.activeElement) && document.activeElement.tagName === 'INPUT';
   if (LN.promoKey !== pKey && !LN.wBusy && !pFocused) {
     LN.promoKey = pKey; pBox.textContent = '';
     for (const f of pFields) {
+      const esK = ES.d && ES.d.keys ? ES.d.keys.find((x) => x.key === f.key) : null;
+      const helps = (esK && esK.help && esK.help.length) ? esK.help : ['起動時に常時高ビットへ昇格して保持する expert 枠数（既定値 = 空きメモリ約 3 GB）'];
       const row = el('div', 'akpi');
       const ksp = el('span', 'k', tl(f.label));
-      ksp.title = tl('起動時に常時高ビットへ昇格して保持する expert 枠数（既定値 = 空きメモリ約 3 GB）');
+      const qBtn = el('button', 'qi', 'i');
+      qBtn.type = 'button'; qBtn.dataset.prmh = f.key;
+      qBtn.setAttribute('aria-expanded', String(!!LN.promoHelp[f.key]));
+      qBtn.setAttribute('aria-label', tl('{0}について', tl(f.label)));
+      qBtn.title = tl('{0}について', tl(f.label));
+      ksp.append(qBtn);
       const wrap = el('span', 'ln-prm');
       const inp = el('input', 'cf-in ln-prm-in');
       inp.type = 'number'; inp.min = String(f.min); inp.max = String(f.max); inp.step = String(f.step || 1);
@@ -5492,6 +5538,11 @@ function lnWeights(s) {
       }
       row.append(ksp, el('span', 'dots'), wrap);
       pBox.append(row);
+      if (LN.promoHelp[f.key]) {
+        const hDiv = el('div', 'sch-hint');
+        for (const t of helps) hDiv.append(el('p', null, tls(t)));
+        pBox.append(hDiv);
+      }
     }
   }
   pBox.querySelectorAll('input,button').forEach((x) => { x.disabled = !!LN.wBusy; });
@@ -5711,15 +5762,32 @@ async function lnAct(id) {
 // the engine settings screen: groups of rows from the launcher (label, ⓘ, the control by its rule, 変更 while edited, the key
 // and when it takes effect); 保存 writes the edited keys (the thinking ones apply at once while the engine runs, the rest at
 // the next start); 保存して再起動 saves, then restarts; 元に戻す drops the edits. Values checked here first, then by the launcher
-const ES = { d: null, edit: {}, on: false, errs: {}, help: {}, msg: '', bad: false };
+const ES = { d: null, edit: {}, custom: {}, on: false, errs: {}, help: {}, msg: '', bad: false };
 const ES_WHEN = { start: tl('次の起動から'), live: tl('すぐ効く'), now: tl('すぐ効く'), launcher: tl('ランチャーの再起動で'), readonly: tl('変えられない') };
 async function esLoad() { const r = await lnReq('/v1/launch/settings'); if (r.ok && r.j && r.j.keys && (!r.unchanged || ES.d !== r.j)) { ES.d = r.j; if (ES.on) esRender(); esInfo(); if (LN.st) lnShow(); } }
 function esVal(k) { return k.key in ES.edit ? ES.edit[k.key] : k.value; }
+function esIsAuto(k, v) { return !!k.auto_int && !ES.custom[k.key] && String(v).trim() !== '' && Number(v) === 0; }
+function esAutoVal(k, d) {
+  const ai = k.auto_int; if (!ai) return null;
+  if (k.key === 'KV_SIZE' && d) {
+    const twK = d.keys.find((x) => x.key === 'TP_WORLD'), exK = d.keys.find((x) => x.key === 'EXPERTS');
+    const tw = twK ? String(esVal(twK)) : 'auto', ex = exK ? String(esVal(exK)) : '';
+    const isTp4 = tw === '4' || ex === 'experts-s8-tp4' || (tw === 'auto' && !!ai.is_tp4 && ex !== 'experts-s8-tp8');
+    if (isTp4) {
+      const dcK = d.keys.find((x) => x.key === 'DCP'), dc = Math.max(1, Number(dcK ? esVal(dcK) : 4) || 4);
+      return dc >= 4 ? 606208 : Math.min(606208, 196608 * dc);
+    }
+    const neK = d.keys.find((x) => x.key === 'NON_EXPERT'), neV = neK ? String(esVal(neK)) : 'bf16';
+    if (ai.by_ne && ai.by_ne[neV] != null) return ai.by_ne[neV];
+  }
+  return ai.val;
+}
 function esCheck(k, v) {
   const r = k.rule;
   if (r.type === 'int' || r.type === 'bool') { if (!/^-?\d+$/.test(String(v).trim())) return tl('整数で'); const x = Number(v);
     if (r.type === 'bool') return x === 0 || x === 1 ? '' : tl('0 か 1');
-    if (x < r.min || x > r.max) return fmt(r.min) + '〜' + fmt(r.max); if (r.step && (x - r.min) % r.step && x !== r.max) return tl('{0} 刻み', fmt(r.step)); return ''; }
+    const minV = k.auto_int && !esIsAuto(k, v) ? k.auto_int.min : r.min;
+    if (x < minV || x > r.max) return fmt(minV) + '〜' + fmt(r.max); if (r.step && (x - r.min) % r.step && x !== r.max) return tl('{0} 刻み', fmt(r.step)); return ''; }
   if (r.type === 'enum') return r.options.includes(String(v)) ? '' : r.options.join(' / ');
   return String(v).length <= r.max && new RegExp(r.pattern).test(String(v)) ? '' : tl('使えない文字か長すぎる');
 }
@@ -5735,17 +5803,26 @@ function esRender() {
   let h = '';
   for (const g of d.groups) {
     const ks = d.keys.filter((k) => k.group === g && !k.es_hide); if (!ks.length) continue;
-    h += '<div class="card alloc"><div class="fhead"><h3>' + esc(tls(g)) + '</h3></div>';
+    const gh = d.group_help && d.group_help[g], ghk = 'G:' + g;
+    h += '<div class="card alloc"><div class="fhead"><h3>' + esc(tls(g)) + (gh && gh.length ? '<button type="button" class="qi" data-esh="' + esc(ghk) + '" aria-expanded="' + !!ES.help[ghk] + '" aria-label="' + esc(tl('{0}について', tls(g))) + '">i</button>' : '') + '</h3></div>'
+      + (gh && gh.length && ES.help[ghk] ? '<div class="sch-hint" style="margin-bottom:6px">' + gh.map((t) => '<p>' + esc(tls(t)) + '</p>').join('') + '</div>' : '');
     for (const k of ks) {
       const v = esVal(k), ro = k.when === 'readonly', ed = k.key in ES.edit, wide = (k.rule.type === 'text' && k.rule.max > 120) || (k.rule.type === 'enum' && k.rule.options.length > 4), id = 'es-' + k.key;
+      const isAi = !!k.auto_int, aiOn = isAi && esIsAuto(k, v), av = isAi ? esAutoVal(k, d) : null;
       let c;
       if (k.rule.type === 'bool') c = '<button type="button" class="sch-sw" role="switch" data-es="' + k.key + '" aria-checked="' + (Number(v) === 1) + '"' + (ro ? ' disabled' : '') + '><span></span></button>';
       else if (k.ui === 'radio') c = '<span class="rad" role="radiogroup" aria-label="' + esc(tls(k.label)) + '">' + k.rule.options.map((o) => '<label><input type="radio" name="' + id + '" data-es="' + k.key + '" value="' + esc(o) + '"' + (String(v) === o ? ' checked' : '') + (ro ? ' disabled' : '') + '>' + esc(tls((k.names || {})[o] || o)) + '</label>').join('') + '</span>';
       else if (k.rule.type === 'enum') c = '<div class="seg" role="group">' + k.rule.options.map((o) => '<button type="button" data-es="' + k.key + '" data-v="' + esc(o) + '" aria-pressed="' + (String(v) === o) + '"' + (ro ? ' disabled' : '') + '>' + esc(o) + '</button>').join('') + '</div>';
+      else if (isAi) c = '<div class="es-auto"><div class="seg" role="group" aria-label="' + esc(tls(k.label)) + '">'
+        + '<button type="button" data-esa="' + k.key + '" data-m="auto" aria-pressed="' + aiOn + '"' + (!aiOn && av != null ? ' title="' + esc(tl('自動 · {0}', fmt(av))) + '"' : '') + (ro ? ' disabled' : '') + '>' + esc(aiOn && av != null ? tl('自動 · {0}', fmt(av)) : tl('自動')) + '</button>'
+        + '<button type="button" data-esa="' + k.key + '" data-m="custom" aria-pressed="' + (!aiOn) + '"' + (ro ? ' disabled' : '') + '>' + esc(tl('指定')) + '</button></div>'
+        + (aiOn ? '' : '<input class="cf-in' + (ES.errs[k.key] ? ' bad' : '') + '" id="' + id + '" data-es="' + k.key + '" value="' + esc(String(v)) + '" autocomplete="off" spellcheck="false" inputmode="numeric"' + (ro ? ' disabled' : '') + '>') + '</div>';
       else c = '<input class="cf-in' + (ES.errs[k.key] ? ' bad' : '') + '" id="' + id + '" data-es="' + k.key + '" value="' + esc(String(v)) + '" autocomplete="off" spellcheck="false"' + (k.rule.type === 'int' ? ' inputmode="numeric"' : '')
         + (k.resolved != null && !k.auto ? ' placeholder="' + esc(String(k.resolved)) + '"' : '') + (ro ? ' disabled' : '') + '>';      // a blank one shows the value in use
+      const autoSub = isAi ? (!aiOn && av != null ? '<em>' + tl('自動') + ' ' + fmt(av) + '</em>' : '')
+        : (k.auto && Number(v) === 0 ? '<em>' + tl('自動') + ' ' + fmt(k.auto[neV] != null ? k.auto[neV] : k.auto.bf16) + '</em>' : k.resolved != null && String(v) === '' ? '<em>' + tl('自動') + '</em>' : '');
       h += '<div class="es-row' + (wide ? ' wide' : '') + (ro ? ' ro' : '') + '"><span class="k">' + esc(tls(k.label)) + (k.help && k.help.length ? '<button type="button" class="qi" data-esh="' + k.key + '" aria-expanded="' + !!ES.help[k.key] + '" aria-label="' + esc(tl('{0}について', tls(k.label))) + '">i</button>' : '') + '</span>'
-        + c + '<span class="key">' + k.key + '<em>' + ES_WHEN[k.when] + '</em>' + (k.auto && Number(v) === 0 ? '<em>' + tl('自動') + ' ' + fmt(k.auto[neV] != null ? k.auto[neV] : k.auto.bf16) + '</em>' : k.resolved != null && String(v) === '' ? '<em>' + tl('自動') + '</em>' : '') + (ed ? '<b>' + tl('変更') + '</b>' : '') + (d.pending.includes(k.key) ? '<b>' + tl('再起動で反映') + '</b>' : '') + '</span>'
+        + c + '<span class="key">' + k.key + '<em>' + ES_WHEN[k.when] + '</em>' + autoSub + (ed ? '<b>' + tl('変更') + '</b>' : '') + (d.pending.includes(k.key) ? '<b>' + tl('再起動で反映') + '</b>' : '') + '</span>'
         + (ES.errs[k.key] ? '<span class="err">' + esc(tls(ES.errs[k.key])) + '</span>' : '')
         + (ES.help[k.key] ? '<div class="sch-hint">' + k.help.map((t) => '<p>' + esc(tls(t)) + '</p>').join('') + '</div>' : '') + '</div>';
     }
@@ -5757,7 +5834,8 @@ function esRender() {
 }
 function esSet(key, v) {
   const k = ES.d.keys.find((x) => x.key === key); if (!k) return;
-  const cur = k.rule.type === 'int' || k.rule.type === 'bool' ? Number(v) : String(v);
+  const s = String(v).trim();
+  const cur = (k.rule.type === 'int' || k.rule.type === 'bool') ? (/^-?\d+$/.test(s) ? Number(s) : String(v)) : String(v);
   if (String(cur) === String(k.value)) delete ES.edit[key]; else ES.edit[key] = cur;
   const why = esCheck(k, v); if (why) ES.errs[key] = why; else delete ES.errs[key];
   ES.msg = ''; esRender();
@@ -5768,7 +5846,7 @@ async function esSave(restart) {
   if (n) {
     const r = await lnReq('/v1/launch/settings', { values: ES.edit });
     if (!r.ok) { ES.errs = (r.j && r.j.errors) || {}; ES.msg = tl('保存できませんでした（{0}）。', tls((r.j && r.j.error && r.j.error.message) || 'HTTP ' + r.status)); ES.bad = true; esRender(); return; }
-    ES.d = r.j; ES.edit = {}; ES.errs = {};
+    ES.d = r.j; ES.edit = {}; ES.custom = {}; ES.errs = {};
     { const ap = r.j.applied && r.j.applied.length, pe = r.j.pending && r.j.pending.length && !restart; ES.msg = tl(ap && pe ? '保存しました（思考の設定はすぐ反映）。ほかは次の起動から。' : ap ? '保存しました（思考の設定はすぐ反映）。' : pe ? '保存しました。ほかは次の起動から。' : '保存しました。'); } ES.bad = false;
   }
   if (restart) {
@@ -6577,14 +6655,20 @@ function lnInit() {
     lnWeight({ [key]: v === defV ? 0 : v });
   });
   $('ln-promo').addEventListener('click', (ev) => {
+    const q = ev.target.closest('button[data-prmh]');
+    if (q && q.dataset.prmh) {
+      if (!LN.promoHelp) LN.promoHelp = {};
+      LN.promoHelp[q.dataset.prmh] = !LN.promoHelp[q.dataset.prmh];
+      if (LN.st) lnShow();
+      return;
+    }
     const btn = ev.target.closest('button.ln-prm-rst');
     if (!btn || LN.wBusy || !btn.dataset.key) return;
     lnWeight({ [btn.dataset.key]: 0 });
   });
   $('ln-promo').addEventListener('focusout', () => {
     setTimeout(() => {
-      if (LN.st && !LN.wBusy && !$('ln-promo').contains(document.activeElement)
-          && LN.promoKey !== JSON.stringify(LN.st.promo?.fields || [])) lnShow();
+      if (LN.st && !LN.wBusy && !($('ln-promo').contains(document.activeElement) && document.activeElement.tagName === 'INPUT')) lnShow();
     }, 0);
   });
   $('ln-ex').addEventListener('change', (ev) => {
@@ -6641,13 +6725,30 @@ function lnInit() {
   ckInit();
   $('es-grid').addEventListener('click', (ev) => {
     const q = ev.target.closest('[data-esh]'); if (q) { ES.help[q.dataset.esh] = !ES.help[q.dataset.esh]; esRender(); return; }
+    const ab = ev.target.closest('button[data-esa]');
+    if (ab && !ab.disabled && ES.d) {
+      const key = ab.dataset.esa, k = ES.d.keys.find((x) => x.key === key); if (!k) return;
+      if (ab.dataset.m === 'auto') { delete ES.custom[key]; esSet(key, 0); }
+      else {
+        ES.custom[key] = true;
+        const curV = esVal(k), initV = Number(curV) > 0 ? curV : (Number(k.value) > 0 ? k.value : (esAutoVal(k, ES.d) || k.auto_int.min));
+        esSet(key, initV);
+        const inp = $('es-' + key); if (inp) { inp.focus(); inp.select(); }
+      }
+      return;
+    }
     const b = ev.target.closest('button[data-es]'); if (!b || b.disabled) return;
     if (b.classList.contains('sch-sw')) esSet(b.dataset.es, b.getAttribute('aria-checked') === 'true' ? 0 : 1); else esSet(b.dataset.es, b.dataset.v);
   });
-  $('es-grid').addEventListener('change', (ev) => { const i = ev.target.closest('input[data-es]'); if (i && (i.type !== 'radio' || i.checked)) esSet(i.dataset.es, i.value.trim()); });
+  $('es-grid').addEventListener('change', (ev) => {
+    const i = ev.target.closest('input[data-es]'); if (!i || (i.type === 'radio' && !i.checked)) return;
+    const k = ES.d && ES.d.keys.find((x) => x.key === i.dataset.es);
+    if (k && k.auto_int) ES.custom[k.key] = true;
+    esSet(i.dataset.es, i.value.trim());
+  });
   $('es-grid').addEventListener('keydown', (ev) => { const i = ev.target.closest('input[data-es]'); if (i && ev.key === 'Enter') i.blur(); });
   $('es-save').addEventListener('click', () => esSave(false));
-  $('es-revert').addEventListener('click', () => { ES.edit = {}; ES.errs = {}; ES.msg = ''; esRender(); });
+  $('es-revert').addEventListener('click', () => { ES.edit = {}; ES.custom = {}; ES.errs = {}; ES.msg = ''; esRender(); });
   let armT = 0;
   $('es-restart').addEventListener('click', (ev) => {
     const b = ev.currentTarget;

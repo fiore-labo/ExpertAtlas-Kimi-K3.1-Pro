@@ -555,7 +555,7 @@ bootstrap 做的事情：
   - **non-expert**：`BF16` 或 `EXL3 5bit`（推荐：decode 约快 20 %，默认 KV 扩大为 1,310,720 token）。**head**（输出层）：`BF16` 或 `EXL3 6bit`。**DSpark**：`On` / `Off`。
   - **SpecTree**：开启 DSpark 时的草稿树验证模式（`Auto`〔推荐、默认〕/ `By config` / `On` / `Off`；运行中也可在 `[ NODE ]` 实时切换）。
   - **KV size** 与 **Concurrent inference**：可直接选择共享 KV 池总容量（`Auto` 或指定 token 数）及并发通道数（`1..8`）。
-  - **提升名额**：可在启动前按配置指定提升到较高位宽并常驻的 expert 数量。输入框中已填入计算好的默认值，即引擎启动完成时可用内存（`MemAvailable`）约为 3 GB 的数量（`0` = 默认）。名额越多，以较高位宽常驻的 expert 越多，可用内存相应减少（任一节点的可用内存低于停止阈值（默认 2 GB）时全部停止）。设置项名称：4 台为 `PROMO_TP4_X2`（2bit）与 `PROMO_TP4_ARQ`（3/4bit），8 台单体为 `PROMO_TP8_ARQ`（3/4bit），12 台混合为 `PROMO_MIX_TP`（TP 侧的 4bit）与 `PROMO_MIX_PEN`（每台 Pendant 的 4bit）。
+  - **提升名额**：可在启动前按配置指定提升到较高位宽并常驻的 expert 数量。输入框中已填入计算好的默认值，即引擎启动完成时可用内存（`MemAvailable`）约为 3 GB 的数量（在 Engine settings 页面可通过“Auto / Custom”按钮切换）。名额越多，以较高位宽常驻的 expert 越多，可用内存相应减少（任一节点的可用内存低于停止阈值（默认 2 GB）时全部停止）。设置项名称：4 台为 `PROMO_TP4_X2`（2bit）与 `PROMO_TP4_ARQ`（3/4bit），8 台单体为 `PROMO_TP8_ARQ`（3/4bit），12 台混合为 `PROMO_MIX_TP`（TP 侧的 4bit）与 `PROMO_MIX_PEN`（每台 Pendant 的 4bit）。
   - **▸ Advanced**（折叠高级项）：包含 **Set**（命名保存/调用预设）、**Placement**（12 台混合推荐 `place-p4-25`）、**Allocation**、**3/4-bit live swap**（默认 `On`）、**Usage data**（默认 `None`）。
 - **③ `Check` 按钮与 `Start` 按钮**：
   - **`Check`（`チェック`）**：**在不执行传输与启动的情况下，单独运行点击 `Start` 时执行的同一套启动前检查**。包含配置/端口/KV 规则、节点×权重组合与 **128 GB 内存容量估算**，以及对全部所选节点的并行 SSH 检查（约 0.2 秒：RoCE 线缆链路、GPU 响应及无外部进程占用、实时 `MemAvailable`、引擎容器镜像层/清单校验、已切分权重文件的逐文件大小校验），显示 `Check OK` / `Check NG (cannot start)` 以及可展开的各节点 **`Details`** 明细。
