@@ -125,9 +125,9 @@ SETTINGS = {
     "POOL": (1, BOOL, "start", G_KV, "pool cache", ["会話の KV と状態を残し、次のターンで続きから計算する。同時推論に要る。"]),
     # the conversations whose state is kept; the engine gets twice as many saved states (K31_POOL_SNAPS: S0 and the end S2
     # of each, host/serve.cpp). Was POOL_SNAPS (the states themselves); a conf with it is read as half (conf_read)
-    "POOL_SESSIONS": (0, INT(0, 32), "start", G_KV, "キャッシュ可能セッション",
+    "POOL_SESSIONS": (8, INT(0, 32), "start", G_KV, "キャッシュ可能セッション",
                       ["続きから計算できるように状態を残せる会話の数（実行中の会話も含む）。1 会話に状態 2 つ（約 122 MB/ランク）。エンジンにはこの 2 倍を渡す（K31_POOL_SNAPS）。",
-                       "0 = non-expert に合わせる（EXL3 5bit: 8、BF16: 6）。"]),
+                       "既定は 8（0 を指定すると non-expert に合わせる: EXL3 5bit は 8、BF16 は 6）。"]),
     "MAX_TOKENS": (196608, INT(1024, 1048576), "start", G_SIZE, "max_tokens の既定", ["要求が max_tokens を指定しないときの 1 回の応答の上限。"]),
     "THINKING_SHARE": (60, INT(0, 100), "live", G_SIZE, "思考の上限", ["max_tokens のうち思考に使える割合。0 か 100 で上限なし。推論画面の [ REASONING CONTROL ] と同じ値。"]),
     "THINKING_AT_BUDGET": (1, BOOL, "live", G_SIZE, "上限の手前で整理", ["思考の上限の少し手前で一度、思考を整理させて続ける。"]),
@@ -135,7 +135,7 @@ SETTINGS = {
     "THINKING_FOLD": ("off", ENUM("off", "checkpoint", "branch", "recent"), "live", G_FOLD, "中間整理", ["off: しない。checkpoint: 思考の中で整理。branch: 応答の横で要約（K3.1 ではこちらが短くなる）。recent: 古い部分を捨てる。"]),
     "THINKING_FOLD_SHARE": (100, INT(0, 100), "live", G_FOLD, "整理する間隔", ["max_tokens の何 % ごとに整理するか（最低 1,024 トークン）。100: 上限まで整理しない。"]),
     "THINKING_FOLD_MAX": (0, INT(0, 1000), "live", G_SIZE, "整理の回数の上限", ["1 回の応答で中間整理する回数の上限。0 = 上限なし。"]),
-    "THINKING_FOLD_AT_CLOSE_SHARE": (0, INT(0, 100), "live", G_CLOSE, "思考完了時整理", ["思考の上限の何 % 以上考えたら、答えの前に思考を整理させるか。0 = しない。"]),
+    "THINKING_FOLD_AT_CLOSE_SHARE": (0, BOOL, "live", G_CLOSE, "思考完了時整理", ["思考の上限まで考えたとき、答えの前に思考を整理させる。推論画面の [ REASONING CONTROL ] と同じ値。"]),
     "LANES": (2, INT(1, 8), "start", G_MULTI, "同時推論", ["同時に動かす要求の数（レーン）。pool cache が要る。"]),      # was 4
     "DECODE_SHARE": (30, INT(0, 100, 5), "start", G_MULTI, "GPU の配分（起動時）", ["長い prompt と decode が重なる間の decode の割合。推論画面でも動作中に変えられる。"]),
     "SHORT_PROMPT": (8192, INT(0, 1048576), "start", G_MULTI, "優先 prompt（起動時）", ["新しく計算する分がこの token 数以下の prompt を先に一度に計算する。0 = なし。"]),
@@ -255,8 +255,8 @@ SETTINGS = {
                   ["5秒 / 60秒（既定）: エンジンの起動時に各ノードの NVMe APST スリープ待ち時間を長くし（5 秒で PS3 / 60 秒で PS4）、LiveMix / ARQ 裏読みの復帰待ちを無くしつつ、停止時に OS 標準の省電力設定へ自動で戻す。",
                    "常時オフ (PS0): エンジンの稼働中は NVMe APST を無効化（常時 PS0）し、停止時に OS 標準の省電力設定へ戻す。",
                    "OS 標準: NVMe の省電力設定を変更しない（稼働中も変更すればすぐに切り替わる）。"]),
-    # the structured output: the front's K31_STRUCTURED* (k31ctl.sh passes them); off until the fleet test
-    "STRUCTURED": (0, BOOL, "start", G_SRV, "構造化出力", ["オン: response_format（json_object / json_schema）と、tool_choice の required・名前を指定した呼び出しを、その JSON の形に縛る。",
+    # the structured output: the front's K31_STRUCTURED* (k31ctl.sh passes them); on by default
+    "STRUCTURED": (1, BOOL, "start", G_SRV, "構造化出力", ["オン（既定）: response_format（json_object / json_schema）と、tool_choice の required・名前を指定した呼び出しを、その JSON の形に縛る。",
                                                           "オフ: 前と同じ（縛らない）。"]),
     "STRUCTURED_AUTO": (0, BOOL, "start", G_SRV, "構造化出力: auto のツール", ["tool_choice が auto か無しのときも、ツールの呼び出しを縛る。"]),
     "STRUCTURED_DRAFTS": (1, BOOL, "start", G_SRV, "構造化出力: 下書き", ["縛った答えでも DSpark の下書きを使う。オフ: 答えは 1 ステップ 1 トークン（思考は下書きあり）。"]),
@@ -2961,6 +2961,8 @@ def conf_read(with_bad=False):
             bad["conf"] = f"bash cannot read it ({e})"
         if src["CONF_SCHEMA"] == "default":      # a conf of before the package (IMAGE, ENGINE_BIN, ...): schema 1
             vals["CONF_SCHEMA"], src["CONF_SCHEMA"] = 1, "conf"
+    if vals.get("POOL_SESSIONS") == 0:
+        vals["POOL_SESSIONS"] = AUTO["POOL_SESSIONS"].get(vals.get("NON_EXPERT"), 8)
     if src["CONTEXT_LENGTH"] == "default" and _is_tp4_conf(vals):
         vals["CONTEXT_LENGTH"] = min(vals["CONTEXT_LENGTH"], resolved(vals, "KV_SIZE"))
     L.conf_cache = (key, dict(vals), dict(src), dict(bad))
@@ -3094,6 +3096,8 @@ def settings_view():
     for k, (dflt, rule, when, grp, label, helps) in SETTINGS.items():
         if when == "live":
             v = th.get(LIVE[k], dflt)
+            if k == "THINKING_FOLD_AT_CLOSE_SHARE":
+                v = 1 if int(v or 0) > 0 else 0
             s = "thinking" if LIVE[k] in th else "default"
         else:
             v, s = vals[k], src[k]
@@ -3185,7 +3189,7 @@ def _settings_post(body):
                 return st, j
             applied = (applied or []) + ["NVME_APST"]
     if live:
-        tb = {LIVE[k]: v for k, v in live.items()}
+        tb = {LIVE[k]: (100 if v else 0) if k == "THINKING_FOLD_AT_CLOSE_SHARE" else v for k, v in live.items()}
         if L.state == "running":
             try:
                 st, j = front_req("POST", "/v1/thinking", tb)

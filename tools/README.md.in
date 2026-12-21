@@ -12,7 +12,7 @@ teacher logits)** at **`~929 tok/s` prefill** and **`~35.1–37.5 tok/s` decode*
 The package holds what Fiore-lab wrote (`k31-@VERSION@.files.tar.zst`): the engine, the Pendant daemon, the
 OpenAI-compatible API (the front), the panel (Expert Atlas), the launcher, the start script and the weights tool. Its
 only third-party parts are the panel's font and llguidance (MIT, `bin/libllguidance.so`, the grammar engine of the
-structured output, which is off by default; see License). The install assembles the image `k31:@VERSION@` on your head
+structured output, which is on by default; see License). The install assembles the image `k31:@VERSION@` on your head
 over the runtime @RUNTIME@, which it builds there from its publishers' own sources: NVIDIA's CUDA base image and CUDA
 repository, Ubuntu and PyPI. The weights are not in the package either: they come from Hugging Face.
 
@@ -232,7 +232,7 @@ Python and shell sources of the weights tool, launcher and front (`tools/`), are
 Fiore-lab's files (the engine k31 and the Pendant daemon pexd, the front, the panel, the launcher, the scripts, the
 weights tool, `standard-map.bin`, `pendant4-map.bin`) are under the Apache License 2.0 (`LICENSE`, `NOTICE`). The font
 embedded in the panel (M PLUS 1 Code) is under the SIL Open Font License 1.1, and llguidance (`bin/libllguidance.so`,
-the grammar engine of the structured output, which is off by default) under the MIT License. The package holds no other
+the grammar engine of the structured output, which is on by default) under the MIT License. The package holds no other
 third-party software: the install fetches the runtime from its publishers (NVIDIA's CUDA base image under the NVIDIA
 Deep Learning Container License, the CUDA runtime and cuBLAS under the CUDA Toolkit EULA, Ubuntu's packages, NCCL and
 the Python packages from PyPI, the registry image from Docker Hub), each under its own license, which applies to you as

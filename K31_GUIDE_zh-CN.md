@@ -100,7 +100,7 @@ non-expert 的 EXL3 5bit（作者（Fiore-lab）为本软件包量化的权重�
 - docker 和 NVIDIA Container Toolkit。使用 GPU 的容器必须能**不加 sudo** 运行（把用户加入 docker 组）。
 - python3。head 上还需要 PyYAML（`python3 -c 'import yaml'` 能执行成功）和 zstd。
 - head 能访问互联网（安装时构建运行时：Docker Hub、NVIDIA 的 CUDA 软件源、Ubuntu、PyPI；权重来自 Hugging Face）。
-  软件包中的第三方软件只有面板的字体和结构化输出（默认关闭）的语法引擎 llguidance（MIT，`bin/libllguidance.so`），
+  软件包中的第三方软件只有面板的字体和结构化输出（默认开启）的语法引擎 llguidance（MIT，`bin/libllguidance.so`），
   运行时则直接从各发布方获取。
 - 所有节点上有同名、同 uid 的用户。以该用户执行 `sudo -n true` 能成功（免密码 sudo。用于丢弃页缓存、
   创建 `/run/k31`）。
@@ -739,8 +739,8 @@ stream 时：
 这是让回答符合 JSON schema 的功能。用语法库 llguidance（`bin/libllguidance.so`，1.9.1）把回答的 token 逐个
 限制在符合 schema 的范围内。
 
-**开启方法**：默认关闭。在“Engine settings”中打开“構造化出力”（结构化输出，`STRUCTURED`）后重新启动（用命令则是先
-`k31-launch set STRUCTURED=1`，再 `restart`）。`curl http://<head>:8131/health` 的 `structured.state` 为 `ready` 即可使用。
+**设置**：默认开启。如需关闭，可在“Engine settings”中关闭“構造化出力”（结构化输出，`STRUCTURED`）后重新启动（用命令则是先
+`k31-launch set STRUCTURED=0`，再 `restart`）。`curl http://<head>:8131/health` 的 `structured.state` 为 `ready` 即可使用。
 
 **关闭时**：`response_format` 只会变成对模型的指示（“只用 JSON 回答”“符合这个 schema”之类的 system 文本），
 不保证会被遵守。`guided_json`、`structured_outputs` 不会被读取。这些都不会报错。
@@ -890,8 +890,8 @@ stream 时：
   总次数以新名称保存到 `<root>/panel/usage/`（不会覆盖同名文件）。用 `[ BITS ]` 的“Reset”（`リセット`）无需停止服务即可将次数清零重计：
   “This run's counts only”（`今回の回数だけ`）保留已读数据，“Also drop usage data”（`使用頻度データも外す`）等同于以 `None` 启动。不会删除文件，
   但未保存的次数无法恢复。
-- **结构化输出**（`response_format` 的 JSON schema、强制的工具调用）默认关闭。要使用时，在“Engine settings”中打开
-  “構造化出力”（结构化输出，`STRUCTURED`）后重新启动（用命令则是先 `k31-launch set STRUCTURED=1`，再 `restart`）。
+- **结构化输出**（`response_format` 的 JSON schema、强制的工具调用）默认开启。如需关闭，在“Engine settings”中关闭
+  “構造化出力”（结构化输出，`STRUCTURED`）后重新启动（用命令则是先 `k31-launch set STRUCTURED=0`，再 `restart`）。
   接受的格式和拒绝的内容见 §10“结构化输出”。
 - **无推理时的 GPU 时钟**：既没有请求、也没有 expert 交换的状态持续 30 秒后，前端会把所有节点的 GPU 降到 300 MHz。
   下一个请求到来时，在交给引擎之前先恢复（要等所有节点的回复，会晚几 ms）。在 [ NODE ] 中，GPU 在 300 MHz 以下的节点，
@@ -1023,7 +1023,7 @@ stream 时：
 
 Fiore-lab 编写的内容（引擎 k31 与 Pendant 守护进程 pexd、前端、面板、启动器、脚本、权重工具、
 `standard-map.bin`、`pendant4-map.bin`）采用 Apache License 2.0（`LICENSE`、`NOTICE`）。面板中内嵌的字体 M PLUS 1 Code 采用
-SIL Open Font License 1.1，结构化输出（默认关闭）的语法引擎 llguidance（`bin/libllguidance.so`）采用 MIT License。
+SIL Open Font License 1.1，结构化输出（默认开启）的语法引擎 llguidance（`bin/libllguidance.so`）采用 MIT License。
 除这两者外，软件包中不含其他第三方软件：运行时（NVIDIA 的 CUDA 基础镜像、CUDA 运行时与 cuBLAS、Ubuntu
 的软件包、NCCL 与 Python 软件包）和 registry 的镜像在安装时从各发布方获取，各自的许可证直接适用于安装者（列表见
 `THIRD_PARTY_NOTICES.md`）。

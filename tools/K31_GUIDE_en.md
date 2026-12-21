@@ -101,7 +101,7 @@ In the sample fleet (`topology.example.yaml`), NCCL uses `enp1s0f1np1` (RDMA dev
 - python3. The head also needs PyYAML (`python3 -c 'import yaml'` must work) and zstd.
 - The internet on the head (the install builds the runtime: Docker Hub, NVIDIA's CUDA repository, Ubuntu, PyPI; the
   weights come from Hugging Face). The package's only third-party parts are the panel's font and llguidance (MIT,
-  `bin/libllguidance.so`, the grammar engine of the structured output, which is off by default), so the runtime comes
+  `bin/libllguidance.so`, the grammar engine of the structured output, which is on by default), so the runtime comes
   from its publishers.
 - A user with the same name and the same uid on every node. `sudo -n true` must work as that user (passwordless sudo. It is used to
   drop the page cache and to create `/run/k31`).
@@ -744,8 +744,8 @@ Example (ask for the weather, then return the result: 2 requests):
 This makes the answer follow a JSON schema. With the grammar library llguidance (`bin/libllguidance.so`, 1.9.1), each token of the answer is
 narrowed down to the ones that fit the schema.
 
-**Turning it on**: it is off by default. Turn on "Structured output" (構造化出力; `STRUCTURED`) in Engine settings and restart (by command,
-`k31-launch set STRUCTURED=1`, then `restart`). It can be used when `structured.state` in `curl http://<head>:8131/health` is `ready`.
+**Setting**: it is on by default. To turn it off, switch off "Structured output" (構造化出力; `STRUCTURED`) in Engine settings and restart (by command,
+`k31-launch set STRUCTURED=0`, then `restart`). It can be used when `structured.state` in `curl http://<head>:8131/health` is `ready`.
 
 **When it is off**: `response_format` only becomes an instruction to the model (a system text saying "answer only in JSON" and "follow this schema"),
 and there is no guarantee that it is followed. `guided_json` and `structured_outputs` are not read. None of them is an error.
@@ -899,8 +899,8 @@ Example (always call one of the tools / call a chosen tool once; add one of the 
   `<root>/panel/usage/` (existing names are not overwritten). "Reset" (`リセット`) in `[ BITS ]` restarts counts from 0 without stopping the
   endpoint: "This run's counts only" (`今回の回数だけ`) keeps the usage data read, while "Also drop usage data" (`使用頻度データも外す`) acts
   like starting with `None`. No file is deleted, though unsaved counts cannot be restored.
-- **Structured output** (JSON schemas in `response_format`, forced tool calls) is off by default. To use it, turn on "Structured output"
-  (構造化出力; `STRUCTURED`) in Engine settings and restart (by command, `k31-launch set STRUCTURED=1`, then `restart`).
+- **Structured output** (JSON schemas in `response_format`, forced tool calls) is on by default. To turn it off, switch off "Structured output"
+  (構造化出力; `STRUCTURED`) in Engine settings and restart (by command, `k31-launch set STRUCTURED=0`, then `restart`).
   The forms it accepts and the ones it refuses are in §10 "Structured output".
 - **The GPU clock while there is no inference**: after 30 seconds with no request and no exchange of experts, the front puts every
   node's GPU at 300 MHz. When the next request comes, it puts them back before the engine gets it (it waits for every node's
@@ -1037,7 +1037,7 @@ Example (always call one of the tools / call a chosen tool once; add one of the 
 What Fiore-lab wrote (the engine k31 and the Pendant daemon pexd, the front, the panel, the launcher, the scripts, the weight tools,
 `standard-map.bin`, `pendant4-map.bin`) is under the Apache License 2.0 (`LICENSE`, `NOTICE`). The font M PLUS 1 Code embedded in the panel is under the
 SIL Open Font License 1.1, and llguidance (`bin/libllguidance.so`, the grammar engine of the structured output, which is
-off by default) under the MIT License. The package holds no other third-party software: the runtime (NVIDIA's CUDA base
+on by default) under the MIT License. The package holds no other third-party software: the runtime (NVIDIA's CUDA base
 image, the CUDA runtime and cuBLAS, Ubuntu's packages, NCCL and the Python packages) and the registry image are fetched
 from their publishers when you install, and their own licenses apply to you (`THIRD_PARTY_NOTICES.md` lists them).
 

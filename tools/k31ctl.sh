@@ -894,8 +894,8 @@ else echo "F -1"; fi'
   local TRACE=""; [ "$LOG_MODE" = disk ] && [ -n "$FRONT_TRACE" ] && TRACE="-e K31_FRONT_TRACE=$FRONT_TRACE --mount type=bind,src=$HOST_ROOT${FRONT_TRACE#/w},dst=$FRONT_TRACE"
   # (B07) the launcher's port: the front passes the launch routes on to it. the tokenizer's module cache in a
   # tmpfs, no library from the fleet's root (K31_PYLIB empty: the image's own).
-  # the structured output's switches (the launcher's STRUCTURED*; off by default: the front as before the feature)
-  local SO="-e K31_STRUCTURED=${STRUCTURED:-0} -e K31_STRUCTURED_AUTO=${STRUCTURED_AUTO:-0} -e K31_STRUCTURED_DRAFTS=${STRUCTURED_DRAFTS:-1}"
+  # the structured output's switches (the launcher's STRUCTURED*; on by default)
+  local SO="-e K31_STRUCTURED=${STRUCTURED:-1} -e K31_STRUCTURED_AUTO=${STRUCTURED_AUTO:-0} -e K31_STRUCTURED_DRAFTS=${STRUCTURED_DRAFTS:-1}"
   SO="$SO -e K31_STRUCTURED_ROW2_TEXT=${STRUCTURED_ROW2_TEXT:-0} -e K31_STRUCTURED_WAIT_S=${STRUCTURED_WAIT_S:-15}"
   timeout 60 ssh $SSHO "$(addr $HEAD_NODE)" "docker rm -f k31-front >/dev/null 2>&1; docker run -d --init --name k31-front --label k31.run=$RUN --label k31.role=front $IMGL --log-driver none --ulimit core=0 --network host --entrypoint '' -u \$(id -u):\$(id -g) \
     --tmpfs /tmp:rw,size=64m,mode=1777 --tmpfs /run/k31hf:rw,size=64m,mode=0700,uid=\$(id -u),gid=\$(id -g) -e HF_HOME=/run/k31hf -e HF_MODULES_CACHE=/run/k31hf/modules -e PYTHONDONTWRITEBYTECODE=1 -e K31_PYLIB= \

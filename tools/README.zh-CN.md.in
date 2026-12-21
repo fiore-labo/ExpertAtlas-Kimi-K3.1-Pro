@@ -11,7 +11,7 @@ Prefill **`约 929 tok/s`**，Decode **`35.1–37.5 tok/s`**（`1.31M` KV）。�
 
 软件包包含 Fiore-lab 编写的文件（`k31-@VERSION@.files.tar.zst`）：推理引擎、Pendant 守护进程、OpenAI 兼容的 API
 （前端）、面板（Expert Atlas）、启动器（launcher）、启动脚本和权重工具。软件包中的第三方部分只有面板的字体和结构化输出
-（默认关闭）的语法引擎 llguidance（MIT，`bin/libllguidance.so`，见“许可”）。安装时在 head 上组装镜像
+（默认开启）的语法引擎 llguidance（MIT，`bin/libllguidance.so`，见“许可”）。安装时在 head 上组装镜像
 `k31:@VERSION@`；其下的运行时 @RUNTIME@ 在 head 上直接从各发布方的来源构建（NVIDIA 的 CUDA 基础镜像与 CUDA 软件源、
 Ubuntu、PyPI）。软件包中也不含权重，权重从 Hugging Face 下载。
 
@@ -200,7 +200,7 @@ MXFP4 与 EXL3 3bit 而无需暂停推理（也可关闭实时替换，按使用
 
 Fiore-lab 编写的文件（引擎 k31 与 Pendant 守护进程 pexd、前端、面板、启动器、脚本、权重工具、`standard-map.bin`、
 `pendant4-map.bin`）采用 Apache License 2.0（`LICENSE`、`NOTICE`）。面板内嵌的字体 M PLUS 1 Code 采用 SIL Open Font
-License 1.1，结构化输出（默认关闭）的语法引擎 llguidance（`bin/libllguidance.so`）采用 MIT License。除这两者外，
+License 1.1，结构化输出（默认开启）的语法引擎 llguidance（`bin/libllguidance.so`）采用 MIT License。除这两者外，
 软件包中不含其他第三方软件：运行时在安装时从各发布方获取——NVIDIA 的 CUDA 基础镜像（NVIDIA Deep Learning
 Container License）、CUDA 运行时与 cuBLAS（CUDA Toolkit EULA）、Ubuntu 的软件包、PyPI 上的 NCCL 与 Python 软件包、
 Docker Hub 上的 registry 镜像——各自的许可直接适用于安装者（列表见 `THIRD_PARTY_NOTICES.md`）。

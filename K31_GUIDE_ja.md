@@ -98,7 +98,7 @@ non-expert の EXL3 5bit（作り手がこのパッケージのために量子�
 - docker と NVIDIA Container Toolkit。GPU を使うコンテナが **sudo なしで** 動くこと（ユーザーを docker グループに入れる）。
 - python3。head はさらに PyYAML（`python3 -c 'import yaml'` が通ること）と zstd。
 - head からインターネットにつながること（入れるときに runtime を作る: Docker Hub、NVIDIA の CUDA のリポジトリ、Ubuntu、PyPI。
-  ウェイトは Hugging Face）。一式に入れた第三者のソフトウェアは、パネルのフォントと、構造化出力（既定でオフ）の文法エンジン
+  ウェイトは Hugging Face）。一式に入れた第三者のソフトウェアは、パネルのフォントと、構造化出力（既定でオン）の文法エンジン
   llguidance（MIT、`bin/libllguidance.so`）だけなので、runtime は配布元から直接取ります。
 - 全台に同じ名前・同じ uid のユーザー。そのユーザーで `sudo -n true` が通ること（パスワードなしの sudo。ページキャッシュを
   捨てる、`/run/k31` を作るのに使います）。
@@ -699,7 +699,7 @@ stream のとき:
 
 `tool_choice` の効き方は、構造化出力（下）が入か切かで変わります。
 
-| `tool_choice` | 構造化出力が切（既定） | 構造化出力が入 |
+| `tool_choice` | 構造化出力が切 | 構造化出力が入（既定） |
 |---|---|---|
 | 省く・`"auto"` | モデルが決める | 同じ（縛らない。設定 `STRUCTURED_AUTO=1` なら、呼んだときの名前と引数を縛る） |
 | `"none"` | 呼ばないようにモデルに伝える | 同じ（伝えるだけ） |
@@ -742,8 +742,8 @@ stream のとき:
 答えを JSON スキーマに沿わせる機能です。文法のライブラリ llguidance（`bin/libllguidance.so`、1.9.1）で、答えのトークンを 1 つずつ
 スキーマに合うものだけに絞ります。
 
-**入れ方**: 既定は切です。エンジン設定の「構造化出力」（`STRUCTURED`）を入にして起動し直します（コマンドでは
-`k31-launch set STRUCTURED=1` のあと `restart`）。`curl http://<head>:8131/health` の `structured.state` が `ready` なら使えます。
+**設定**: 既定でオン（入）です。切る場合はエンジン設定の「構造化出力」（`STRUCTURED`）をオフにして起動し直します（コマンドでは
+`k31-launch set STRUCTURED=0` のあと `restart`）。`curl http://<head>:8131/health` の `structured.state` が `ready` なら使えます。
 
 **切のとき**: `response_format` は、モデルへの指示（「JSON だけで答える」「このスキーマに合わせる」という system の文）になるだけで、
 守られる保証はありません。`guided_json`・`structured_outputs` は読みません。どれも誤りにはなりません。
@@ -897,8 +897,8 @@ JSON の指定は 400（`… structured output is not available on this server n
   「使用頻度データ保存」で、読んだデータと今回の回数の合計を新しい名前で `<置き場>/panel/usage/` に保存します（同じ名前には上書きしません）。
   `[ BITS ]` の「リセット」で、窓口を止めずに回数を 0 から数え直せます。「今回の回数だけ」は読んだ使用頻度データを残し、
   「使用頻度データも外す」は「なし」で起動したのと同じになります。ファイルは消しませんが、保存していない回数は戻せません。
-- **構造化出力**（`response_format` の JSON スキーマ、強制のツール呼び出し）は既定で切です。使うときは、エンジン設定の
-  「構造化出力」（`STRUCTURED`）をオンにして起動し直します（コマンドでは `k31-launch set STRUCTURED=1` のあと `restart`）。
+- **構造化出力**（`response_format` の JSON スキーマ、強制のツール呼び出し）は既定でオン（入）です。切る場合は、エンジン設定の
+  「構造化出力」（`STRUCTURED`）をオフにして起動し直します（コマンドでは `k31-launch set STRUCTURED=0` のあと `restart`）。
   受け付ける形と断るものは §10「構造化出力」。
 - **推論がないときの GPU クロック**: 要求も expert の入れ替えもない時間が 30 秒続くと、窓口が全台の GPU を 300 MHz に下げます。
   次の要求が来たら、エンジンに渡す前に戻します（全台の返事を待つので、数 ms 遅れます）。[ NODE ] では、GPU が 300 MHz 以下の台の
@@ -1030,7 +1030,7 @@ JSON の指定は 400（`… structured output is not available on this server n
 
 Fiore-lab が書いたもの（エンジン k31 と Pendant のデーモン pexd、窓口、パネル、ランチャー、スクリプト、ウェイトの道具、
 `standard-map.bin`、`pendant4-map.bin`）は Apache License 2.0 です（`LICENSE`、`NOTICE`）。パネルに埋め込んだフォント M PLUS 1 Code は
-SIL Open Font License 1.1、構造化出力（既定でオフ）の文法エンジン llguidance（`bin/libllguidance.so`）は MIT License です。
+SIL Open Font License 1.1、構造化出力（既定でオン）の文法エンジン llguidance（`bin/libllguidance.so`）は MIT License です。
 この 2 つのほかに第三者のソフトウェアは一式に入れていません。runtime（NVIDIA の CUDA のベースイメージ、
 CUDA の runtime と cuBLAS、Ubuntu のパッケージ、NCCL と Python のパッケージ）と registry のイメージは、入れるときに配布元から
 取り、それぞれのライセンスが入れる人に直接かかります（一覧は `THIRD_PARTY_NOTICES.md`）。
