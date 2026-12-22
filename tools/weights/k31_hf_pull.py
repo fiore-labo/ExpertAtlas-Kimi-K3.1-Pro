@@ -116,6 +116,7 @@ CATALOG = {
 PROFILES = {
     "tp4": ["original", "ne-exl3", "exl3-1", "exl3-2", "arq-r1", "arq-r2", "dspark"],
     "tp8": ["original", "ne-exl3", "exl3-2", "arq-r1", "arq-r2", "dspark"],
+    "tp8-exl3-2": ["original", "ne-exl3", "exl3-2", "dspark"],
     "tp8-pen4": ["original", "ne-exl3", "exl3-3", "dspark"],
     "tp8-pen8": ["original", "ne-exl3", "dspark"],
 }

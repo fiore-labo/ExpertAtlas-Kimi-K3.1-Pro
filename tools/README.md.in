@@ -197,7 +197,7 @@ sustained decode 25–27 tok/s, a step 59.7 ms (1 row) to 121.65 ms (8 rows).
 
 Then, on the head:
 
-1. **Place base weights** under `~/expertatlas/kimi31/source/` on `head` or designated storage nodes (`~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp4|tp8|tp8-pen4|tp8-pen8 --source-nodes "<node_id,...>"` downloads and SHA256-verifies them from Hugging Face automatically; maps come from this package; see the panel's `Guide` tab for exact paths and commands).
+1. **Place base weights** under `~/expertatlas/kimi31/source/` on `head` or designated storage nodes (`~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp4|tp8|tp8-exl3-2|tp8-pen4|tp8-pen8 --source-nodes "<node_id,...>"` downloads and SHA256-verifies them from Hugging Face automatically; maps come from this package; see the panel's `Guide` tab for exact paths and commands).
 2. **Select nodes & weights, then Start**: on the panel (`http://<head>:8141/panel?lang=en`), pick **Nodes** (`4 nodes` / `8n` / `12n` / `16n`, etc.) and **Weight format** on `[ LAUNCH ]`, optionally press **`Check`** to run the pre-flight check standalone, and press **`Start`** (or via CLI: `k31-launch choose --pendants pen4 --format exl3-3+mxfp4 --non-expert exl3-5`, `k31-launch dist-check`, `k31-launch start --check`). The first start cuts & distributes slices automatically (~20 min); subsequent starts boot directly (~3.5 min) with zero transfers (if `head` disk space is tight, `k31-weights make` can still cut one source at a time).
 3. **Use the API / `[ CHAT ]`**: OpenAI-compatible at `http://<head>:8131/v1` (model `kimi-k3.1-pro`) or `[ CHAT ]` on the panel.
 

@@ -51,7 +51,7 @@
 #                      each designated storage node), the launcher's own ssh key (authorized on every node, the known hosts
 #                      from this user's), the conf moved to ROOT/conf and migrated, the registry, ROOT/bin, the release
 #                      given out, the launcher started
-#   pull-weights (--list | --profile tp4|tp8|tp8-pen4|tp8-pen8 | --weights KEY,...) [--head ID] [--source-nodes "ID,..."]
+#   pull-weights (--list | --profile tp4|tp8|tp8-exl3-2|tp8-pen4|tp8-pen8 | --weights KEY,...) [--head ID] [--source-nodes "ID,..."]
 #                [--on KEY=NODE_ID ...] [--no-ne-exl3] [--no-dspark] [--force] [--verify-sha256|--skip-sha256]
 #                [--hf-token-env VAR|--hf-token-stdin] [--dry-run]
 #                      download and verify required base weights from Hugging Face directly onto the designated weight
@@ -1200,7 +1200,7 @@ EOF
   r=$(kpy "k31:$v" --check-conf /w/conf/k31.conf 2>&1)
   if [ -n "$r" ]; then
     echo "$r" | sed 's/^/  /'
-    die "installed. Before the first start (normal on a new install): download weights onto designated storage node(s) with '$ROOT/bin/k31-install.sh pull-weights --profile <tp4|tp8|tp8-pen4|tp8-pen8>' (or place under $ROOT/source/), then open http://$(addr $HEAD):$(lport_of)/panel"
+    die "installed. Before the first start (normal on a new install): download weights onto designated storage node(s) with '$ROOT/bin/k31-install.sh pull-weights --profile <tp4|tp8|tp8-exl3-2|tp8-pen4|tp8-pen8>' (or place under $ROOT/source/), then open http://$(addr $HEAD):$(lport_of)/panel"
   fi
   say "INITIALIZED: the panel http://$(addr $HEAD):$(lport_of)/panel; $ROOT/bin/k31-install.sh status"
 }
@@ -1244,7 +1244,7 @@ pull_weights() {
     docker run --rm --network none --log-driver none -u $U:$G $dm --entrypoint python3 "$img" -B /opt/k31/tools/weights/k31_hf_pull.py list
     return $?
   fi
-  [ -n "$profile" ] || [ -n "$weights" ] || die "pull-weights requires --profile <tp4|tp8|tp8-pen4|tp8-pen8> or --weights <key,...> (or --list)"
+  [ -n "$profile" ] || [ -n "$weights" ] || die "pull-weights requires --profile <tp4|tp8|tp8-exl3-2|tp8-pen4|tp8-pen8> or --weights <key,...> (or --list)"
   [[ "$workers" =~ ^[1-9][0-9]*$ ]] || die "--max-workers must be a positive integer"
   topo_load "$img" head
   if [ -n "$head_chk" ]; then

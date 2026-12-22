@@ -184,7 +184,7 @@ Kimi K3.1-Pro を DGX Spark のクラスタで動かせること自体に意味�
 
 このあと head で:
 
-1. **ベースウェイトを入手**して `head`（または指定した保存ノード）の `~/expertatlas/kimi31/source/` に置く（`~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp4|tp8|tp8-pen4|tp8-pen8 --source-nodes "<ノードID,...>"` で Hugging Face から自動取得・SHA256 照合可。マップはこの一式から。パネル上部の `使い方` タブに一覧とコマンド例あり）。
+1. **ベースウェイトを入手**して `head`（または指定した保存ノード）の `~/expertatlas/kimi31/source/` に置く（`~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp4|tp8|tp8-exl3-2|tp8-pen4|tp8-pen8 --source-nodes "<ノードID,...>"` で Hugging Face から自動取得・SHA256 照合可。マップはこの一式から。パネル上部の `使い方` タブに一覧とコマンド例あり）。
 2. **ノードとウェイトを選んで起動する**: パネル（`http://<head>:8141/panel`）の `[ LAUNCH ]` で **使うノード**（`4台` / `8台` / `12台` / `16台` 等）と **ウェイト形式** を選び、任意で **`チェック`** を押して確認したあと **`起動`** を押す（コマンドでは `k31-launch choose --pendants pen4 --format exl3-3+mxfp4 --non-expert exl3-5` → `k31-launch dist-check` → `k31-launch start --check`）。初回は `source/` から自動で切り出し・転送され（約 20 分）、2 回目以降は転送ゼロで約 3.5 分で起動します（head の空きが足りないときは `k31-weights make` で元を 1 つずつ順番に切り分けることも可能）。
 3. **API / [ CHAT ] を使う**: `http://<head>:8131/v1` の OpenAI 互換 API（モデル名 `kimi-k3.1-pro`）、またはパネル内の `[ CHAT ]`。
 

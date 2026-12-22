@@ -8,12 +8,12 @@ Pendant 4 台の **12 台**、Pendant なしの **8 台（TP8 単体・Slice-8�
 `1/2/3/4-bit` ＋ ライブ切替式 `高精度 2パス Self-SpecTree Decode`）**、およびネイティブ C++/CUDA マルチモーダル
 **Vision（`MoonViT` BF16）** に対応します。12 台の **3/4 bit 混成**（`EXL3-3 + MXFP4 21 %`）では `8× B300` FP32 教師ロジットに対する
 応答 Top-1 一致率 **`97.54 %`（KLD `0.00712`）**、Prefill **`約 929 tok/s`**、Decode **`35.1〜37.5 tok/s`**（`1.31M` KV）に到達します。
-パッケージ **R4 · 20261222-daa7f4b8**。
+パッケージ **R4 · 20261223-e6082a60**。
 
-一式に入っているのは、Fiore-lab が書いたものです（`k31-20261222-daa7f4b8.files.tar.zst`）。エンジン、Pendant のデーモン、
+一式に入っているのは、Fiore-lab が書いたものです（`k31-20261223-e6082a60.files.tar.zst`）。エンジン、Pendant のデーモン、
 OpenAI 互換の API（窓口）、パネル（Expert Atlas）、ランチャー、起動スクリプト、ウェイトの道具です。第三者のものは、
 パネルのフォントと、構造化出力（既定でオン）の文法エンジン llguidance（MIT、`bin/libllguidance.so`）だけです
-（「ライセンス」の節）。インストールのときに、head でイメージ `k31:20261222-daa7f4b8` を組み立てます。その下の runtime
+（「ライセンス」の節）。インストールのときに、head でイメージ `k31:20261223-e6082a60` を組み立てます。その下の runtime
 k31-runtime:r4 は、配布元から直接取って head で作ります（NVIDIA の CUDA のベースイメージと CUDA のリポジトリ、Ubuntu、PyPI）。
 ウェイトも一式に入っていません。Hugging Face から落とします。
 
@@ -67,7 +67,7 @@ Kimi K3.1-Pro を DGX Spark のクラスタで動かせること自体に意味�
     **② `使いたいウェイト`**（`EXL3 3bit + MXFP4`、`EXL3 3bit`、`MXFP4`、`EXL3 3bit + ARQ`、`EXL3 2bit + ARQ (Slice-8)`、
     `non-expert`、`head`、`DSpark`、`SpecTree`、`KV サイズ`、`同時推論`）→ **③ `チェック` / `起動`** の流れに統一しました。
   - 手動の「ウェイト切り分け画面」をなくし、`head` の `~/expertatlas/kimi31/source/` に未切り出しのベースウェイトを置いて `起動` を押すだけで、
-    未転送のエンジン本体コンテナ（`k31:20261222-daa7f4b8`）の配布と未配置ウェイトの切り出し・転送・照合を自動で行います。2 回目以降は
+    未転送のエンジン本体コンテナ（`k31:20261223-e6082a60`）の配布と未配置ウェイトの切り出し・転送・照合を自動で行います。2 回目以降は
     各ノードの分配済みファイルを読み取り専用で開くため、**再配布ゼロ・ディスク書き込みゼロ**で即起動します（分配完了後は `head` の
     `source/` を消しても起動できます）。
 - **起動時チェックを単独実行する `チェック` ボタン（`k31-launch dist-check`）**:
@@ -174,7 +174,7 @@ Kimi K3.1-Pro を DGX Spark のクラスタで動かせること自体に意味�
 
 ## 始め方
 
-    v=20261222-daa7f4b8; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
+    v=20261223-e6082a60; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
     mkdir k31-$v && cd k31-$v && curl -fLO $u/SHA256SUMS
     awk '{print $2}' SHA256SUMS | while read -r f; do curl -fLO "$u/$f"; done
     sha256sum -c SHA256SUMS                                    # 全部 OK
@@ -184,7 +184,7 @@ Kimi K3.1-Pro を DGX Spark のクラスタで動かせること自体に意味�
 
 このあと head で:
 
-1. **ベースウェイトを入手**して `head`（または指定した保存ノード）の `~/expertatlas/kimi31/source/` に置く（`~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp4|tp8|tp8-pen4|tp8-pen8 --source-nodes "<ノードID,...>"` で Hugging Face から自動取得・SHA256 照合可。マップはこの一式から。パネル上部の `使い方` タブに一覧とコマンド例あり）。
+1. **ベースウェイトを入手**して `head`（または指定した保存ノード）の `~/expertatlas/kimi31/source/` に置く（`~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp4|tp8|tp8-exl3-2|tp8-pen4|tp8-pen8 --source-nodes "<ノードID,...>"` で Hugging Face から自動取得・SHA256 照合可。マップはこの一式から。パネル上部の `使い方` タブに一覧とコマンド例あり）。
 2. **ノードとウェイトを選んで起動する**: パネル（`http://<head>:8141/panel`）の `[ LAUNCH ]` で **使うノード**（`4台` / `8台` / `12台` / `16台` 等）と **ウェイト形式** を選び、任意で **`チェック`** を押して確認したあと **`起動`** を押す（コマンドでは `k31-launch choose --pendants pen4 --format exl3-3+mxfp4 --non-expert exl3-5` → `k31-launch dist-check` → `k31-launch start --check`）。初回は `source/` から自動で切り出し・転送され（約 20 分）、2 回目以降は転送ゼロで約 3.5 分で起動します（head の空きが足りないときは `k31-weights make` で元を 1 つずつ順番に切り分けることも可能）。
 3. **API / [ CHAT ] を使う**: `http://<head>:8131/v1` の OpenAI 互換 API（モデル名 `kimi-k3.1-pro`）、またはパネル内の `[ CHAT ]`。
 

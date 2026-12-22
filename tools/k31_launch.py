@@ -403,7 +403,7 @@ def main():
     c = sub.add_parser("choose")
     c.add_argument("--tp", choices=["4", "8"], help="TP node count: 4 (4-node TP4 Slice-8) or 8 (8-node TP8)")
     c.add_argument("--pendants", help="Pendant node IDs (e.g. 12,13,14,15), or none | tp4 | tp8 | pen4 | all")
-    c.add_argument("--format", choices=["exl3-3+mxfp4", "exl3-3", "mxfp4", "exl3-3+arq", "exl3-2+arq", "exl3-1+2+arq"])
+    c.add_argument("--format", choices=["exl3-3+mxfp4", "exl3-3", "mxfp4", "exl3-3+arq", "exl3-2+arq", "exl3-2", "exl3-1+2+arq"])
     c.add_argument("--set"); c.add_argument("--experts"); c.add_argument("--non-expert", choices=["bf16", "exl3-5"])
     c.add_argument("--head", choices=["bf16", "exl3-6"]); c.add_argument("--dspark", choices=["0", "1"])
     c.add_argument("--spec-tree", choices=["auto", "config", "on", "off"])
@@ -415,7 +415,7 @@ def main():
     for n in ("start", "restart", "stop"):
         x = sub.add_parser(n)
         x.add_argument("--no-wait", action="store_true")
-        x.add_argument("--timeout", type=int, default=1200, help="seconds to wait (default 1200)")
+        x.add_argument("--timeout", type=int, default=14400, help="seconds to wait (default 14400)")
         if n != "stop":
             x.add_argument("--check", action="store_true")
     a = p.parse_args()

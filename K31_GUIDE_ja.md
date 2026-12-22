@@ -414,7 +414,7 @@ ERROR がこの 2 つだけなら成功です。ほかの ERROR は、そこに�
 
 `k31-install.sh pull-weights` を使うと、ホストへの `pipx` 導入なしで、指定したウェイト保存ノード（`--source-nodes`、複数ノードへのフォルダ単位分散可）の `<置き場>/source/` へ必要なウェイト一式を直接ダウンロードし SHA256 まで照合できます:
 
-    ~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp8 --source-nodes "0"   # 8 台 TP8（4 台 TP4 は --profile tp4、12 台は tp8-pen4）
+    ~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp8 --source-nodes "0"   # 8 台 TP8（ARQ なし 2bit 単体は tp8-exl3-2、4 台 TP4 は tp4、12 台は tp8-pen4）
 
 複数の台に分けて置くときは、どのフォルダをどの台に置くかを `--on <キー>=<台の id>` で決めます（端末から `--on` なしで走らせると、1 つずつ聞かれます）。
 4 台の TP4 で、0 番の台だけが 4 TB の機種のときの例:
@@ -660,6 +660,8 @@ R3 からは、手動の「ウェイト」切り分けタブを開く必要は�
     ~/expertatlas/kimi31/bin/k31-launch choose --tp 8 --pendants all --format mxfp4 --non-expert exl3-5
     # 8 台 TP8 単体・推奨（2/3/4-bit、Slice-8 + ARQ）
     ~/expertatlas/kimi31/bin/k31-launch choose --tp 8 --pendants none --format exl3-2+arq --non-expert exl3-5 --head exl3-6
+    # 8 台 TP8 単体・EXL3 2bit のみ（ARQ 残差なし・自作 EXL3 2bit ウェイト等の単体起動）
+    ~/expertatlas/kimi31/bin/k31-launch choose --tp 8 --pendants none --format exl3-2 --non-expert exl3-5 --head exl3-6
     # 4 台 TP4 単体・推奨（1/2/3/4-bit 全常駐、Slice-8 + ARQ）
     ~/expertatlas/kimi31/bin/k31-launch choose --tp 4 --pendants none --format exl3-1+2+arq --non-expert exl3-5 --head exl3-6
     # 4 台 TP4 の稼働中 1パス / 高精度 2パス Decode 即時切替（0 ms・再起動不要）:
@@ -1025,7 +1027,7 @@ JSON の指定は 400（`… structured output is not available on this server n
 | コマンド | すること |
 |---|---|
 | `~/expertatlas/kimi31/bin/k31-install.sh status` | Version、ランチャー、registry の状態 |
-| `~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile <tp4\|tp8\|tp8-pen4\|tp8-pen8> [--source-nodes "…"] [--on KEY=ID …] [--dry-run]`, `pull-weights --list` | 元のウェイトを Hugging Face から保存ノードの `source/` へ落とし、SHA256 で確かめる。`--list` は一覧、`--dry-run` は確かめだけ（§6） |
+| `~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile <tp4\|tp8\|tp8-exl3-2\|tp8-pen4\|tp8-pen8> [--source-nodes "…"] [--on KEY=ID …] [--dry-run]`, `pull-weights --list` | 元のウェイトを Hugging Face から保存ノードの `source/` へ落とし、SHA256 で確かめる。`--list` は一覧、`--dry-run` は確かめだけ（§6） |
 | `~/expertatlas/kimi31/bin/k31-install.sh topology-check` | トポロジーを実際の台と照らす |
 | `~/expertatlas/kimi31/bin/k31-install.sh push <Version> [--nodes "番号 …"]` | Version を全台（または指定した台）に配って照合 |
 | `~/expertatlas/kimi31/bin/k31-install.sh upgrade <Version> [--restart] [--nodes "番号 …"]` | Version を入れ替える |
@@ -1043,7 +1045,7 @@ JSON の指定は 400（`… structured output is not available on this server n
 | `~/expertatlas/kimi31/bin/k31-launch status` | エンジンの状態、Version、選択中のノード・ウェイト設定（パネルの `[ LAUNCH ]` と `[ NODE ]` と同じ） |
 | `~/expertatlas/kimi31/bin/k31-launch dist-check`（別名 `precheck`） | `起動` 押下時のチェック（構成・128 GB メモリ見積もり・各選択ノードの接続/GPU/空きメモリ・コンテナ/ウェイト配置）を単独で実行 |
 | `~/expertatlas/kimi31/bin/k31-launch parts` | 部品（確認済みか）と、保存したウェイトセット |
-| `~/expertatlas/kimi31/bin/k31-launch choose [--tp 4\|8] --pendants <pen4\|all\|none\|番号,…> --format <exl3-3+mxfp4\|exl3-3\|mxfp4\|exl3-3+arq\|exl3-2+arq\|exl3-1+2+arq> [--non-expert bf16\|exl3-5] [--head bf16\|exl3-6] [--dspark 1\|0] [--spec-tree auto\|config\|on\|off] [--kv-size N] [--lanes 1..8] [--live-mix 1\|0]` | 使うノードと使いたいウェイト形式を選ぶ（`[ LAUNCH ]` と同じ） |
+| `~/expertatlas/kimi31/bin/k31-launch choose [--tp 4\|8] --pendants <pen4\|all\|none\|番号,…> --format <exl3-3+mxfp4\|exl3-3\|mxfp4\|exl3-3+arq\|exl3-2+arq\|exl3-2\|exl3-1+2+arq> [--non-expert bf16\|exl3-5] [--head bf16\|exl3-6] [--dspark 1\|0] [--spec-tree auto\|config\|on\|off] [--kv-size N] [--lanes 1..8] [--live-mix 1\|0]` | 使うノードと使いたいウェイト形式を選ぶ（`[ LAUNCH ]` と同じ） |
 | `~/expertatlas/kimi31/bin/k31-launch choose --experts <部品\|only>` / `--combo <組み合わせ> [--placement <配置>\|none] [--mix <割り当て>]` | 個別の部品名や組み合わせ・配置・割り当てを直接選ぶ（`--set <名前>` で保存したセット） |
 | `~/expertatlas/kimi31/bin/k31-launch choose --usage <使用頻度データ\|none>` | 起動時に読む使用頻度データを選ぶ（既定 `none`。`--learn` も互換） |
 | `~/expertatlas/kimi31/bin/k31-launch save <名前>` | 今の選び方をウェイトセットとして保存（「名前を付けて保存」と同じ） |

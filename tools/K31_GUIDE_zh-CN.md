@@ -388,7 +388,7 @@ bootstrap 做的事情：
 
 使用 `k31-install.sh pull-weights` 可无需在宿主机安装 `pipx`，直接将配置所需的全部权重下载到指定权重存储节点（`--source-nodes`，支持按文件夹分布到多台节点）的 `<root>/source/` 下并完成 SHA256 校验：
 
-    ~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp8 --source-nodes "0"   # 8 台 TP8（4 台 TP4 用 --profile tp4，12 台用 tp8-pen4）
+    ~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp8 --source-nodes "0"   # 8 台 TP8（无 ARQ 纯 2-bit 用 tp8-exl3-2，4 台 TP4 用 tp4，12 台用 tp8-pen4）
 
 分散到多台节点时，用 `--on <键>=<节点 id>` 指定哪个文件夹放到哪台节点（在终端中不加 `--on` 运行时，会逐项询问）。
 4 台 TP4 中只有 0 号节点是 4 TB 机型时的示例：
@@ -631,6 +631,8 @@ bootstrap 做的事情：
     ~/expertatlas/kimi31/bin/k31-launch choose --tp 8 --pendants all --format mxfp4 --non-expert exl3-5
     # 8 台 TP8 单体，推荐（2/3/4-bit，Slice-8 + ARQ）
     ~/expertatlas/kimi31/bin/k31-launch choose --tp 8 --pendants none --format exl3-2+arq --non-expert exl3-5 --head exl3-6
+    # 8 台 TP8 单体，纯 EXL3 2-bit（无需 ARQ 残差，适用于自制 EXL3 2-bit 权重等）
+    ~/expertatlas/kimi31/bin/k31-launch choose --tp 8 --pendants none --format exl3-2 --non-expert exl3-5 --head exl3-6
     # 4 台 TP4 单体，推荐（1/2/3/4-bit 全部常驻，Slice-8 + ARQ）
     ~/expertatlas/kimi31/bin/k31-launch choose --tp 4 --pendants none --format exl3-1+2+arq --non-expert exl3-5 --head exl3-6
     # 4 台 TP4 运行期间 0 ms 在线切换单遍 / 高精度双遍解码（无需重启）：
@@ -992,7 +994,7 @@ stream 时：
 | 命令 | 作用 |
 |---|---|
 | `~/expertatlas/kimi31/bin/k31-install.sh status` | Version、启动器、registry 的状态 |
-| `~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile <tp4\|tp8\|tp8-pen4\|tp8-pen8> [--source-nodes "…"] [--on KEY=ID …] [--dry-run]`, `pull-weights --list` | 从 Hugging Face 把源权重下载到存储节点的 `source/` 并校验 SHA256。`--list` 显示列表，`--dry-run` 只做检查（§6） |
+| `~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile <tp4\|tp8\|tp8-exl3-2\|tp8-pen4\|tp8-pen8> [--source-nodes "…"] [--on KEY=ID …] [--dry-run]`, `pull-weights --list` | 从 Hugging Face 把源权重下载到存储节点的 `source/` 并校验 SHA256。`--list` 显示列表，`--dry-run` 只做检查（§6） |
 | `~/expertatlas/kimi31/bin/k31-install.sh topology-check` | 把拓扑与实际节点进行核对 |
 | `~/expertatlas/kimi31/bin/k31-install.sh push <Version> [--nodes "编号 …"]` | 把 Version 分发到所有（或指定）节点并校验 |
 | `~/expertatlas/kimi31/bin/k31-install.sh upgrade <Version> [--restart] [--nodes "编号 …"]` | 更换 Version |
@@ -1010,7 +1012,7 @@ stream 时：
 | `~/expertatlas/kimi31/bin/k31-launch status` | 引擎的状态、Version、当前所选节点与权重设置（与面板的 `[ LAUNCH ]` 和 `[ NODE ]` 相同） |
 | `~/expertatlas/kimi31/bin/k31-launch dist-check`（别名 `precheck`） | 单独运行与点击 `Start` 时完全相同的启动前检查（配置、128 GB 内存估算、所选节点链路/GPU/空闲内存及容器/权重放置状态） |
 | `~/expertatlas/kimi31/bin/k31-launch parts` | 部件（是否已校验）以及已保存的权重组合 |
-| `~/expertatlas/kimi31/bin/k31-launch choose [--tp 4\|8] --pendants <pen4\|all\|none\|编号,…> --format <exl3-3+mxfp4\|exl3-3\|mxfp4\|exl3-3+arq\|exl3-2+arq\|exl3-1+2+arq> [--non-expert bf16\|exl3-5] [--head bf16\|exl3-6] [--dspark 1\|0] [--spec-tree auto\|config\|on\|off] [--kv-size N] [--lanes 1..8] [--live-mix 1\|0]` | 选择使用的节点与权重格式（与 `[ LAUNCH ]` 相同） |
+| `~/expertatlas/kimi31/bin/k31-launch choose [--tp 4\|8] --pendants <pen4\|all\|none\|编号,…> --format <exl3-3+mxfp4\|exl3-3\|mxfp4\|exl3-3+arq\|exl3-2+arq\|exl3-2\|exl3-1+2+arq> [--non-expert bf16\|exl3-5] [--head bf16\|exl3-6] [--dspark 1\|0] [--spec-tree auto\|config\|on\|off] [--kv-size N] [--lanes 1..8] [--live-mix 1\|0]` | 选择使用的节点与权重格式（与 `[ LAUNCH ]` 相同） |
 | `~/expertatlas/kimi31/bin/k31-launch choose --experts <part\|only>` / `--combo <combination> [--placement <placement>\|none] [--mix <allocation>]` | 直接按具体部件名或搭配、放置、分配表选择（`--set <name>` 使用已保存的预设） |
 | `~/expertatlas/kimi31/bin/k31-launch choose --usage <usage data\|none>` | 选择启动时读取的使用频率数据（默认 `none`；兼容 `--learn`） |
 | `~/expertatlas/kimi31/bin/k31-launch save <name>` | 把当前的选择保存为权重组合（与“Save as”相同） |

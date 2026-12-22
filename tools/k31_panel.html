@@ -1262,7 +1262,7 @@ select.pick option,.hubgrid option{background:#141A22;color:#e2e9f3}
 "既定は空（未選択・そのままでは起動不可）で、起動画面 [ LAUNCH ] で構成を選ぶと自動設定されます。Pendant の台数と接続先ノードは部品のマップで決まります。": "Default is empty (not chosen; cannot start until set) and is populated automatically when you select a profile on [ LAUNCH ]. The part's map determines the Pendant count and target nodes.",
 "切り分け前のベースウェイト（source/）を置くノード ID（カンマか空白で並べる。head ノードを含めて指定可能）。": "Node IDs holding unsliced base weights under source/ (comma- or space-separated; may include the head node).",
 "既定は auto: topology.yaml の source_nodes（未指定時は head ノードのみ）を使います。": "Default is auto: uses topology.yaml source_nodes (or head node only if omitted).",
-"使うノード構成に対してロードする expert の量子化構成（exl3-1+2+arq / exl3-2+arq / exl3-3+mxfp4 / exl3-3 / mxfp4 / exl3-3+arq）。": "Expert quantization profile loaded for the selected node topology (exl3-1+2+arq / exl3-2+arq / exl3-3+mxfp4 / exl3-3 / mxfp4 / exl3-3+arq).",
+"使うノード構成に対してロードする expert の量子化構成（exl3-1+2+arq / exl3-2+arq / exl3-2 / exl3-3+mxfp4 / exl3-3 / mxfp4 / exl3-3+arq）。": "Expert quantization profile loaded for the selected node topology (exl3-1+2+arq / exl3-2+arq / exl3-2 / exl3-3+mxfp4 / exl3-3 / mxfp4 / exl3-3+arq).",
 "既定は auto: いまの EXPERTS / EXPERTS_MIX / EXPERTS_ARQ の設定から自動判定します。": "Default is auto: inferred automatically from the current EXPERTS / EXPERTS_MIX / EXPERTS_ARQ settings.",
 "TP8+Pendant の EXL3-3 + MXFP4 混成時に使う 4bit 初期割り当てセット名（選んだ expert を MXFP4 4bit、残りを EXL3 3bit でロード。例: 同梱プリセット mix-17192-3805ab5f）。": "Initial 4-bit allocation set name for TP8+Pendant EXL3-3 + MXFP4 mixing (loads selected experts in MXFP4 4-bit and the rest in EXL3 3-bit; e.g. bundled preset mix-17192-3805ab5f).",
 "既定は空（混成なし）。TP4 / TP8 単体では空のまま使い、12 台混成を選ぶと [ LAUNCH ] が自動でセットを設定します。": "Default is empty (no mixing). Left empty on standalone TP4 / TP8; populated automatically by [ LAUNCH ] when 12-node mixing is selected.",
@@ -2449,8 +2449,9 @@ function syncTp2Items(b64Str) {
   dirty = true; need = true;
 }
 const liveMode = () => M.arq && M.arq.on ? (M.arq.mode === 'livemix' ? 'livemix' : 'arq') : '';
-const is1234Mode = () => !!((M.arq && (M.arq.is_1234 || (M.arq.tier_live && M.arq.tier_live.base_bits === 1))) || M.has1b);
-const is234Mode = () => !!(is1234Mode() || (M.arq && (M.arq.is_234 || (M.arq.tier_live && M.arq.tier_live.base_bits === 2))) || M.has2b);
+const hasArqMix = () => !!(M.bitsFrom === 'mix' || M.mix || liveMode());
+const is1234Mode = () => !!((M.arq && (M.arq.is_1234 || (M.arq.tier_live && M.arq.tier_live.base_bits === 1))) || (M.has1b && hasArqMix()));
+const is234Mode = () => !!(is1234Mode() || (M.arq && (M.arq.is_234 || (M.arq.tier_live && M.arq.tier_live.base_bits === 2))) || (M.has2b && hasArqMix()));
 const fmt4Name = () => (liveMode() === 'arq' || is234Mode()) ? 'ARQ' : 'MXFP4';
 const fmt3Name = () => is234Mode() ? 'ARQ' : 'EXL3';
 const bitW = (b) => b === 4 ? M.bpw4 : b === 3 ? M.bpw3 : b === 2 ? M.bpw2 : b === 1 ? M.bpw1 : b;

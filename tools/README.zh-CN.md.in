@@ -168,7 +168,7 @@ MXFP4 与 EXL3 3bit 而无需暂停推理（也可关闭实时替换，按使用
 
 之后在 head 上：
 
-1. **获取基础权重**，放到 `head`（或指定的存储节点）的 `~/expertatlas/kimi31/source/`（`~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp4|tp8|tp8-pen4|tp8-pen8 --source-nodes "<节点 ID,...>"` 可从 Hugging Face 自动下载并校验 SHA256；映射文件来自本软件包；目录与命令示例见面板顶部的 `Guide` 页面）。
+1. **获取基础权重**，放到 `head`（或指定的存储节点）的 `~/expertatlas/kimi31/source/`（`~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp4|tp8|tp8-exl3-2|tp8-pen4|tp8-pen8 --source-nodes "<节点 ID,...>"` 可从 Hugging Face 自动下载并校验 SHA256；映射文件来自本软件包；目录与命令示例见面板顶部的 `Guide` 页面）。
 2. **选择节点与权重并启动**：在面板（`http://<head>:8141/panel?lang=en`）的 `[ LAUNCH ]` 中选择 **Nodes**（`4 nodes` / `8n` / `12n` / `16n` 等）和 **权重格式**，可先点击 **`Check`** 单独运行启动前检查，再点击 **`Start`** 启动（或用命令行：`k31-launch choose --pendants pen4 --format exl3-3+mxfp4 --non-expert exl3-5` → `k31-launch dist-check` → `k31-launch start --check`）。首次启动会自动从 `source/` 切分并分发（约 20 分钟），第 2 次起零重传直接启动（约 3.5 分钟；若 `head` 磁盘空间较紧，仍可用 `k31-weights make` 每次放 1 种源权重按顺序切分）。
 3. **使用 API / `[ CHAT ]`**：`http://<head>:8131/v1`，OpenAI 兼容（模型名 `kimi-k3.1-pro`），或直接使用面板内的 `[ CHAT ]`。
 

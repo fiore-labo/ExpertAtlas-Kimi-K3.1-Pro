@@ -202,8 +202,8 @@ SETTINGS = {
     "SOURCE_NODES": ("auto", TEXT(r"^(auto|[0-9, ]{0,80})$"), "start", G_W, "ウェイト保存ノード",
                      ["切り分け前のベースウェイト（source/）を置くノード ID（カンマか空白で並べる。head ノードを含めて指定可能）。",
                       "既定は auto: topology.yaml の source_nodes（未指定時は head ノードのみ）を使います。"]),
-    "EXPERT_FMT": ("auto", ENUM("auto", "exl3-3+mxfp4", "exl3-3", "mxfp4", "exl3-3+arq", "exl3-2+arq", "exl3-1+2+arq"), "start", G_W, "expert ウェイト形式",
-                   ["使うノード構成に対してロードする expert の量子化構成（exl3-1+2+arq / exl3-2+arq / exl3-3+mxfp4 / exl3-3 / mxfp4 / exl3-3+arq）。",
+    "EXPERT_FMT": ("auto", ENUM("auto", "exl3-3+mxfp4", "exl3-3", "mxfp4", "exl3-3+arq", "exl3-2+arq", "exl3-2", "exl3-1+2+arq"), "start", G_W, "expert ウェイト形式",
+                   ["使うノード構成に対してロードする expert の量子化構成（exl3-1+2+arq / exl3-2+arq / exl3-2 / exl3-3+mxfp4 / exl3-3 / mxfp4 / exl3-3+arq）。",
                     "既定は auto: いまの EXPERTS / EXPERTS_MIX / EXPERTS_ARQ の設定から自動判定します。"]),
     "EXPERTS_MIX": ("", TEXT(r"^([A-Za-z0-9._-]{1,64})?$"), "start", G_W, "expert の混成",
                     ["TP8+Pendant の EXL3-3 + MXFP4 混成時に使う 4bit 初期割り当てセット名（選んだ expert を MXFP4 4bit、残りを EXL3 3bit でロード。例: 同梱プリセット mix-17192-3805ab5f）。",
@@ -1378,9 +1378,9 @@ def _infer_efmt_from_conf(vals):
         if x == "experts-s8-tp4" and (inv["s8_x1"] or inv["x1"]) and (inv["s8_x2"] or inv["x2"]):
             return "exl3-1+2+arq"
         if x == "experts-s8-tp4" and (inv["s8_x2"] or inv["x2"] or not (inv["s8_x3"] or inv["x3"])):
-            return "exl3-2+arq"
-        if inv["s8_x2"] and not inv["s8_x3"] and not inv["x3"]:
-            return "exl3-2+arq"
+            return "exl3-2" if ((inv["s8_x2"] or inv["x2"]) and not (inv["s8_k2r2"] or inv["arq_k2r2"])) else "exl3-2+arq"
+        if (inv["s8_x2"] or inv["x2"]) and not inv["s8_x3"] and not inv["x3"]:
+            return "exl3-2" if not (inv["s8_k2r2"] or inv["arq_k2r2"]) else "exl3-2+arq"
         return "exl3-3+mxfp4"
     if "-mxfp4-" in x:
         return "mxfp4"
@@ -1695,6 +1695,14 @@ def expert_format_options(vals=None, sel_pens=None, ng=None):
     if want_ds:
         it_tp8.append(_base_weight_item("source/dspark/Kimi-K3.1-Pro-DSpark/", "DSpark", inv["dspark"], tp8_ds_ok, wh.get("dspark")))
 
+    # 2b) TP8 / EXL3 2bit (standalone without ARQ residuals)
+    it_tp8_x2 = [_base_weight_item("source/original/Kimi-K3.1-Pro/", "本体 non-expert", inv["orig"], tp8_ne_ok, wh.get("orig"))]
+    if want_ne_exl3:
+        it_tp8_x2.append(_base_weight_item("source/ne-exl3-v3/", "non-expert 5bit · head 6bit", inv["ne5"] and inv["head6"], tp8_ne_ok, ne_holders))
+    it_tp8_x2.append(_base_weight_item("source/exl3-2-v3/", "expert EXL3 2bit", inv["x2"], tp8_x2_ok, wh.get("x2")))
+    if want_ds:
+        it_tp8_x2.append(_base_weight_item("source/dspark/Kimi-K3.1-Pro-DSpark/", "DSpark", inv["dspark"], tp8_ds_ok, wh.get("dspark")))
+
     # 3) TP8/PEN4 / EXL3 3bit + MXFP4
     aid4 = _aid_for_pendants(T, tp_all, pen4 or [], "957a2cfd")
     x3_p4_ok = bool(aid4 and _part_fleet_ok(fp, T, tp8_ids, pen4 or [], f"experts-exl3-3-{aid4}"))
@@ -1714,6 +1722,8 @@ def expert_format_options(vals=None, sel_pens=None, ng=None):
                           max_tp >= 4, "TP 4 台が必要", it_tp4),
         _pack_profile_opt("tp8", "TP8 / EXL3 2/3/4bit (ARQ)", 8, "none", "exl3-2+arq",
                           max_tp >= 8, "TP 8 台が必要", it_tp8),
+        _pack_profile_opt("tp8-exl3-2", "TP8 / EXL3 2bit", 8, "none", "exl3-2",
+                          max_tp >= 8, "TP 8 台が必要", it_tp8_x2),
         _pack_profile_opt("tp8-pen4", "TP8/PEN4 / EXL3 3bit + MXFP4", 8,
                           ",".join(map(str, pen4)) if pen4 else "none", "exl3-3+mxfp4",
                           bool(max_tp >= 8 and pen4), "TP 8 台 + Pendant 4 台が必要", it_p4),
@@ -1752,6 +1762,7 @@ def active_expert_profile(vals, ng, opts):
         "mxfp4": "MXFP4 4bit",
         "exl3-3+arq": "EXL3 3bit + ARQ",
         "exl3-2+arq": "EXL3 2/3/4bit (ARQ)",
+        "exl3-2": "EXL3 2bit",
         "exl3-1+2+arq": "EXL3 1/2/3/4bit (ARQ)",
     }
     topo_lbl = f"TP{tp_w}" + (f"/PEN{len(sel_p)}" if sel_p else "")
@@ -1786,6 +1797,8 @@ def active_expert_profile(vals, ng, opts):
                 _base_weight_item("source/exl3-2-v3/", "expert EXL3 2bit", inv["x2"], inv["s8_x2"], wh.get("x2")),
                 _base_weight_item("source/arq-r2/", "expert ARQ 3/4bit 残差", inv["arq_k2r2"], inv["s8_k2r2"], wh.get("arq_k2r2")),
             ])
+        elif efmt == "exl3-2":
+            items.append(_base_weight_item("source/exl3-2-v3/", "expert EXL3 2bit", inv["x2"], inv["s8_x2"], wh.get("x2")))
         elif efmt in ("exl3-3+mxfp4", "exl3-3"):
             items.append(_base_weight_item("source/exl3-3-v3/", "expert EXL3 3bit", inv["x3"], inv["s8_x3"], wh.get("x3")))
     else:
@@ -2182,6 +2195,12 @@ def _tp4_s8_plan(vals):
         ex_gb = tier_fix_gb + arq_gb + n_warm * 0.1943
         note = (f"TP4 Slice-8 2/3/4bit（ホット {n_warm}/896 + リング {n_ring} EXL3-2 VRAM 常駐 + {896 - n_warm - n_ring} NVMe O_DIRECT"
                 f" + 3/4bit ARQ バディプール 約 {arq_gb:.1f} GB · DCP{dcp4}）")
+    elif efmt == "exl3-2":
+        tier_fix_gb = 7.24      # 24*92*2*1.057 MB dynamic ring (4.67 GB) + 2.57 GB O_DIRECT double-buffered NVMe staging
+        arq_gb = 0.0
+        n_warm = max(96, min(864, (int(max(0.0, rem_gb - tier_fix_gb) / 0.1943) // 8) * 8))
+        ex_gb = tier_fix_gb + n_warm * 0.1943
+        note = f"TP4 Slice-8 EXL3 2bit 単体（ホット {n_warm}/896 + リング {n_ring} EXL3-2 VRAM 常駐 + {896 - n_warm - n_ring} NVMe O_DIRECT · ARQ なし · DCP{dcp4}）"
     elif efmt in ("exl3-3", "exl3-3+mxfp4"):
         tier_fix_gb = 10.20
         mx_n = 64 if efmt == "exl3-3+mxfp4" else 0
@@ -2268,6 +2287,14 @@ def estimate_memory(vals):
             ex_tp = 87.05 + arq_gb
             fkv_note = f" + 未使用 KV 最大 +{fkv_slots:,} 枠 [+{fkv_gb:.1f} GB]" if fkv_gb >= 0.5 else ""
             note = f"TP8 Slice-8 2/3/4bit（全 expert EXL3-2 常駐 + 3/4bit ARQ 常駐 {eff_s8_slots:,} 枠 [約 {arq_gb:.1f} GB]{fkv_note} · DCP8）"
+        elif efmt == "exl3-2":
+            dcp_s8 = 8
+            pool_s8 = (int(resolved(vals, "POOL_SESSIONS") or 0) if int(vals.get("POOL") or 0) else 0)
+            ds_s8 = (0.98 if int(vals.get("DSP_P12", 1)) else 1.1) if int(vals.get("DSPARK") or 0) else 0.0
+            non_arq_s8 = 110.0 + ds_s8 + kv_tok * (kv_kb_s8 / dcp_s8) / 1000.0 + pool_s8 * 0.123
+            base_tp = non_arq_s8 - 87.05
+            ex_tp = 87.05
+            note = "TP8 Slice-8 EXL3 2bit 単体（全 82,432 expert EXL3-2 VRAM 完全常駐 87.1 GB · ARQ なし · DCP8）"
         elif efmt == "exl3-3":
             ex_tp = 66.0      # Slice-8 tiered (456/896 VRAM + NVMe O_DIRECT)
             note = "Slice-8 階層常駐（456/896 expert 常駐 + NVMe ストリーミング）"
@@ -2293,8 +2320,8 @@ def estimate_memory(vals):
             pr_pa = promo_info_of(vals)
             ex_tp = tp_exp * 0.1448 + round(pr_pa["tp8_arq"] * 655_360 / 1e9, 2)
             pen_gb = pen_exp * 1.158 + 5.0 + 14.0
-        elif efmt in ("exl3-2+arq", "exl3-1+2+arq"):
-            ex_tp = tp_exp * 0.098 + 7.5
+        elif efmt in ("exl3-2+arq", "exl3-2", "exl3-1+2+arq"):
+            ex_tp = tp_exp * 0.098 + (0.0 if efmt == "exl3-2" else 7.5)
             pen_gb = pen_exp * 0.78 + 14.0
         else:      # exl3-3+mxfp4
             pr_mx = promo_info_of(vals)
@@ -2308,7 +2335,7 @@ def estimate_memory(vals):
     tp_tot = round(ex_tp + base_tp, 1)
     pen_tot = round(pen_gb, 1) if pen_gb is not None else None
     limit = 128.0
-    tp_cap = 127.6 if (n_pex == 0 and efmt in ("exl3-2+arq", "exl3-1+2+arq")) else 126.0
+    tp_cap = 127.6 if (n_pex == 0 and efmt in ("exl3-2+arq", "exl3-2", "exl3-1+2+arq")) else 126.0
     fit = tp_tot <= tp_cap and (pen_tot is None or pen_tot <= 126.0)
     est_str = f"TP 約 {tp_tot:.1f} GB" + (f" · Pendant 約 {pen_tot:.1f} GB" if pen_tot is not None else "") + f" / {int(limit)} GB"
     return {"ok": fit, "tp_gb": tp_tot, "pendant_gb": pen_tot, "limit_gb": limit, "text": est_str, "note": note}
@@ -2356,8 +2383,12 @@ def combo_why(vals):
         return f"EXL3 1/2/3/4bit（ARQ Slice-8・全常駐）は 4 台 TP4 単体または 8 台 TP8 単体（Pendant 0 台）専用です（現在 {tot} 台）"
     if efmt == "exl3-2+arq" and n_pex != 0:
         return f"EXL3 2/3/4bit（ARQ Slice-8）は 4 台 TP4 単体または 8 台 TP8 単体（Pendant 0 台）専用です（現在 {tot} 台）"
+    if efmt == "exl3-2" and n_pex != 0:
+        return f"EXL3 2bit（Slice-8 単体）は 4 台 TP4 単体または 8 台 TP8 単体（Pendant 0 台）専用です（現在 {tot} 台）"
     if efmt == "exl3-2+arq" and n_pex == 0 and resolved(vals, "KV_SIZE") > 1310720:
         return "8 台構成（EXL3 2/3/4bit・DCP8）では 128 GB メモリに収めるため KV サイズ・max model len を 1,310,720 token 以下にしてください"
+    if efmt == "exl3-2" and n_pex == 0 and resolved(vals, "KV_SIZE") > 2097152:
+        return "8 台構成（EXL3 2bit 単体・DCP8）では 128 GB メモリに収めるため KV サイズ・max model len を 2,097,152 token 以下にしてください"
     mem = estimate_memory(vals)
     if not mem["ok"]:
         return f"メモリ上限（128 GB）を超過する見込みです（{mem['text']} — KV サイズを下げるかノード・形式を変更してください）"
@@ -2418,8 +2449,8 @@ def sync_node_weight_choice(merged, new):
             pr = place_rec(cur_pl) if cur_pl else None
             pl_keep = cur_pl if (pr and not pr["_bad"] and pr.get("base") == base) else ""
             new.update(EXPERTS=base, EXPERTS_ARQ=f"experts-arq-{aid}", EXPERTS_MIX="", PLACEMENT=pl_keep)
-        elif efmt in ("exl3-2+arq", "exl3-1+2+arq"):
-            new.update(EXPERTS=f"experts-exl3-2-{aid}", EXPERTS_ARQ=f"experts-arq-{aid}", EXPERTS_MIX="", PLACEMENT="")
+        elif efmt in ("exl3-2+arq", "exl3-2", "exl3-1+2+arq"):
+            new.update(EXPERTS=f"experts-exl3-2-{aid}", EXPERTS_ARQ=("" if efmt == "exl3-2" else f"experts-arq-{aid}"), EXPERTS_MIX="", PLACEMENT="")
         else:      # exl3-3+mxfp4
             base, mx = f"experts-exl3-3-{aid}", f"experts-mxfp4-{aid}"
             pls = [p for p in placements_list() if p.get("ok") and p.get("base") == base and p.get("mx") == mx]
@@ -2501,7 +2532,7 @@ def virtual_parts(vals=None):
                 if inv["arq"]:
                     nm = f"experts-arq-{aid}"
                     out[nm] = {"name": nm, "kind": "experts", "format": "arq", "state": "source", "map": m, "layers": "1-92", "placement": pl}
-        if inv["s8_ready"] or (inv["orig"] and inv["x3"]) or (inv["x2"] and inv["arq"]) or (inv["x1"] and inv["x2"] and inv["arq"]):
+        if inv["s8_ready"] or (inv["orig"] and (inv["x3"] or inv["x2"])) or (inv["x2"] and inv["arq"]) or (inv["x1"] and inv["x2"] and inv["arq"]):
             out["experts-s8-tp4"] = {"name": "experts-s8-tp4", "kind": "experts", "format": "s8",
                                      "state": "verified" if inv["s8_ready"] else "source",
                                      "label": "TP4 Slice-8", "map": None, "layers": "1-92", "placement": tp4_pl}
@@ -2587,7 +2618,7 @@ def parts_why(vals):
                 e["EXPERTS"] = "EXL3 1bit のウェイト（s8_cache/s0/x1 または source/exl3-1-v3/）がない"
             elif not (inv["s8_x2"] or inv["x2"]):
                 e["EXPERTS"] = "EXL3 2bit のウェイト（s8_cache/s0/x2 または source/exl3-2-v3/）がない"
-        if efmt == "exl3-2+arq" and not (inv["s8_x2"] or inv["x2"]):
+        if efmt in ("exl3-2+arq", "exl3-2") and not (inv["s8_x2"] or inv["x2"]):
             e["EXPERTS"] = "EXL3 2bit のウェイト（s8_cache/s0/x2 または source/exl3-2-v3/）がない"
         if not (inv["s8_ready"] or (inv["orig"] and inv["ne5"] and inv["head6"])):
             e["NON_EXPERT"] = "Slice-8 non-expert/head のウェイト（s8_cache/ne または source/ne-exl3-v3 + source/original）がない"
@@ -2786,6 +2817,15 @@ def layout_of(vals):
                     "K31_ARQ_SOFTPIN_FILE=/log/softpin.bin",
                     "K31_ARQ_LIVE_FILE=/log/arq_bits.bin",
                 ]
+            elif efmt == "exl3-2":
+                env += [
+                    dcp_env,
+                    "K31_S8_BASE_BITS=2",
+                    "K31_S8_MX4_PER_L=0",
+                    f"K31_S8_WARM_PER_L={pl4['n_warm']}",
+                    f"K31_S8_RING_PER_L={pl4['n_ring']}",
+                    "K31_ARQ_LIVE_FILE=0",
+                ]
             elif efmt == "exl3-3":
                 env += [
                     dcp_env,
@@ -2837,6 +2877,13 @@ def layout_of(vals):
                 "K31_ARQ_R2_SHARE_PCT=60",
                 "K31_ARQ_SOFTPIN_FILE=/log/softpin.bin",
                 "K31_ARQ_LIVE_FILE=/log/arq_bits.bin",
+            ]
+        elif efmt == "exl3-2":
+            env += [
+                "K31_DCP=8",
+                "K31_S8_BASE_BITS=2",
+                "K31_S8_MX4_PER_L=0",
+                "K31_ARQ_LIVE_FILE=0",
             ]
         elif efmt == "exl3-3":
             env += ["K31_S8_BASE_BITS=3", "K31_S8_MX4_PER_L=0"]
@@ -3535,7 +3582,7 @@ def placement_view():
     if (x and (xr or {}).get("map") is None and xr is not None) or len(sel_pens) == 0:      # Pendant 0 (including TP4/TP8 Slice-8): every expert on TP
         import k31_panel
         ef0 = _infer_efmt_from_conf(vals)
-        b_fmt = "exl3-1" if ef0 == "exl3-1+2+arq" else ("exl3-2" if ef0 == "exl3-2+arq" else ("mxfp4" if ef0 == "mxfp4" else "exl3-3"))
+        b_fmt = "exl3-1" if ef0 == "exl3-1+2+arq" else ("exl3-2" if ef0 in ("exl3-2+arq", "exl3-2") else ("mxfp4" if ef0 == "mxfp4" else "exl3-3"))
         b_mix = "ARQ-1-2-3-4bit-Soft-Pin" if ef0 == "exl3-1+2+arq" else ("ARQ-2-3-4bit-Soft-Pin" if ef0 == "exl3-2+arq" else "")
         b = k31_panel.Panel(pex_map="", expert_format=b_fmt, mix_name=b_mix).placement()
         return (500, {"error": {"message": b["error"]}}) if b.get("error") else (200, dict(b, path="", pendant_nodes=[]))
@@ -4445,6 +4492,8 @@ def sysmap_view(force=False):
             out = [("ne", "ne", "orig"), ("x1", "1bit", "x1"), ("x2", "2bit", "x2"), ("arq234", "ARQ", "k2r2")]
         elif efmt == "exl3-2+arq":
             out = [("ne", "ne", "orig"), ("x2", "2bit", "x2"), ("arq234", "ARQ", "k2r2")]
+        elif efmt == "exl3-2":
+            out = [("ne", "ne", "orig"), ("x2", "2bit", "x2")]
         elif efmt == "exl3-3+mxfp4":
             out = [("ne", "ne", "orig"), ("x3", "3bit", "x3"), ("mx4", "MXFP4", "orig")]
         elif efmt == "exl3-3+arq":
@@ -5064,7 +5113,7 @@ def dist_check(vals=None, force=False, for_start=False):
         if is_s8:
             payload.update(
                 slices=[2 * idx, 2 * idx + 1] if len(tp) == 4 else [idx],
-                xb="x1" if efmt == "exl3-1+2+arq" else ("x2" if efmt == "exl3-2+arq" else "x3"),
+                xb="x1" if efmt == "exl3-1+2+arq" else ("x2" if efmt in ("exl3-2+arq", "exl3-2") else "x3"),
                 x2_also=bool(efmt == "exl3-1+2+arq"),
                 mx=bool(efmt == "exl3-3+mxfp4"),
                 arq=bool(efmt in ("exl3-2+arq", "exl3-1+2+arq")),
@@ -5969,7 +6018,7 @@ def run_start(gen):
     try:
         rc = ensure_distributed(vals, gen, on_line)
         if rc == 0 and not L.cancel and gen == L.gen:
-            rc = ctl("up", on_line, timeout=3 * 3600, own=True)
+            rc = ctl("up", on_line, timeout=5 * 3600, own=True)
     except Exception as e:
         rc = 1
         if gen == L.gen:
@@ -6018,8 +6067,9 @@ def write_weights(c, lay):
     efmt = _infer_efmt_from_conf(c) if is_s8 else ""
     exp_fmt = ("EXL3-1/2/3/4 (ARQ)" if efmt == "exl3-1+2+arq"
                else ("EXL3-2/3/4 (ARQ)" if efmt == "exl3-2+arq"
-                     else ("EXL3-3+MXFP4" if efmt == "exl3-3+mxfp4"
-                           else ("EXL3-3" if efmt == "exl3-3" else fmt.upper()))))
+                     else ("EXL3-2" if efmt == "exl3-2"
+                           else ("EXL3-3+MXFP4" if efmt == "exl3-3+mxfp4"
+                                 else ("EXL3-3" if efmt == "exl3-3" else fmt.upper())))))
     d = c["PANEL_DIR"]
     path = data_path(d)
     w = {"format": "k31-weights", "version": 2, "written_unix": int(time.time()), "written_by": "k31_launcher.py (the start's parts)",
@@ -7515,7 +7565,7 @@ def shell_conf(path):
             all_sh = list(tp_sh)
     topo_mode_sh = rstate_sh["mode"] if rstate_sh else "full"
     efmt_sh = _infer_efmt_from_conf(vals)
-    dcp_sh = str(_tp4_dcp_of(vals)) if tp_w_sh == 4 else ("8" if (tp_w_sh == 8 and lay["n_pex"] == 0 and efmt_sh in ("exl3-2+arq", "exl3-1+2+arq")) else vals["DCP"])
+    dcp_sh = str(_tp4_dcp_of(vals)) if tp_w_sh == 4 else ("8" if (tp_w_sh == 8 and lay["n_pex"] == 0 and efmt_sh in ("exl3-2+arq", "exl3-2", "exl3-1+2+arq")) else vals["DCP"])
     mmax_sh = min(int(vals["MMAX"]), 2048) if tp_w_sh == 4 else vals["MMAX"]
     out = dict(vals, DCP=dcp_sh, MMAX=mmax_sh, TOPO_MODE=topo_mode_sh,
                KV_SIZE=resolved(vals, "KV_SIZE"), POOL_SESSIONS=resolved(vals, "POOL_SESSIONS"), POOL_SNAPS=2 * resolved(vals, "POOL_SESSIONS"),

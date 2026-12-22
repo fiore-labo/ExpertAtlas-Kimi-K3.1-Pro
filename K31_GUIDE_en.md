@@ -414,7 +414,7 @@ alongside other work). On the head, put the following under `<root>/source/` at 
 
 With `k31-install.sh pull-weights`, you can download and SHA256-verify all required weights directly into `<root>/source/` on your designated storage node(s) (`--source-nodes`, folder-level distribution across multiple nodes supported) without installing `pipx` on the host:
 
-    ~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp8 --source-nodes "0"   # 8-node TP8 (--profile tp4 for 4-node TP4, tp8-pen4 for 12-node)
+    ~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp8 --source-nodes "0"   # 8-node TP8 (tp8-exl3-2 for pure 2-bit without ARQ, tp4 for 4-node TP4, tp8-pen4 for 12-node)
 
 To spread them over several nodes, say which folder goes to which node with `--on <key>=<node id>` (run from a terminal without `--on`, it asks for each one).
 An example for 4-node TP4 where only node 0 is a 4 TB model:
@@ -661,6 +661,8 @@ Node selection, weight selection, standalone pre-check, and startup (including a
     ~/expertatlas/kimi31/bin/k31-launch choose --tp 8 --pendants all --format mxfp4 --non-expert exl3-5
     # 8-node TP8 standalone, recommended (2/3/4-bit, Slice-8 + ARQ)
     ~/expertatlas/kimi31/bin/k31-launch choose --tp 8 --pendants none --format exl3-2+arq --non-expert exl3-5 --head exl3-6
+    # 8-node TP8 standalone, pure EXL3 2-bit (no ARQ residuals; e.g. custom EXL3 2-bit expert weights)
+    ~/expertatlas/kimi31/bin/k31-launch choose --tp 8 --pendants none --format exl3-2 --non-expert exl3-5 --head exl3-6
     # 4-node TP4 standalone, recommended (1/2/3/4-bit, all resident, Slice-8 + ARQ)
     ~/expertatlas/kimi31/bin/k31-launch choose --tp 4 --pendants none --format exl3-1+2+arq --non-expert exl3-5 --head exl3-6
     # Live 0 ms toggle between 1-Pass and High-Precision 2-Pass Decode on 4-node TP4 without restart:
@@ -1030,7 +1032,7 @@ Example (always call one of the tools / call a chosen tool once; add one of the 
 | Command | What it does |
 |---|---|
 | `~/expertatlas/kimi31/bin/k31-install.sh status` | Version, launcher and registry state |
-| `~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile <tp4\|tp8\|tp8-pen4\|tp8-pen8> [--source-nodes "…"] [--on KEY=ID …] [--dry-run]`, `pull-weights --list` | Download the source weights from Hugging Face into `source/` on the storage nodes and check their SHA256. `--list` lists them, `--dry-run` only checks (§6) |
+| `~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile <tp4\|tp8\|tp8-exl3-2\|tp8-pen4\|tp8-pen8> [--source-nodes "…"] [--on KEY=ID …] [--dry-run]`, `pull-weights --list` | Download the source weights from Hugging Face into `source/` on the storage nodes and check their SHA256. `--list` lists them, `--dry-run` only checks (§6) |
 | `~/expertatlas/kimi31/bin/k31-install.sh topology-check` | Check the topology against the actual nodes |
 | `~/expertatlas/kimi31/bin/k31-install.sh push <Version> [--nodes "ids …"]` | Distribute a Version to every node (or specified nodes) and verify it |
 | `~/expertatlas/kimi31/bin/k31-install.sh upgrade <Version> [--restart] [--nodes "ids …"]` | Switch to a Version |
@@ -1048,7 +1050,7 @@ Example (always call one of the tools / call a chosen tool once; add one of the 
 | `~/expertatlas/kimi31/bin/k31-launch status` | Engine state, Version, and selected node & weight settings (same as `[ LAUNCH ]` and `[ NODE ]`) |
 | `~/expertatlas/kimi31/bin/k31-launch dist-check` (alias `precheck`) | Run standalone the exact pre-launch check performed on `Start` (config, 128 GB RAM estimate, per-node link/GPU/RAM, and container/weight placement) |
 | `~/expertatlas/kimi31/bin/k31-launch parts` | Parts (verified or not) and saved weight sets |
-| `~/expertatlas/kimi31/bin/k31-launch choose [--tp 4\|8] --pendants <pen4\|all\|none\|id,…> --format <exl3-3+mxfp4\|exl3-3\|mxfp4\|exl3-3+arq\|exl3-2+arq\|exl3-1+2+arq> [--non-expert bf16\|exl3-5] [--head bf16\|exl3-6] [--dspark 1\|0] [--spec-tree auto\|config\|on\|off] [--kv-size N] [--lanes 1..8] [--live-mix 1\|0]` | Select nodes to use and weight format (same as `[ LAUNCH ]`) |
+| `~/expertatlas/kimi31/bin/k31-launch choose [--tp 4\|8] --pendants <pen4\|all\|none\|id,…> --format <exl3-3+mxfp4\|exl3-3\|mxfp4\|exl3-3+arq\|exl3-2+arq\|exl3-2\|exl3-1+2+arq> [--non-expert bf16\|exl3-5] [--head bf16\|exl3-6] [--dspark 1\|0] [--spec-tree auto\|config\|on\|off] [--kv-size N] [--lanes 1..8] [--live-mix 1\|0]` | Select nodes to use and weight format (same as `[ LAUNCH ]`) |
 | `~/expertatlas/kimi31/bin/k31-launch choose --experts <part\|only>` / `--combo <combination> [--placement <placement>\|none] [--mix <table>]` | Directly select a specific part, combination, placement, or allocation (`--set <name>` applies a saved set) |
 | `~/expertatlas/kimi31/bin/k31-launch choose --usage <usage data\|none>` | Choose the usage data read at start (default `none`; `--learn` also accepted) |
 | `~/expertatlas/kimi31/bin/k31-launch save <name>` | Save the current choice as a weight set (same as "Save as") |

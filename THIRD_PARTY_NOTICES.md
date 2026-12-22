@@ -12,7 +12,7 @@ License, Version 1.1; the full text is at the end of this file.
 ## In the package: llguidance (bin/libllguidance.so)
 
 `bin/libllguidance.so` (`/opt/k31/bin/libllguidance.so` in the image) is the grammar engine of the structured output,
-which is off by default (the launcher's switch); the file is in the package all the same. The engine (`bin/k31`) opens
+which is on by default (the launcher's switch); the file is in the package all the same. The engine (`bin/k31`) opens
 it at run time on every TP rank, and the front (`k31_openai.py` with `k31_llg.py`) opens it for its schema checker. It
 is [llguidance](https://github.com/guidance-ai/llguidance) v1.9.1 (tag v1.9.1, commit f0971424), MIT License, Copyright
 (c) Microsoft Corporation (its `LICENSE`, text at the end of this file), built for Linux aarch64: 3,056,224 bytes,
@@ -109,9 +109,11 @@ not in the package either.
 ## The weights, not in the package
 
 The model ([moonshotai/Kimi-K3.1-Pro](https://huggingface.co/moonshotai/Kimi-K3.1-Pro)), the DSpark draft model
-([Inferact/Kimi-K3.1-Pro-DSpark](https://huggingface.co/Inferact/Kimi-K3.1-Pro-DSpark)) and Fiore-lab's EXL3 weights made
-from the model (fiore-lab/Kimi-K3.1-Pro-non-expert-EXL3-5bit, fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit) come from
-Hugging Face, each with the Kimi K3.1-Pro License (Moonshot AI) in its `LICENSE`.
+([Inferact/Kimi-K3.1-Pro-DSpark](https://huggingface.co/Inferact/Kimi-K3.1-Pro-DSpark)) and Fiore-lab's EXL3 and ARQ
+weights made from the model (fiore-lab/Kimi-K3.1-Pro-non-expert-EXL3-5bit, fiore-lab/Kimi-K3.1-Pro-experts-EXL3-3bit,
+fiore-lab/Kimi-K3.1-Pro-experts-EXL3-2bit, fiore-lab/Kimi-K3.1-Pro-experts-EXL3-1bit,
+fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R1-3bit, fiore-lab/Kimi-K3.1-Pro-experts-ARQ-R2-4bit) come from Hugging Face, each
+with the Kimi K3.1-Pro License (Moonshot AI) in its `LICENSE`.
 
 ## SIL Open Font License 1.1 (M PLUS 1 Code)
 

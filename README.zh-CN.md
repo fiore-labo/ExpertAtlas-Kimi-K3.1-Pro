@@ -7,12 +7,12 @@
 不使用 Pendant 的 **8 台（TP8 单体 · Slice-8）**配置，以及仅需 **4 台（TP4 单体 · 100 % VRAM 常驻 `1/2/3/4-bit` + 在线切换
 高精度双遍 `Self-SpecTree` 解码）**配置，并原生内置无 PyTorch 依赖的 C++/CUDA 多模态 **Vision（`MoonViT` BF16）**。在 12 台
 **3/4 bit 混合**（`EXL3-3 + MXFP4 21 %`）下，相对 `8× B300` FP32 教师 logits 的回答 Top-1 一致率达 **`97.54 %`（KLD `0.00712`）**，
-Prefill **`约 929 tok/s`**，Decode **`35.1–37.5 tok/s`**（`1.31M` KV）。软件包版本 **R4 · 20261222-daa7f4b8**。
+Prefill **`约 929 tok/s`**，Decode **`35.1–37.5 tok/s`**（`1.31M` KV）。软件包版本 **R4 · 20261223-e6082a60**。
 
-软件包包含 Fiore-lab 编写的文件（`k31-20261222-daa7f4b8.files.tar.zst`）：推理引擎、Pendant 守护进程、OpenAI 兼容的 API
+软件包包含 Fiore-lab 编写的文件（`k31-20261223-e6082a60.files.tar.zst`）：推理引擎、Pendant 守护进程、OpenAI 兼容的 API
 （前端）、面板（Expert Atlas）、启动器（launcher）、启动脚本和权重工具。软件包中的第三方部分只有面板的字体和结构化输出
 （默认开启）的语法引擎 llguidance（MIT，`bin/libllguidance.so`，见“许可”）。安装时在 head 上组装镜像
-`k31:20261222-daa7f4b8`；其下的运行时 k31-runtime:r4 在 head 上直接从各发布方的来源构建（NVIDIA 的 CUDA 基础镜像与 CUDA 软件源、
+`k31:20261223-e6082a60`；其下的运行时 k31-runtime:r4 在 head 上直接从各发布方的来源构建（NVIDIA 的 CUDA 基础镜像与 CUDA 软件源、
 Ubuntu、PyPI）。软件包中也不含权重，权重从 Hugging Face 下载。
 
 ## 适合谁使用
@@ -64,7 +64,7 @@ Ubuntu、PyPI）。软件包中也不含权重，权重从 Hugging Face 下载�
     **② 选择权重格式**（`EXL3 3bit + MXFP4`、`EXL3 3bit`、`MXFP4`、`EXL3 3bit + ARQ`、`EXL3 2bit + ARQ (Slice-8)`、
     `non-expert`、`head`、`DSpark`、`SpecTree`、`KV 大小`、`并发推理数`）→ **③ `Check` / `Start`**。
   - 取消了单独的手动切分标签页：只需在 `head` 的 `~/expertatlas/kimi31/source/` 中放入未切分的基础权重并点击 `Start`，缺少引擎容器镜像
-    （`k31:20261222-daa7f4b8`）的节点会自动接收镜像，未放置的权重切片会自动从 `source/` 切分、校验并通过 200GbE RoCE 分发。第 2 次及之后启动
+    （`k31:20261223-e6082a60`）的节点会自动接收镜像，未放置的权重切片会自动从 `source/` 切分、校验并通过 200GbE RoCE 分发。第 2 次及之后启动
     直接以只读方式打开各节点本地文件，**零网络重传、零磁盘写入**（分发完成后即使删除 `head` 上的 `source/` 也可照常启动）。
 - **单独执行启动前检查的 `Check` 按钮（`k31-launch dist-check`）**：
   - 点击 `Check` 即可在不执行任何传输或启动的情况下，以约 0.2 秒**单独执行与点击 `Start` 时完全相同的启动前检查**——包括配置/端口/KV
@@ -158,7 +158,7 @@ MXFP4 与 EXL3 3bit 而无需暂停推理（也可关闭实时替换，按使用
 
 ## 开始
 
-    v=20261222-daa7f4b8; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
+    v=20261223-e6082a60; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
     mkdir k31-$v && cd k31-$v && curl -fLO $u/SHA256SUMS
     awk '{print $2}' SHA256SUMS | while read -r f; do curl -fLO "$u/$f"; done
     sha256sum -c SHA256SUMS                                    # 全部 OK
@@ -168,7 +168,7 @@ MXFP4 与 EXL3 3bit 而无需暂停推理（也可关闭实时替换，按使用
 
 之后在 head 上：
 
-1. **获取基础权重**，放到 `head`（或指定的存储节点）的 `~/expertatlas/kimi31/source/`（`~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp4|tp8|tp8-pen4|tp8-pen8 --source-nodes "<节点 ID,...>"` 可从 Hugging Face 自动下载并校验 SHA256；映射文件来自本软件包；目录与命令示例见面板顶部的 `Guide` 页面）。
+1. **获取基础权重**，放到 `head`（或指定的存储节点）的 `~/expertatlas/kimi31/source/`（`~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp4|tp8|tp8-exl3-2|tp8-pen4|tp8-pen8 --source-nodes "<节点 ID,...>"` 可从 Hugging Face 自动下载并校验 SHA256；映射文件来自本软件包；目录与命令示例见面板顶部的 `Guide` 页面）。
 2. **选择节点与权重并启动**：在面板（`http://<head>:8141/panel?lang=en`）的 `[ LAUNCH ]` 中选择 **Nodes**（`4 nodes` / `8n` / `12n` / `16n` 等）和 **权重格式**，可先点击 **`Check`** 单独运行启动前检查，再点击 **`Start`** 启动（或用命令行：`k31-launch choose --pendants pen4 --format exl3-3+mxfp4 --non-expert exl3-5` → `k31-launch dist-check` → `k31-launch start --check`）。首次启动会自动从 `source/` 切分并分发（约 20 分钟），第 2 次起零重传直接启动（约 3.5 分钟；若 `head` 磁盘空间较紧，仍可用 `k31-weights make` 每次放 1 种源权重按顺序切分）。
 3. **使用 API / `[ CHAT ]`**：`http://<head>:8131/v1`，OpenAI 兼容（模型名 `kimi-k3.1-pro`），或直接使用面板内的 `[ CHAT ]`。
 

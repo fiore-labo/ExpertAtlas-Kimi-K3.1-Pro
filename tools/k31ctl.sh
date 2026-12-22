@@ -808,11 +808,14 @@ if [ -n "$f" ]; then L=${f#*/L}; L=${L%%/*}; s=${f##*src}; echo "F $(( (10#$L - 
 elif cat "$1.1" "$1" 2>/dev/null | grep -qE "(mx4|x3)\.json: [0-9]+ files \("; then echo "F done"
 else echo "F -1"; fi'
   d3=$(mktemp -d "${TMPDIR:-/tmp}/k31ctl.XXXXXX") || fail "no temporary directory"
-  for k in $(seq 1 $((READY_TIMEOUT / 2))); do
+  local EFF_TIMEOUT=$READY_TIMEOUT
+  [ "${W_XFMT:-}" = s8 ] && [ "${EFF_TIMEOUT:-900}" -lt 14400 ] && EFF_TIMEOUT=14400
+  for k in $(seq 1 $((EFF_TIMEOUT / 2))); do
     memcheck
-    l=$(timeout 20 ssh $SSHO "$(addr $HEAD_NODE)" "cat $LD/engine.log.1 $LD/engine.log 2>/dev/null | grep -E 'loaded [0-9]+/[0-9]+ files|\[serve\] ready|MEM dspark loaded|FATAL|failed|rror' | tail -1")
+    l=$(timeout 20 ssh $SSHO "$(addr $HEAD_NODE)" "cat $LD/engine.log.1 $LD/engine.log 2>/dev/null | grep -E '\[s8\] .* L[0-9]+/[0-9]+|loaded [0-9]+/[0-9]+ files|\[serve\] ready|MEM dspark loaded|FATAL|failed|rror' | tail -1")
     case "$l" in
       *"[serve] ready"*) break ;;
+      *"[s8] "*" L"[0-9]*"/"[0-9]*) f=$(echo "$l" | grep -oE 'L[0-9]+/[0-9]+' | tail -1); f=${f#L}; [ "$l" != "$last" ] && { say "PROGRESS engine $((10#${f%/*})) ${f#*/} ${l#*\[s8\] }"; last=$l; } ;;
       *"loaded "*"files"*) f=$(echo "$l" | grep -oE 'loaded [0-9]+/[0-9]+' | grep -oE '[0-9]+/[0-9]+'); [ "$f" != "$last" ] && { say "PROGRESS engine ${f%/*} ${f#*/} $(echo "$l" | grep -oE '[0-9.]+ GB, [0-9]+ s')"; last=$f; } ;;
       *"MEM dspark loaded"*) [ "$last" != drafter ] && { say "PHASE drafter"; last=drafter; } ;;
       *FATAL*|*failed*|*rror*) fail "rank 0: $(echo "$l" | cut -c1-200)" ;;
@@ -838,7 +841,7 @@ else echo "F -1"; fi'
   done
   rm -f "$d3"/*; rmdir "$d3"
   memcheck
-  timeout 20 ssh $SSHO "$(addr $HEAD_NODE)" "cat $LD/engine.log.1 $LD/engine.log 2>/dev/null | grep -q '\[serve\] ready'" || fail "the engine was not ready after $READY_TIMEOUT s"
+  timeout 20 ssh $SSHO "$(addr $HEAD_NODE)" "cat $LD/engine.log.1 $LD/engine.log 2>/dev/null | grep -q '\[serve\] ready'" || fail "the engine was not ready after $EFF_TIMEOUT s"
   say "PHASE front"
   local FARGS="--model $MODEL --engine 127.0.0.1:$ENGINE_PORT --port $FRONT_PORT --context $CONTEXT_LENGTH --model-id $NAME --max-tokens-default $MAX_TOKENS --byte-resume $BYTE_RESUME --panel-dir $PANEL_DIR"
   [ "${N_PEX:-0}" -gt 0 ] && FARGS="$FARGS --pex-map $PEX_MAP"
@@ -875,8 +878,12 @@ else echo "F -1"; fi'
         FARGS="$FARGS --mix-name ARQ-1-2-3-4bit-Soft-Pin"
         ;;
       *" K31_S8_BASE_BITS=2 "*)
-        W_ARQF="-e K31_ARQ_LIVE_FILE=/log/arq_bits.bin -e K31_ARQ_SOFTPIN_FILE=/log/softpin.bin -e K31_ARQ_KL_FILE=/log/kl_w2_pp.bin -e K31_ARQ_CODEC=trellis_r2"
-        FARGS="$FARGS --mix-name ARQ-2-3-4bit-Soft-Pin"
+        case " $W_ENV " in
+          *" K31_ARQ_DIR="*)
+            W_ARQF="-e K31_ARQ_LIVE_FILE=/log/arq_bits.bin -e K31_ARQ_SOFTPIN_FILE=/log/softpin.bin -e K31_ARQ_KL_FILE=/log/kl_w2_pp.bin -e K31_ARQ_CODEC=trellis_r2"
+            FARGS="$FARGS --mix-name ARQ-2-3-4bit-Soft-Pin"
+            ;;
+        esac
         ;;
       *" K31_LIVE_MIX=1 "*)
         W_ARQF="-e K31_LIVE_MIX=1 -e K31_LIVE_MIX_SOFTPIN=/log/softpin.bin -e K31_ARQ_KL_FILE=/log/kl_w2_pp.bin"

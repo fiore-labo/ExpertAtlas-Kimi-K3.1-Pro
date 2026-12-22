@@ -7,12 +7,12 @@ DGX Spark (GB10, 128 GB of unified memory each): **16 nodes** with the experts a
 Pendants, **8 TP nodes alone (Slice-8)**, or **4 TP nodes alone (`TP4` 100 % VRAM-resident `1/2/3/4-bit` with live
 high-precision `2-Pass Self-SpecTree Decode`)**, with native C++/CUDA multimodal **Vision (`MoonViT` BF16)**. On 12
 nodes, **3/4-bit mixing** (`EXL3-3 + MXFP4 21 %`) reaches **`97.54 %` Assistant Top-1 (`0.00712` KLD vs `8× B300` FP32
-teacher logits)** at **`~929 tok/s` prefill** and **`~35.1–37.5 tok/s` decode** (`1.31M` KV). Package **R4 · 20261222-daa7f4b8**.
+teacher logits)** at **`~929 tok/s` prefill** and **`~35.1–37.5 tok/s` decode** (`1.31M` KV). Package **R4 · 20261223-e6082a60**.
 
-The package holds what Fiore-lab wrote (`k31-20261222-daa7f4b8.files.tar.zst`): the engine, the Pendant daemon, the
+The package holds what Fiore-lab wrote (`k31-20261223-e6082a60.files.tar.zst`): the engine, the Pendant daemon, the
 OpenAI-compatible API (the front), the panel (Expert Atlas), the launcher, the start script and the weights tool. Its
 only third-party parts are the panel's font and llguidance (MIT, `bin/libllguidance.so`, the grammar engine of the
-structured output, which is on by default; see License). The install assembles the image `k31:20261222-daa7f4b8` on your head
+structured output, which is on by default; see License). The install assembles the image `k31:20261223-e6082a60` on your head
 over the runtime k31-runtime:r4, which it builds there from its publishers' own sources: NVIDIA's CUDA base image and CUDA
 repository, Ubuntu and PyPI. The weights are not in the package either: they come from Hugging Face.
 
@@ -70,7 +70,7 @@ Before you install, know that:
     `EXL3 2-bit + ARQ (Slice-8)`, `non-expert`, `head`, `DSpark`, `SpecTree`, `KV size`, `Concurrent inference`) →
     **3) `Check` / `Start`** flow.
   - The separate manual weight-cutting tab has been removed: place un-sliced base weights under `~/expertatlas/kimi31/source/` on
-    `head` only and press `Start`. Any missing engine container image (`k31:20261222-daa7f4b8`) is pushed automatically, and any
+    `head` only and press `Start`. Any missing engine container image (`k31:20261223-e6082a60`) is pushed automatically, and any
     missing weight slices are cut, verified, and distributed over 200GbE RoCE. Subsequent starts open each node's local
     files read-only with **zero network transfers and zero disk writes** (even if `source/` on `head` is deleted afterwards).
 - **Standalone pre-launch `Check` button (`k31-launch dist-check`)**:
@@ -187,7 +187,7 @@ sustained decode 25–27 tok/s, a step 59.7 ms (1 row) to 121.65 ms (8 rows).
 
 ## Getting started
 
-    v=20261222-daa7f4b8; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
+    v=20261223-e6082a60; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
     mkdir k31-$v && cd k31-$v && curl -fLO $u/SHA256SUMS
     awk '{print $2}' SHA256SUMS | while read -r f; do curl -fLO "$u/$f"; done
     sha256sum -c SHA256SUMS                                    # every file OK
@@ -197,7 +197,7 @@ sustained decode 25–27 tok/s, a step 59.7 ms (1 row) to 121.65 ms (8 rows).
 
 Then, on the head:
 
-1. **Place base weights** under `~/expertatlas/kimi31/source/` on `head` or designated storage nodes (`~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp4|tp8|tp8-pen4|tp8-pen8 --source-nodes "<node_id,...>"` downloads and SHA256-verifies them from Hugging Face automatically; maps come from this package; see the panel's `Guide` tab for exact paths and commands).
+1. **Place base weights** under `~/expertatlas/kimi31/source/` on `head` or designated storage nodes (`~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp4|tp8|tp8-exl3-2|tp8-pen4|tp8-pen8 --source-nodes "<node_id,...>"` downloads and SHA256-verifies them from Hugging Face automatically; maps come from this package; see the panel's `Guide` tab for exact paths and commands).
 2. **Select nodes & weights, then Start**: on the panel (`http://<head>:8141/panel?lang=en`), pick **Nodes** (`4 nodes` / `8n` / `12n` / `16n`, etc.) and **Weight format** on `[ LAUNCH ]`, optionally press **`Check`** to run the pre-flight check standalone, and press **`Start`** (or via CLI: `k31-launch choose --pendants pen4 --format exl3-3+mxfp4 --non-expert exl3-5`, `k31-launch dist-check`, `k31-launch start --check`). The first start cuts & distributes slices automatically (~20 min); subsequent starts boot directly (~3.5 min) with zero transfers (if `head` disk space is tight, `k31-weights make` can still cut one source at a time).
 3. **Use the API / `[ CHAT ]`**: OpenAI-compatible at `http://<head>:8131/v1` (model `kimi-k3.1-pro`) or `[ CHAT ]` on the panel.
 
