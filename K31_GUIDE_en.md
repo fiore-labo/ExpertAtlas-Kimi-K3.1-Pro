@@ -12,7 +12,7 @@ through it in this order: prepare, install, get the weights ready, start, and us
 | 3 | Preparation (all nodes) | 1–2 hours [est.] |
 | 4 | Write the topology | 30 minutes [est.] |
 | 5 | Install (bootstrap) | a few minutes to over 10 minutes [est.] |
-| 6 | Getting the weights (what each configuration needs) | Download 1.56 TB (about 3.5 hours at 1 Gbps). 1.02 TB more for the 12-node configuration |
+| 6 | Getting the weights (what each configuration needs) | Download 1.56 TB (about 3.5 hours at 1 Gbps). 1.02 TB more for the 12-node configuration; about 3.31 TB in all for 8 nodes and 3.65 TB in all for 4 nodes |
 | 7 | What cutting is, why it is needed, and after cutting | |
 | 8 | Automatic weight cutting at start and pre-cutting by CLI (in order when storage is short) | 1st time only: about 20 minutes |
 | 9 | Start (the "Inference" screen `[ LAUNCH ]`, or `k31-launch`) | about 3.5 minutes |
@@ -32,14 +32,14 @@ Estimated figures are marked [est.].
 This runs Kimi K3.1-Pro (Moonshot AI; an MoE with 92 layers and 896 experts per layer + 27-layer MoonViT vision encoder; 1.56 TB as the original checkpoint)
 on 16, 12, 8 (TP8 standalone · Slice-8), or **4 (TP4 standalone · Dual-Half Slice-8 `1/2/3/4-bit` 100 % VRAM-resident + live `High-Precision 2-Pass Decode`)** DGX Spark nodes (NVIDIA GB10, 128 GB of unified memory per node).
 
-- **The 8 TP nodes**: the core of the engine. They hold the non-expert part (attention, KDA, and so on) split 8 ways, and also hold some of the experts (or all of them in 8-node standalone mode).
+- **The 8 TP nodes** (4 in 4-node standalone): the core of the engine. They hold the non-expert part (attention, KDA, and so on) split evenly between them, and also hold some of the experts (or all of them in 8-node and 4-node standalone mode).
   The rank-0 node is called the **head**. The head also runs the API front, the control panel (the launcher), and the image distributor (registry).
-- **The 8 Pendant nodes** (4 in the 12-node configuration, 0 in 8-node standalone; any 2–8 Pendant subset is also supported): they hold the rest of the experts and do only that computation. Each Pendant is connected by cable directly to one of the TP nodes
+- **The 8 Pendant nodes** (4 in the 12-node configuration, 0 in 8-node and 4-node standalone; any 2–8 Pendant subset is also supported): they hold the rest of the experts and do only that computation. Each Pendant is connected by cable directly to one of the TP nodes
   (one Pendant per TP node).
 
 **Getting it running is straightforward.**
 
-1. Place the un-sliced base weights **only on `head` under `~/expertatlas/kimi31/source/`** (§6; the panel's `Guide` tab also lists exact paths and commands).
+1. Place the un-sliced base weights **on `head` (or the designated storage nodes) under `~/expertatlas/kimi31/source/`** (§6; the panel's `Guide` tab also lists exact paths and commands).
 2. On `[ LAUNCH ]` (or with `k31-launch`), pick **1) Nodes to use** and **2) Weight format**, optionally press **`Check`** to run the startup check standalone, and press **`Start`** (§9).
 3. **On the first start only**, any missing engine container image is pushed and missing weight slices (parts or Slice-8) are automatically cut from `source/`, distributed over 200GbE RoCE, and verified (about 20 minutes; if `head` storage is tight, you can pre-cut one source at a time by CLI as in §8). **Subsequent starts** open each node's local files read-only in about 3.5 minutes with zero network transfers and zero disk writes.
 
@@ -81,9 +81,11 @@ on GitHub. Send questions and bug reports to the Issues of that repository. On t
 
 ### Machines and cabling
 
-- 16 DGX Spark nodes (12 for the 12-node configuration; GB10). Make one of them the head. The head needs about 1.71 TB free (about 1.75–2.85 TB in the 12-node configuration), so use a model with a 4 TB SSD ("Disk" below).
-- **The 8 TP nodes**: connect one port of the CX7 to a 200G switch (communication between the TP nodes, NCCL).
-- **The 8 Pendant nodes**: connect the other CX7 port directly to one of the TP nodes. One Pendant for each of the 8 TP nodes.
+- 4, 8, 12 or 16 DGX Spark nodes (GB10). Make one of them the head. To keep all the source weights on the head, it needs about 1.71 TB free with 16 nodes, 1.75–2.85 TB with 12 and 3.54 TB with 8, so use a model with a 4 TB SSD. With 4 nodes they do not fit on one node: spread them over several ("Disk" below).
+- **The TP nodes** (8, or 4 in TP4 standalone): connect one port of the CX7 to a 200G switch (communication between the TP nodes, NCCL).
+  4 nodes also run as a direct ring without a switch (§4.1).
+- **8-node and 4-node standalone**: there are no Pendants, so no other cables are needed.
+- **The 8 Pendant nodes** (16-node configuration): connect the other CX7 port directly to one of the TP nodes. One Pendant for each of the 8 TP nodes.
   The TP side also uses its other port for this.
 - **The 12-node configuration** (experts in 3/4-bit mixing or EXL3 3bit, 4 Pendants): connect one Pendant directly to each of 4 TP nodes.
   `pendant4-map.bin` assumes that the Pendants are connected to the nodes of **TP ranks 2, 5, 6, 7**.
@@ -98,7 +100,7 @@ In the sample fleet (`topology.example.yaml`), NCCL uses `enp1s0f1np1` (RDMA dev
 
 - DGX OS (with the driver).
 - docker and the NVIDIA Container Toolkit. Containers that use the GPU must run **without sudo** (add the user to the docker group).
-- python3. The head also needs PyYAML (`python3 -c 'import yaml'` must work) and zstd.
+- python3. The head also needs zstd. The topology's YAML is read by the Python inside the container, so the host does not need PyYAML.
 - The internet on the head (the install builds the runtime: Docker Hub, NVIDIA's CUDA repository, Ubuntu, PyPI; the
   weights come from Hugging Face). The package's only third-party parts are the panel's font and llguidance (MIT,
   `bin/libllguidance.so`, the grammar engine of the structured output, which is on by default), so the runtime comes
@@ -109,15 +111,20 @@ In the sample fleet (`topology.example.yaml`), NCCL uses `enp1s0f1np1` (RDMA dev
 
 ### Disk
 
-| Node | 16-node configuration | 12 nodes, 3/4-bit mixing | 12 nodes, EXL3 3bit only | Breakdown |
-|---|---|---|---|---|
-| head | about 1.71 TB | about 2.85 TB (about 1.75 TB if you cut in order) | about 2.7 TB (about 1.71 TB in order) | Source weights (original model 1.56 TB, DSpark 5 GB, non-expert EXL3 5bit 34 GB; the 12-node configuration adds the EXL3 3bit experts, 1.02 TB) + the head's own parts |
-| Other TP nodes | about 110 GB | about 215 GB | about 110 GB | Parts (§7) |
-| Pendant nodes | about 103 GB | about 255 GB | about 106 GB | Parts |
+| Node | 16-node configuration | 12 nodes, 3/4-bit mixing | 12 nodes, EXL3 3bit only | 8 nodes, TP8 standalone (`exl3-2+arq`) | 4 nodes, TP4 standalone (`exl3-1+2+arq`) | Breakdown |
+|---|---|---|---|---|---|---|
+| All source weights | about 1.60 TB | about 2.62 TB | about 2.62 TB | about 3.31 TB | about 3.65 TB | What `pull-weights` downloads (§6) |
+| head (with all the sources on it) | about 1.71 TB | about 2.85 TB (about 1.75 TB if you cut in order) | about 2.7 TB (about 1.71 TB in order) | about 3.54 TB | about 4.19 TB (more than a 4 TB model holds: spread them) | Source weights (original model 1.56 TB, DSpark 5 GB, non-expert EXL3 5bit 34 GB; the 12-node configuration adds the EXL3 3bit experts, 1.02 TB; 8 and 4 nodes add EXL3 2bit 684 GB, ARQ R1 341 GB and ARQ R2 681 GB, and 4 nodes also EXL3 1bit 344 GB) + the head's own parts |
+| Other TP nodes | about 110 GB | about 215 GB | about 110 GB | about 230 GB | about 540 GB | Parts (§7) or Slice-8 |
+| Pendant nodes | about 103 GB | about 255 GB | about 106 GB | — | — | Parts |
 
-- The head needs about 1.71 TB (= 1.56 TiB). The T in `df -h` means TiB (1 TB = 0.91 TiB). For the head, aim for
+- In the 16-node configuration the head needs about 1.71 TB (= 1.56 TiB). The T in `df -h` means TiB (1 TB = 0.91 TiB). For the head, aim for
   **1.7T or more** in the Avail column of `df -h` (a value with a little margin).
-- The source weights go on the head only. The other nodes need nothing until you first make the parts.
+- The source weights normally go on the head. When they do not fit there, **you can spread them over several nodes, folder by folder**
+  (`--source-nodes`, §6). The head can be a storage node too. In 8-node and 4-node standalone, choose the storage nodes from the TP nodes.
+  - A folder cannot be split, so the node that holds the original model (1.56 TB) needs room for it and for its own Slice-8: about 2.1 TB
+    in 4-node standalone, so **one node must be a 4 TB model** (2 TB models are enough for the other 3); about 1.8 TB in 8-node standalone,
+    which by calculation fits on a 2 TB model, but with only about 0.1 TB to spare.
 - After cutting, you may delete the source weights (§7 "After cutting"). But you need them again when you change the configuration and cut again.
 - In the 12-node configuration, you also put the EXL3 expert source (1.02 TB) on the head. Placed together with the original model, this gives
   the values above; if you place them one at a time and cut in order, it takes less (§8 "When storage is short").
@@ -127,9 +134,8 @@ In the sample fleet (`topology.example.yaml`), NCCL uses `enp1s0f1np1` (RDMA dev
 
 bootstrap only checks these; it does not fix them. If something is missing, it prints that node's name and the reason after `NG:`, and stops.
 
-1. **Create the root on every node**. Use the same absolute path on every node (the default is `/home/<user>/expertatlas/kimi31`).
-
-       mkdir -p ~/expertatlas/kimi31          # on all 16 nodes
+1. **Decide the root**. Use the same absolute path on every node (the default is `/home/<user>/expertatlas/kimi31`). The bootstrap creates
+   the folders on every node, so you do not have to; only make sure that the user can write to the parent folder.
 
 2. **docker without sudo**: run `sudo usermod -aG docker <user>`, then log in again.
 3. **Passwordless sudo**: `sudo -n true` must work (for example, `<user> ALL=(ALL) NOPASSWD: ALL` in `/etc/sudoers.d/`).
@@ -137,10 +143,22 @@ bootstrap only checks these; it does not fix them. If something is missing, it p
    **log in once to each node at the management address (IP)** that you will write in the topology in §4, and confirm the fingerprint (it is then listed by IP in the head's `~/.ssh/known_hosts`).
    Records of logins by host name do not count.
 
-       for a in <the 16 nodes' management addresses>; do ssh $a hostname; done  # on the head; at the first login to a node, check the fingerprint and answer yes
+       for a in <every node's management address>; do ssh $a hostname; done  # on the head; at the first login to a node, check the fingerprint and answer yes
 
-5. **CX7 addresses**: set the NCCL addresses (the 8 TP nodes) and the addresses at both ends of each Pendant cable beforehand, with netplan or similar.
+5. **CX7 addresses**: set the NCCL addresses (the TP nodes) and, if you have Pendants, the addresses at both ends of each Pendant cable beforehand, with netplan or similar.
    Use a separate network for each cable (in the sample, 10.2.<TP rank>.1 and .2). The parts are also distributed over these addresses.
+   An example for a TP node on a switch (the `enp1s0f0np0` line only on a node with a Pendant cable; the addresses differ on each node;
+   write `mtu: 9000` only if the switch ports also allow jumbo frames):
+
+       # /etc/netplan/60-k31-cx7.yaml
+       network:
+         version: 2
+         ethernets:
+           enp1s0f1np1: {addresses: [10.0.1.10/24], mtu: 9000}
+           enp1s0f0np0: {addresses: [10.2.0.1/24], mtu: 9000}
+
+       sudo chmod 600 /etc/netplan/60-k31-cx7.yaml && sudo netplan apply
+
 6. **Ports**: keep 8131 (API), 8141 (panel) and 127.0.0.1:5000 (registry) free on the head. To use the idle GPU clock (§11), also
    8139 on every node (it takes requests from the head only).
 
@@ -191,6 +209,29 @@ nodes:                            # all 16 nodes
 - If your sample has `roles.pendant_links`, it is left over from an older format. It is no longer used (you may delete it).
   Which Pendants are used is decided by the expert part you choose at start (§9).
 
+**8-node TP8 standalone or 4-node TP4 standalone on a switch**: there are no Pendants, so leave out `pendant_link` and each node's `link`.
+Each node only needs `tp: {addr, gid}`.
+
+```yaml
+# 8-node TP8 standalone (on a switch)
+schema: 1
+user: k31
+host_root: /home/k31/expertatlas/kimi31
+tz: UTC
+head: 0
+nccl: {hca: rocep1s0f1, socket_ifname: enp1s0f1np1}
+registry_port: 5000
+roles: {tp_nodes: "0 1 2 3 4 5 6 7"}      # 4-node TP4 standalone: "0 1 2 3", and 4 nodes below
+nodes:
+  - {id: 0, name: node-0, addr: 10.0.0.10, tp: {addr: 10.0.1.10, gid: 3}}
+  - {id: 1, name: node-1, addr: 10.0.0.11, tp: {addr: 10.0.1.11, gid: 3}}
+  # ... (the remaining nodes in the same form)
+```
+
+With 4 nodes on a switch, adding the line `topology: full` treats them as switched without the automatic check for a direct ring (§4.1).
+To keep the source weights on several nodes, you can list the storage nodes' ids as `source_nodes: [0, 1, 2, 3]` (the `--source-nodes` of
+the bootstrap and of `pull-weights` writes the same line).
+
 ### 4.1 Switchless 4-Node DGX Spark Direct Ring (`TOPOLOGY=auto` / `ring4`)
 
 The 4-node configuration (`TP4` standalone Slice-8) also runs **without a 200GbE switch** on 4 NVIDIA DGX Sparks cabled directly in a 200 Gb/s ring (same engine, weights, High-Precision 2-Pass Decode, Vision, and Control Panel; RoCE decode collectives and prefill all-to-all relay the opposite rank's halves across both neighbors).
@@ -198,6 +239,17 @@ The 4-node configuration (`TP4` standalone Slice-8) also runs **without a 200GbE
 1. **Crossed Cabling & Per-Half `/24` Subnets**:
    - Connect **port 0 (`enp1s0f0np0` / `enP2p1s0f0np0`) of each node to port 1 (`enp1s0f1np1` / `enP2p1s0f1np1`) of the next node** around the ring (never port 0-to-0 or 1-to-1, which breaks NCCL subnet-aware routing).
    - Assign one distinct `/24` per cable and PCIe half (4 cables × 2 halves = 8 `/24` subnets, MTU 9000), and install `lldpd` (`sudo apt install lldpd`) on all 4 nodes. SSH and TCP rendezvous use the management LAN (`addr`), so opposite nodes need no direct cable.
+   - An example of netplan for one node (each cable end has its own address; give the other nodes theirs in the same form):
+
+     # /etc/netplan/60-k31-cx7.yaml (node-0)
+     network:
+       version: 2
+       ethernets:
+         enp1s0f0np0:   {addresses: [172.16.88.1/24], mtu: 9000}
+         enP2p1s0f0np0: {addresses: [172.16.89.1/24], mtu: 9000}
+         enp1s0f1np1:   {addresses: [172.16.92.2/24], mtu: 9000}
+         enP2p1s0f1np1: {addresses: [172.16.93.2/24], mtu: 9000}
+
 2. **Ring `topology.yaml`**:
    - Set `topology: auto` (or `ring4`) and `tp: true` on each node (`nccl` and `pendant_link` may be omitted). Under `auto`, every `check`, `topology-check`, and start validates cabling via LLDP + `/24` subnets and automatically orders the 4 ranks around the ring keeping `head` at rank 0 (`~/expertatlas/kimi31/bin/k31ctl.sh topology` prints the verdict).
 
@@ -218,6 +270,13 @@ nodes:
 
 3. **AArch64 Acquire-Fenced NCCL (Recommended on Ring)**:
    - Placing `libnccl.so.2.30.7` built from `v2.30.7-1` + `NVIDIA/nccl#2393` (`05d026f4`, `-gencode=arch=compute_121,code=sm_121`) at `~/fenced-nccl/libnccl.so.2.30.7` on all 4 nodes causes `k31ctl.sh` to bind-mount and preload it automatically on `ring4`.
+   - Without it, the engine starts with the runtime's own NCCL. On a ring it is strongly recommended, to prevent silent stops in long runs (it is not used on a switch).
+   - How to build it (on one DGX Spark, then copy it to all 4; needs the CUDA Toolkit and git):
+
+         git clone -b v2.30.7-1 https://github.com/NVIDIA/nccl.git && cd nccl
+         git fetch origin 05d026f4685c1c15f53f8f76af91766e3e0eb4b6 && git cherry-pick -n FETCH_HEAD
+         make -j src.build CUDA_HOME=/usr/local/cuda NVCC_GENCODE="-gencode=arch=compute_121,code=sm_121"
+         mkdir -p ~/fenced-nccl && cp build/lib/libnccl.so.2.30.7 ~/fenced-nccl/
 
 ## 5. Install (bootstrap)
 
@@ -232,10 +291,11 @@ act on their own root).
 
 What bootstrap does:
 
-1. Assembles the image on the head: it builds the runtime (`k31-runtime:r3`) from its publishers (a few minutes; the
+1. Assembles the image on the head: it builds the runtime (`k31-runtime:r4`) from its publishers (a few minutes; the
    internet is needed), puts the files over it as `k31:<Version>`, and checks each file against the sha256 in
    `MANIFEST.json` (`ASSEMBLED k31:<Version>`). The runtime is built once; later Versions reuse it.
 2. Checks every node: docker, NVIDIA Container Toolkit, sudo, python3, the root, the uid. A node passes when it shows `ok`.
+   It also creates the folders under the root on every node (`weights/parts`, `s8_cache`, `logs`, `dev`; on storage nodes also `source/maps`).
    At the same time, it uses sudo to put `/etc/tmpfiles.d/k31.conf` (a setting that creates `/run/k31` at every OS boot) on every node.
 3. Creates an ssh key for the launcher only, and adds one line to `~/.ssh/authorized_keys` on every node (`key added`; from the second time, `key kept`.
    The file as it was before the change is kept as `authorized_keys.bak-<date>-pre-k31launcher`).
@@ -246,11 +306,13 @@ What bootstrap does:
    of distribution, the output stops; when it finishes, the lines for each node appear all at once.
    If the image is already on every node (for example, the second time), it does not distribute, and this line does not appear.
 6. Runs the launcher (`LAUNCHER k31:<Version> on 8141: stopped`). The final `stopped` is the engine's state (the launcher is running).
+   It also puts the maps (`standard-map.bin`, `pendant4-map.bin`) in `source/maps/` on the head and the storage nodes, and installs the
+   idle GPU clock's daemon (`k31_clockd`, §11) on every node.
 
 **A new install ends with the following 2 ERROR lines (exit code 1). This is normal** (because there are no parts yet):
 
     ERROR EXPERTS: expert の部品を選ぶ（起動画面）
-    ERROR installed. Before the first start (normal on a new install): put the weights under …
+    ERROR installed. Before the first start (normal on a new install): download weights onto designated storage node(s) with '…/k31-install.sh pull-weights --profile <tp4|tp8|tp8-pen4|tp8-pen8>' …
 
 (The first line means: choose the expert part (launch screen).)
 
@@ -263,7 +325,7 @@ It passes if `TOPOLOGY OK` appears at the end. What `NG:` means:
 | Output | Meaning |
 |---|---|
 | `NG:user` | The `user` in the topology differs from that node's user |
-| `NG:no-<root>` | That node has no root (§3, item 1) |
+| `NG:no-<root>` | That node has no root, or it cannot be created (§3, item 1) |
 | `NG:tp-addr-not-<address>` | The address in the topology is not on the NCCL network |
 | `NG:gid-<number>-not-RoCEv2-IPv4` | That GID number is not RoCE v2 IPv4 (fix the number with the method in §4) |
 | `NG:link-<address>-not-here` | The cable address is not on that node |
@@ -273,8 +335,8 @@ It passes if `TOPOLOGY OK` appears at the end. What `NG:` means:
 To fix the topology after installing, edit `~/expertatlas/kimi31/conf/topology.yaml` directly and run topology-check again
 (if you pass a different my-topology.yaml to bootstrap, it prints "is there and differs" and stops).
 
-For the panel, open `http://<head management address>:8141/panel` in a browser. Use the switch at the top to choose the "Inference", "Links", "Weights"
-and "Engine settings" screens. For English, use `http://<head>:8141/panel?lang=en`.
+For the panel, open `http://<head management address>:8141/panel` in a browser. Use the switch at the top to choose the "Inference", "Architecture", "Links",
+"Engine settings" and "Guide" screens. For English, use `http://<head>:8141/panel?lang=en`.
 
 **The panel and the API have no authentication**. Use them only inside a trusted LAN, and do not expose them to the internet.
 
@@ -334,7 +396,7 @@ alongside other work). On the head, put the following under `<root>/source/` at 
 - If the head has no internet connection, download on another machine and carry the whole folder (without changing the file names or sizes)
   to the same path on the head with rsync or similar.
 
-**Place the maps** (in the package folder; you may place both):
+**The maps** (both) are placed in `source/maps/` on the head and the storage nodes by the bootstrap. Only to place them again by hand, in the package folder:
 
     mkdir -p ~/expertatlas/kimi31/source/maps && cp standard-map.bin pendant4-map.bin ~/expertatlas/kimi31/source/maps/
 
@@ -345,7 +407,7 @@ alongside other work). On the head, put the following under `<root>/source/` at 
     (cd ~/k31-x3 && sha256sum -c SHA256SUMS) && mv ~/k31-x3/exl3-3-v3 ~/expertatlas/kimi31/source/
 
 - The location is `source/exl3-3-v3/` (1,472 files). The package has the list of names and sizes, so it is registered once you place it.
-- Use the map `pendant4-map.bin` ("Place the maps" above).
+- Use the map `pendant4-map.bin` ("The maps" above).
 - If you cannot place it on the head together with the original model, follow the order in §8 "When storage is short".
 
 **Additions for 8-node (`TP8` `exl3-2+arq`) and 4-node (`TP4` `exl3-1+2+arq`), or automated download with `pull-weights`**:
@@ -353,6 +415,18 @@ alongside other work). On the head, put the following under `<root>/source/` at 
 With `k31-install.sh pull-weights`, you can download and SHA256-verify all required weights directly into `<root>/source/` on your designated storage node(s) (`--source-nodes`, folder-level distribution across multiple nodes supported) without installing `pipx` on the host:
 
     ~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp8 --source-nodes "0"   # 8-node TP8 (--profile tp4 for 4-node TP4, tp8-pen4 for 12-node)
+
+To spread them over several nodes, say which folder goes to which node with `--on <key>=<node id>` (run from a terminal without `--on`, it asks for each one).
+An example for 4-node TP4 where only node 0 is a 4 TB model:
+
+    ~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp4 --source-nodes "0,1,2,3" \
+      --on original=0 --on exl3-2=1 --on ne-exl3=1 --on dspark=1 --on arq-r2=2 --on exl3-1=3 --on arq-r1=3
+
+- Before downloading, `pull-weights --list` shows the keys and sizes, and the same command with `--dry-run` only checks the placement and the free space.
+- If it is interrupted, run the same command again: files already verified are skipped and the download goes on from there.
+- To use a Hugging Face token, set it in the environment variable `HF_TOKEN`, or pass it on standard input with `--hf-token-stdin`
+  (it does not appear on any command line).
+- The first start cuts and distributes directly from each storage node.
 
 Or manually with `hf download` (1,472 files each, moved under `<root>/source/` after verification):
 
@@ -388,8 +462,8 @@ The figures were measured on the maker's fleet (8 TP nodes + 8 Pendant nodes, ex
 hardly changes between BF16 and EXL3 6bit. Using EXL3 6bit also needs ne-exl3-v3.
 
 **How to check**: the package has a list of the names and sizes of these 4. When you put them at the paths above, the launcher checks them in
-the background and registers them (about 1 minute after you place them, even without opening the panel). You can see the result in
-① Weights and map files on the "Weights" screen, or with `~/expertatlas/kimi31/bin/k31-weights status` (if nothing is registered yet, status prints nothing).
+the background and registers them (about 1 minute after you place them, even without opening the panel). You can see the result
+with `~/expertatlas/kimi31/bin/k31-weights status` (if nothing is registered yet, status prints nothing).
 
 - Anything that matches the list becomes "Registered" right away, without being read again.
 - Anything at the paths above that does not match (a copy in progress, a different revision) shows "Does not match the list" and is not used. Check that
@@ -553,9 +627,9 @@ the whole original model is used, so about 1.71 TB is needed even in this order.
 On the "Inference" screen's `[ LAUNCH ]` card, pick **1) Nodes** → **2) Weight format**, then press **3) `Check` or `Start`**
 (the **`Guide`** tab in the top bar also shows directory layout, required files, and launch instructions).
 
-- **1) Nodes (`使うノード`)**: 8 fixed TP nodes plus your choice of Pendants via presets (`8n` = TP8-only Slice-8 / `12n` = 4 Pendants recommended / `16n` = all 8 Pendants) or individual Pendant checkboxes (any 2–8 Pendant subset is supported).
+- **1) Nodes (`使うノード`)**: choose with presets (`4 nodes` = TP4 standalone / `8n` = TP8 standalone, Slice-8 without Pendants / `12n` = 4 Pendants recommended / `16n` = all 8 Pendants) or individual Pendant checkboxes (any 2–8 Pendant subset is supported).
 - **2) Weight format & primary options**:
-  - **expert**: choose `EXL3 3-bit + MXFP4 (3/4-bit mixed)` (recommended on 12 nodes), `EXL3 3-bit`, `MXFP4 (4-bit)` (for 15–16 nodes), `EXL3 3-bit + ARQ`, or `EXL3 2-bit + ARQ (Slice-8)` (8-node TP8 standalone).
+  - **expert**: choose `EXL3 3-bit + MXFP4 (3/4-bit mixed)` (recommended on 12 nodes), `EXL3 3-bit`, `MXFP4 (4-bit)` (for 15–16 nodes), `EXL3 3-bit + ARQ`, `EXL3 2-bit + ARQ (Slice-8)` (8-node TP8 standalone only), or `EXL3 1/2-bit + ARQ` (4-node TP4 standalone only, `exl3-1+2+arq`).
   - **non-expert**: `BF16` or `EXL3 5bit` (recommended: ~20 % faster decode, expands default KV to 1,310,720 tokens). **head** (output layer): `BF16` or `EXL3 6bit`. **DSpark**: `On` / `Off`.
   - **SpecTree**: tree draft verification mode when DSpark is on (`Auto` [recommended, default] / `By config` / `On` / `Off`; also switchable live on `[ NODE ]`).
   - **KV size** & **Concurrent inference**: pick total shared KV pool capacity (`Auto` or explicit tokens) and parallel lanes (`1..8`) directly.
@@ -582,9 +656,13 @@ Node selection, weight selection, standalone pre-check, and startup (including a
     ~/expertatlas/kimi31/bin/k31-launch start --check               # start (auto-slices/transfers if missing) -> wait for RUNNING -> health check
     ~/expertatlas/kimi31/bin/k31-launch status                      # running (ready)
 
-    # Example 2: Switch to 16-node MXFP4, 8-node TP8 standalone (Slice-8), or 4-node TP4 (1/2/3/4-bit VRAM-resident)
-    ~/expertatlas/kimi31/bin/k31-launch choose --pendants all --format mxfp4 --non-expert exl3-5
-    ~/expertatlas/kimi31/bin/k31-launch choose --pendants none --format exl3-3+mxfp4 --non-expert exl3-5
+    # Example 2: Switch to another configuration
+    # 16-node MXFP4 (TP8 + 8 Pendants)
+    ~/expertatlas/kimi31/bin/k31-launch choose --tp 8 --pendants all --format mxfp4 --non-expert exl3-5
+    # 8-node TP8 standalone, recommended (2/3/4-bit, Slice-8 + ARQ)
+    ~/expertatlas/kimi31/bin/k31-launch choose --tp 8 --pendants none --format exl3-2+arq --non-expert exl3-5 --head exl3-6
+    # 4-node TP4 standalone, recommended (1/2/3/4-bit, all resident, Slice-8 + ARQ)
+    ~/expertatlas/kimi31/bin/k31-launch choose --tp 4 --pendants none --format exl3-1+2+arq --non-expert exl3-5 --head exl3-6
     # Live 0 ms toggle between 1-Pass and High-Precision 2-Pass Decode on 4-node TP4 without restart:
     curl -X POST http://<head>:8131/v1/schedule -H 'Content-Type: application/json' -d '{"two_pass": true}'
 
@@ -906,8 +984,8 @@ Example (always call one of the tools / call a chosen tool once; add one of the 
   node's GPU at 300 MHz. When the next request comes, it puts them back before the engine gets it (it waits for every node's
   answer: a few ms). On [ NODE ], a moon mark is shown before the name of a node whose GPU is at 300 MHz or below (also while the
   engine is stopped, if the GPU rests at a low clock).
-  A small daemon (`k31_clockd`, a systemd service run as root) is put on every node once; each node's sudo must work without a
-  password:
+  A small daemon on every node (`k31_clockd`, a systemd service run as root) does this. The bootstrap and `upgrade` install it, so you
+  need these commands only to install it again, look at it or remove it (each node's sudo must work without a password):
 
       ~/expertatlas/kimi31/bin/k31-install.sh clockd install      # on every node (--nodes "ids ..." for some)
       ~/expertatlas/kimi31/bin/k31-install.sh clockd status       # each node's state and clock
@@ -922,7 +1000,7 @@ Example (always call one of the tools / call a chosen tool once; add one of the 
   started again if it falls). "Clock control ● running nodes/all" under the [ NODE ] title shows how it is (also while the engine
   is stopped). The dot is green when it runs on every node, amber when a node's is stopped, not answering, missing or older, and
   grey when no node has it or it is off. A node with a problem gets a "!" before its name; its row's tooltip says why. "Older"
-  means the node's `k31_clockd.py` differs from this Version's: an upgrade does not replace the daemon, so run
+  means the node's `k31_clockd.py` differs from this Version's: `upgrade` replaces it, but if the mark stays, run
   `clockd install` again.
 - **Remove a part** (not in the panel; stop the engine first): `~/expertatlas/kimi31/bin/k31-weights remove <part> --confirm <part>`.
   A part used in the current launch settings cannot be removed. Removed parts are only moved to `~/trash/<date>/` on each node, so delete that to free space.
@@ -952,6 +1030,7 @@ Example (always call one of the tools / call a chosen tool once; add one of the 
 | Command | What it does |
 |---|---|
 | `~/expertatlas/kimi31/bin/k31-install.sh status` | Version, launcher and registry state |
+| `~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile <tp4\|tp8\|tp8-pen4\|tp8-pen8> [--source-nodes "…"] [--on KEY=ID …] [--dry-run]`, `pull-weights --list` | Download the source weights from Hugging Face into `source/` on the storage nodes and check their SHA256. `--list` lists them, `--dry-run` only checks (§6) |
 | `~/expertatlas/kimi31/bin/k31-install.sh topology-check` | Check the topology against the actual nodes |
 | `~/expertatlas/kimi31/bin/k31-install.sh push <Version> [--nodes "ids …"]` | Distribute a Version to every node (or specified nodes) and verify it |
 | `~/expertatlas/kimi31/bin/k31-install.sh upgrade <Version> [--restart] [--nodes "ids …"]` | Switch to a Version |
@@ -969,7 +1048,7 @@ Example (always call one of the tools / call a chosen tool once; add one of the 
 | `~/expertatlas/kimi31/bin/k31-launch status` | Engine state, Version, and selected node & weight settings (same as `[ LAUNCH ]` and `[ NODE ]`) |
 | `~/expertatlas/kimi31/bin/k31-launch dist-check` (alias `precheck`) | Run standalone the exact pre-launch check performed on `Start` (config, 128 GB RAM estimate, per-node link/GPU/RAM, and container/weight placement) |
 | `~/expertatlas/kimi31/bin/k31-launch parts` | Parts (verified or not) and saved weight sets |
-| `~/expertatlas/kimi31/bin/k31-launch choose --pendants <pen4\|all\|none\|id,…> --format <exl3-3+mxfp4\|exl3-3\|mxfp4\|exl3-3+arq\|exl3-2+arq> [--non-expert bf16\|exl3-5] [--head bf16\|exl3-6] [--dspark 1\|0] [--spec-tree auto\|config\|on\|off] [--kv-size N] [--lanes 1..8] [--live-mix 1\|0]` | Select nodes to use and weight format (same as `[ LAUNCH ]`) |
+| `~/expertatlas/kimi31/bin/k31-launch choose [--tp 4\|8] --pendants <pen4\|all\|none\|id,…> --format <exl3-3+mxfp4\|exl3-3\|mxfp4\|exl3-3+arq\|exl3-2+arq\|exl3-1+2+arq> [--non-expert bf16\|exl3-5] [--head bf16\|exl3-6] [--dspark 1\|0] [--spec-tree auto\|config\|on\|off] [--kv-size N] [--lanes 1..8] [--live-mix 1\|0]` | Select nodes to use and weight format (same as `[ LAUNCH ]`) |
 | `~/expertatlas/kimi31/bin/k31-launch choose --experts <part\|only>` / `--combo <combination> [--placement <placement>\|none] [--mix <table>]` | Directly select a specific part, combination, placement, or allocation (`--set <name>` applies a saved set) |
 | `~/expertatlas/kimi31/bin/k31-launch choose --usage <usage data\|none>` | Choose the usage data read at start (default `none`; `--learn` also accepted) |
 | `~/expertatlas/kimi31/bin/k31-launch save <name>` | Save the current choice as a weight set (same as "Save as") |
@@ -1001,7 +1080,7 @@ Example (always call one of the tools / call a chosen tool once; add one of the 
 
 | Term | Meaning |
 |---|---|
-| TP | The 8 nodes of the engine core (tensor parallel). The rank-0 node is the head |
+| TP | The 8 nodes of the engine core (4 in TP4 standalone; tensor parallel). The rank-0 node is the head |
 | head (node) | The TP rank-0 node. It also runs the front, the panel and the registry |
 | Output layer (lm_head) | The last layer of the model. "head BF16 / EXL3 6bit" on the screen refers to this |
 | Pendant | A node that computes only some of the experts. Connected directly to one TP node |

@@ -52,7 +52,7 @@ Before you install, know that:
   - Runs Kimi K3.1-Pro on **4 nodes without Pendants** via zero-reconversion Dual-Half `Slice-8` (`s(2r)` + `s(2r+1)`), keeping all `82,432` experts resident in VRAM (`4,456` top-KL/boundary experts directly in `EXL3 2-bit` + `77,976` `EXL3 1-bit` + dynamic `2-bit` hot pool + `3/4-bit ARQ` buddy pool): **`465–568 tok/s` prefill** (5-stage pipeline: early-router `O_DIRECT`, KL-adaptive `CAP=64`, `2×(M/2)` ping-pong RoCE overlap, direct-BF16 multi-MoE combine, background `EXL3` fold) and **`23.7–60.9 tok/s` 1-Pass decode**.
   - **High-Precision `2-Pass Self-SpecTree Decode` (`0.0 MB` extra VRAM)**: borrows only the rarest-routed `168` `1-bit` tail slots per layer (`rcal` frequency order, leaving `93.6 %` of routed hits untouched) to form **`8,696` `>= 2-bit` + `4,726` `4-bit Direct R2` slots**, boosts near-tie decision tokens (`margin < 0.85`), grafts 2nd/3rd-place `DSpark` branches into a single `M <= 16` CUDA-Graph tree verification (`86.5–100 %` acceptance), and bypasses high-confidence chunks (`margin >= 2.40`) in **`0.00 ms`**. Cuts `8× NVIDIA B300` teacher-logits Assistant KLD by **`3.57×` (`0.09313 → 0.02609`, Top-1 `89.62 % → 94.83 %`, outperforming `1.15-bit` `E8-1.15bpw`'s `0.07391 / 90.54 %` by `2.83×` / `+4.29 pt`)** at **`13.5–14.4 tok/s` (peak `17.7`)**, toggleable in **`0 ms` live** on the panel or per request (`"k31_high_precision": true`).
 - **8-node `TP8` simultaneous `2/3/4-bit EXL3 + ARQ` buddy pool & `1.31M KV` (`DCP=8`)**:
-  - Simultaneous 3-tier `EXL3 2-bit` (100 % VRAM-resident) + `ARQ 3-bit R1` & `4-bit Direct R2` buddy pool (`5.60 GB/rank`, `60 %` 4-bit share) on 8 standalone TP nodes, achieving **`0.01500`–`0.01849` Assistant KLD / `94.74–95.77 %` Top-1** (`4.0–4.9×` lower KLD than `E8-1.15bpw`) and full **`1.31M` KV (`DCP=8`)** support.
+  - Simultaneous 3-tier `EXL3 2-bit` (100 % VRAM-resident) + `ARQ 3-bit R1` & `4-bit Direct R2` buddy pool (`60 %` 4-bit share) on 8 standalone TP nodes. The default number of promotion slots (`PROMO_TP8_ARQ=0`, automatic) is computed from the KV size so that about 3 GB stays free after the start (`6,293` slots, about `4.7 GB/rank`, at KV `1,048,576`; `4,926` slots, about `3.7 GB/rank`, at KV `1,310,720`), and can be set before a start; unused KV memory is also lent to promotion. Measured at `5.60 GB/rank`: **`0.01500`–`0.01849` Assistant KLD / `94.74–95.77 %` Top-1** (`4.0–4.9×` lower KLD than `E8-1.15bpw`) and full **`1.31M` KV (`DCP=8`)** support.
 - **Zero-VRAM kernel & collective speedups across `TP8` & `TP8 + Pen4` (`K31_TP8_FAST=1`, default)**:
   - KDA 69-layer 4-way wide `EXL3` fold + 2-way `[fa|b]` BF16 GEMM; MLA 24-layer 4-way `[qa|kva|ix_wk|ix_wp]` BF16 GEMM; Layer-0 Dense MLP 2-way fold + 92-layer `G_FRONT` / `G_LU` 8-way wide fold; `TP8 + Pen4` zero-`FP32`-bounce direct `BF16` `AS_M(c)` combine + binary-searched `pex_k_scatter_add_y16_chunk`; and zero-`AllGather` greedy decode.
   - Accelerates 8-node `TP8` 8K/16K prefill by **`+13.8–14.2 %` (`789–821 → 901–934 tok/s`)** and greedy decode by **`+10.3 %` (`29.3 → 32.3 tok/s`, peak `33.7`)**, and raises 12-node `TP8 + Pen4` (`0.00712` Assistant KLD = **`10.39×` lower than `E8-1.15bpw`**, `97.54 %` Top-1) greedy decode to **`35.1–35.4 tok/s` mean (`37.5 tok/s` peak)** with **`0.0 MB` extra VRAM**.
@@ -131,9 +131,10 @@ Before you install, know that:
 
 ## How it runs
 
-- **8 TP nodes** run the engine: each holds 1/8 of every non-expert matrix and its share of the experts. The first one,
+- **8 TP nodes** (4 in the TP4 standalone setup) run the engine: each holds an equal share of every non-expert matrix and
+  its share of the experts (all of them are on the TP nodes when there is no Pendant). The first one,
   the **head**, also runs the API (port 8131), the panel (8141) and the image registry.
-- **Pendant nodes** (8, or 4) each sit on their own cable to one TP node and compute their share of the experts.
+- **Pendant nodes** (8, or 4; none in the 8-node TP8 and 4-node TP4 standalone setups) each sit on their own cable to one TP node and compute their share of the experts.
 - **DSpark**, a small draft model, guesses the next tokens; the model checks them in one pass (a *weight cycle*) and
   keeps what is right, so decoding is about 1.5–2 times as fast with the same output.
 - **Copy drafts**: when the answer writes out again text that is already in the conversation (a file or a document
@@ -169,10 +170,15 @@ sustained decode 25–27 tok/s, a step 59.7 ms (1 row) to 121.65 ms (8 rows).
 
 ## What you need
 
-- DGX Spark ×16 (or ×12), DGX OS. The head needs about 1.71 TB free (a 4 TB model); the other nodes about 110 GB.
-  12 nodes with 3/4-bit mixing: the head about 1.75–2.85 TB (the lower if you place the sources one at a time), the other
+- DGX Spark ×4, ×8, ×12 or ×16, DGX OS. The disk space depends on the setup (breakdown in the guide, §2):
+  - 16 nodes: the head about 1.71 TB free (a 4 TB model), the other nodes about 110 GB.
+  - 12 nodes with 3/4-bit mixing: the head about 1.75–2.85 TB (the lower if you place the sources one at a time), the other
   TP nodes about 215 GB, the Pendants about 255 GB.
-- TP nodes: one CX7 port on a 200G switch. Each Pendant: its own CX7 cable to one TP node.
+  - 8 nodes (TP8 standalone): about 3.31 TB of source weights in all, and about 230 GB of cut weights on each node.
+  - 4 nodes (TP4 standalone): about 3.65 TB of source weights in all, and about 540 GB of cut weights on each node. That does
+    not fit on one node even with 4 TB, so spread the sources over several nodes (`--source-nodes`); the node that holds the
+    original model (1.56 TB) has to be a 4 TB model.
+- TP nodes: one CX7 port on a 200G switch (4 nodes also run as a switchless ring, guide §4.1). Each Pendant: its own CX7 cable to one TP node.
 - docker and the NVIDIA Container Toolkit (GPU containers without sudo), python3, zstd, passwordless sudo, ssh from the
   head to every node.
 - The internet on the head while installing: Docker Hub, NVIDIA's CUDA repository, Ubuntu, PyPI (the runtime, a few
@@ -192,7 +198,7 @@ sustained decode 25–27 tok/s, a step 59.7 ms (1 row) to 121.65 ms (8 rows).
 Then, on the head:
 
 1. **Place base weights** under `~/expertatlas/kimi31/source/` on `head` or designated storage nodes (`~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp4|tp8|tp8-pen4|tp8-pen8 --source-nodes "<node_id,...>"` downloads and SHA256-verifies them from Hugging Face automatically; maps come from this package; see the panel's `Guide` tab for exact paths and commands).
-2. **Select nodes & weights, then Start**: on the panel (`http://<head>:8141/panel?lang=en`), pick **Nodes** (`8n` / `12n` / `16n`, etc.) and **Weight format** on `[ LAUNCH ]`, optionally press **`Check`** to run the pre-flight check standalone, and press **`Start`** (or via CLI: `k31-launch choose --pendants pen4 --format exl3-3+mxfp4 --non-expert exl3-5`, `k31-launch dist-check`, `k31-launch start --check`). The first start cuts & distributes slices automatically (~20 min); subsequent starts boot directly (~3.5 min) with zero transfers (if `head` disk space is tight, `k31-weights make` can still cut one source at a time).
+2. **Select nodes & weights, then Start**: on the panel (`http://<head>:8141/panel?lang=en`), pick **Nodes** (`4 nodes` / `8n` / `12n` / `16n`, etc.) and **Weight format** on `[ LAUNCH ]`, optionally press **`Check`** to run the pre-flight check standalone, and press **`Start`** (or via CLI: `k31-launch choose --pendants pen4 --format exl3-3+mxfp4 --non-expert exl3-5`, `k31-launch dist-check`, `k31-launch start --check`). The first start cuts & distributes slices automatically (~20 min); subsequent starts boot directly (~3.5 min) with zero transfers (if `head` disk space is tight, `k31-weights make` can still cut one source at a time).
 3. **Use the API / `[ CHAT ]`**: OpenAI-compatible at `http://<head>:8131/v1` (model `kimi-k3.1-pro`) or `[ CHAT ]` on the panel.
 
 Each step, the screens and the commands are in the guide.
@@ -238,7 +244,8 @@ Deep Learning Container License, the CUDA runtime and cuBLAS under the CUDA Tool
 the Python packages from PyPI, the registry image from Docker Hub), each under its own license, which applies to you as
 you install it: `THIRD_PARTY_NOTICES.md` lists them.
 
-The model and every weight cut from it (the parts, the EXL3 5-bit non-experts, the EXL3 3-bit experts) are under the
+The model and every weight made from it (the cut parts, the EXL3 5-bit non-experts, the EXL3 3-bit, 2-bit and 1-bit
+experts, the ARQ residuals R1 and R2) are under the
 Kimi K3.1-Pro License (Moonshot AI, `LICENSE` in the model's folder): keep its copyright and permission notice with every
 copy; a Model-as-a-Service business over 20 million US dollars a year needs an agreement with Moonshot AI, and a product
 over 100 million monthly users or 20 million US dollars a month must display "Kimi K3.1-Pro" (internal use excepted).

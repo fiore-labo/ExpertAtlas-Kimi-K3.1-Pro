@@ -50,7 +50,7 @@ Kimi K3.1-Pro を DGX Spark のクラスタで動かせること自体に意味�
   - 再変換不要の Dual-Half `Slice-8`（`s(2r)` + `s(2r+1)`）により **Pendant なしの 4 台** で全 `82,432` expert を VRAM に 100 % 常駐（高 KL・境界層の `4,456` 個を 1bit 重複なしの `EXL3 2-bit`、残り `77,976` 個を `EXL3 1-bit` ＋ 動的 `2-bit` ホットプール ＋ `3/4-bit ARQ` バディプール）：5 段パイプライン（先行ルータ `O_DIRECT`、KL 適応 `CAP=64`、`2×(M/2)` 往復 RoCE 重複、直接 BF16 結合、裏 `EXL3` Fold）により **Prefill `465〜568 tok/s`**・**通常 1パス Decode `23.7〜60.9 tok/s`** を実現しました。
   - **高精度 2パス Self-SpecTree Decode（追加 VRAM `0.0 MB`）**: 実ルーティング頻度（`rcal`）順で各層の最下位 `168` 個の超低頻度 `1-bit` 枠のみをインプレース借用（ヒット率 `93.6 %` の上位枠は無傷で保護）して **`8,696` 個の `>= 2-bit` ＋ `4,726` 個の `4-bit Direct R2` 直行枠** を構築。迷いトークン（`margin < 0.85`）の優先 4bit 昇格、2位/3位候補枝を接ぎ木した `M <= 16` CUDA Graph 単発木検証（採択率 `86.5〜100 %`）、および高確信チャンク（`margin >= 2.40`）の **`0.00 ms` ゼロコスト・バイパス** により、`8× NVIDIA B300` 教師ロジットの応答 KLD を **`1 / 3.57`（`0.09313 → 0.02609`、Top-1 `89.62 % → 94.83 %`、`1.15-bit` の `E8-1.15bpw` 比で誤差 `1 / 2.83`・`+4.29 pt`）** へ劇的に改善し、**`13.5〜14.4 tok/s`（最速 `17.7`）** で動作します（パネルまたはリクエスト単位の `"k31_high_precision": true` で稼働中 **`0 ms` 即時切替**）。
 - **8 台 `TP8` 同時 `2/3/4-bit EXL3 + ARQ` バディプール ＆ `1.31M KV`（`DCP=8`）対応**:
-  - 8 台単体で `EXL3 2-bit` 100 % 常駐 ＋ `ARQ 3-bit R1` / `4-bit Direct R2` 同時バディプール（`5.60 GB/rank`、4bit 比率 `60 %`）に対応し、応答 KLD **`0.01500〜0.01849` / Top-1 `94.74〜95.77 %`**（`E8-1.15bpw` 比 `4.0〜4.9 倍` 低誤差）および **`1.31M` KV（`DCP=8`）** をサポートしました。
+  - 8 台単体で `EXL3 2-bit` 100 % 常駐 ＋ `ARQ 3-bit R1` / `4-bit Direct R2` 同時バディプール（4bit 比率 `60 %`）に対応しました。昇格枠の既定（`PROMO_TP8_ARQ=0`＝自動）は、起動後の空きメモリが約 3 GB になるように KV サイズから計算し（KV `1,048,576` で `6,293` 枠・約 `4.7 GB/rank`、KV `1,310,720` で `4,926` 枠・約 `3.7 GB/rank`）、起動前に枠数を指定することもできます。未使用の KV 領域も一時的に昇格に使います。測定時の条件（`5.60 GB/rank`）で、応答 KLD **`0.01500〜0.01849` / Top-1 `94.74〜95.77 %`**（`E8-1.15bpw` 比 `4.0〜4.9 倍` 低誤差）および **`1.31M` KV（`DCP=8`）** をサポートしました。
 - **`TP8` 単体 ＆ `TP8 + Pen4` のゼロ追加 VRAM 高速化（`K31_TP8_FAST=1` 既定）**:
   - KDA 69 層 4-way ワイド融合 ＋ `[fa|b]` 融合、MLA 24 層 4-way `[qa|kva|ix_wk|ix_wp]` 融合、Layer 0 Dense MLP ＆ 92 層 MoE `G_FRONT` / `G_LU` 8-way 一括融合、`TP8 + Pen4` のゼロ FP32 バウンス直結 BF16 PEX チャンク加算（`pex_k_scatter_add_y16_chunk`）、および Greedy Decode の毎ステップ 8 台 `AllGather` 撤廃を実装。
   - 8 台 `TP8` の 8K/16K Prefill を **`+13.8〜14.2 %`（`789〜821 → 901〜934 tok/s`）**・Decode を **`+10.3 %`（`29.3 → 32.3 tok/s`、最速 `33.7`）** 高速化し、12 台 `TP8 + Pen4`（応答 KLD `0.00712` ＝ `E8-1.15bpw` 比 **`1 / 10.39`**、Top-1 **`97.54 %`**）の Decode を **平均 `35.1〜35.4 tok/s`（最速 `37.5 tok/s`）** へ引き上げました（追加 VRAM `0.0 MB`）。
@@ -122,9 +122,10 @@ Kimi K3.1-Pro を DGX Spark のクラスタで動かせること自体に意味�
 
 ## 動き方
 
-- **TP の 8 台**がエンジンの本体です。non-expert の行列を 8 つに分けて 1 つずつ持ち、expert の一部も持ちます。
+- **TP の 8 台**（TP4 単体の構成では 4 台）がエンジンの本体です。non-expert の行列を台数で分けて 1 つずつ持ち、expert の一部
+  （Pendant なしの構成ではすべて）も持ちます。
   1 台目の **head** は、API（8131）、パネル（8141）、イメージの配布役も動かします。
-- **Pendant**（8 台か 4 台）は、それぞれ TP の 1 台とケーブルで直結し、受け持ちの expert の計算をします。
+- **Pendant**（8 台か 4 台。8 台の TP8 単体と 4 台の TP4 単体では使いません）は、それぞれ TP の 1 台とケーブルで直結し、受け持ちの expert の計算をします。
 - 下書き役の小さなモデル **DSpark** が次のトークンを予想し、本体が 1 回の計算（ウェイトサイクル）でまとめて確かめます。
   当たった分だけ一度に進むので、出力は同じまま decode が 1.5〜2 倍ほど速くなります。
 - **コピーの下書き**: 会話の中にある文章を書き直して出すとき（ファイルや文書を少し変えて全体を出すなど）は、その文章が
@@ -158,9 +159,13 @@ Kimi K3.1-Pro を DGX Spark のクラスタで動かせること自体に意味�
 
 ## 用意するもの
 
-- DGX Spark 16 台（または 12 台）、DGX OS。head には約 1.71 TB の空き（SSD が 4 TB の機種）、ほかの台は約 110 GB。
-  12 台・3/4 bit の混成では、head 約 1.75〜2.85 TB（元を 1 つずつ置けば少ない方）、ほかの TP 約 215 GB、Pendant 約 255 GB。
-- TP の台: CX7 の片方のポートを 200G のスイッチに。Pendant: CX7 のケーブルで TP の 1 台と直結。
+- DGX Spark 4 台・8 台・12 台・16 台のどれか、DGX OS。必要なディスクは構成で違います（内訳は手引き §2）。
+  - 16 台: head に約 1.71 TB の空き（SSD が 4 TB の機種）、ほかの台は約 110 GB。
+  - 12 台・3/4 bit の混成: head 約 1.75〜2.85 TB（元を 1 つずつ置けば少ない方）、ほかの TP 約 215 GB、Pendant 約 255 GB。
+  - 8 台（TP8 単体）: 元のウェイトが合計約 3.31 TB、切り分けたあとの分が 1 台あたり約 230 GB。
+  - 4 台（TP4 単体）: 元のウェイトが合計約 3.65 TB、切り分けたあとの分が 1 台あたり約 540 GB。4 TB の機種でも 1 台には
+    入りきらないので、元のウェイトは複数の台に分けて置きます（`--source-nodes`）。元のモデル（1.56 TB）を置く台は 4 TB の機種にします。
+- TP の台: CX7 の片方のポートを 200G のスイッチに（4 台なら、スイッチなしの直結リングでも動きます。手引き §4.1）。Pendant: CX7 のケーブルで TP の 1 台と直結。
 - docker と NVIDIA Container Toolkit（sudo なしで GPU のコンテナが動くこと）、python3、zstd、パスワードなしの sudo、
   head から全台への ssh。
 - インストールの間、head からインターネットにつながること。Docker Hub、NVIDIA の CUDA のリポジトリ、Ubuntu、PyPI
@@ -180,7 +185,7 @@ Kimi K3.1-Pro を DGX Spark のクラスタで動かせること自体に意味�
 このあと head で:
 
 1. **ベースウェイトを入手**して `head`（または指定した保存ノード）の `~/expertatlas/kimi31/source/` に置く（`~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp4|tp8|tp8-pen4|tp8-pen8 --source-nodes "<ノードID,...>"` で Hugging Face から自動取得・SHA256 照合可。マップはこの一式から。パネル上部の `使い方` タブに一覧とコマンド例あり）。
-2. **ノードとウェイトを選んで起動する**: パネル（`http://<head>:8141/panel`）の `[ LAUNCH ]` で **使うノード**（`8台` / `12台` / `16台` 等）と **ウェイト形式** を選び、任意で **`チェック`** を押して確認したあと **`起動`** を押す（コマンドでは `k31-launch choose --pendants pen4 --format exl3-3+mxfp4 --non-expert exl3-5` → `k31-launch dist-check` → `k31-launch start --check`）。初回は `source/` から自動で切り出し・転送され（約 20 分）、2 回目以降は転送ゼロで約 3.5 分で起動します（head の空きが足りないときは `k31-weights make` で元を 1 つずつ順番に切り分けることも可能）。
+2. **ノードとウェイトを選んで起動する**: パネル（`http://<head>:8141/panel`）の `[ LAUNCH ]` で **使うノード**（`4台` / `8台` / `12台` / `16台` 等）と **ウェイト形式** を選び、任意で **`チェック`** を押して確認したあと **`起動`** を押す（コマンドでは `k31-launch choose --pendants pen4 --format exl3-3+mxfp4 --non-expert exl3-5` → `k31-launch dist-check` → `k31-launch start --check`）。初回は `source/` から自動で切り出し・転送され（約 20 分）、2 回目以降は転送ゼロで約 3.5 分で起動します（head の空きが足りないときは `k31-weights make` で元を 1 つずつ順番に切り分けることも可能）。
 3. **API / [ CHAT ] を使う**: `http://<head>:8131/v1` の OpenAI 互換 API（モデル名 `kimi-k3.1-pro`）、またはパネル内の `[ CHAT ]`。
 
 それぞれの手順、画面、コマンドは手引きにあります。
@@ -222,7 +227,7 @@ MIT License です。この 2 つのほかに第三者のソフトウェアは�
 CUDA の runtime と cuBLAS（CUDA Toolkit EULA）、Ubuntu のパッケージ、PyPI の NCCL と Python のパッケージ、Docker Hub の
 registry のイメージです。それぞれのライセンスが、入れる人に直接かかります（一覧は `THIRD_PARTY_NOTICES.md`）。
 
-モデルと、そこから切ったウェイト（部品、EXL3 5bit の non-expert、EXL3 3bit の expert）は Kimi K3.1-Pro License（Moonshot AI、
+モデルと、そこから作ったすべてのウェイト（切り分けた部品、EXL3 5bit の non-expert、EXL3 3bit / 2bit / 1bit の expert、ARQ 残差 R1 / R2）は Kimi K3.1-Pro License（Moonshot AI、
 モデルのフォルダの `LICENSE`）です。写しには必ず著作権表示と許諾の文を付けてください。年 2,000 万米ドルを超える
 Model-as-a-Service の事業は Moonshot AI との契約が要り、月間 1 億ユーザーまたは月 2,000 万米ドルを超える製品は
 「Kimi K3.1-Pro」と表示する必要があります（社内での利用は除く）。DSpark のモデル（Inferact）も同じライセンスです

@@ -12,7 +12,7 @@
 | 3 | 事先准备（所有节点） | 1〜2 小时 [估计] |
 | 4 | 编写拓扑 | 30 分钟 [估计] |
 | 5 | 安装（bootstrap） | 几分钟到十几分钟 [估计] |
-| 6 | 获取权重（各配置所需的权重） | 下载 1.56 TB（1 Gbps 下约 3.5 小时）。12 台的配置还需另外 1.02 TB |
+| 6 | 获取权重（各配置所需的权重） | 下载 1.56 TB（1 Gbps 下约 3.5 小时）。12 台的配置还需另外 1.02 TB；8 台合计约 3.31 TB，4 台合计约 3.65 TB |
 | 7 | 什么是切分、为什么需要切分、切分之后 | |
 | 8 | 启动时自动切分权重与通过 CLI 预先切分（存储空间不足时按顺序进行） | 仅首次 约 20 分钟 |
 | 9 | 启动（“Inference”页面 `[ LAUNCH ]`，或命令 `k31-launch`） | 约 3.5 分钟 |
@@ -32,14 +32,14 @@
 本软件包把 Kimi K3.1-Pro（Moonshot AI 出品。92 层、每层 896 个 expert 的 MoE + 27 层 MoonViT 视觉编码器。原始检查点共 1.56 TB），
 运行在 16 台、12 台、8 台（TP8 单体 · Slice-8）或 **4 台（TP4 单体 · 双半片 Slice-8 `1/2/3/4-bit` 100 % VRAM 常驻 + 在线切换高精度双遍解码）** DGX Spark（NVIDIA GB10，1 台有 128 GB 统一内存）上。
 
-- **8 台 TP 节点**：引擎的主体。它们把 non-expert（attention、KDA 等）分成 8 份各持一份，同时也持有一部分 expert（8 台单体时持有全部 expert）。
+- **8 台 TP 节点**（4 台单体时为 4 台）：引擎的主体。它们把 non-expert（attention、KDA 等）按台数等分、各持一份，同时也持有一部分 expert（8 台单体和 4 台单体时持有全部 expert）。
   rank 0 的节点称为 **head**。head 还运行 API 的前端（front，API 入口）、操作面板（panel；即启动器，launcher），以及分发镜像的 registry。
-- **8 台 Pendant 节点**（12 台的配置中为 4 台，8 台单体中为 0 台；也支持任意 2〜8 台 Pendant）：持有其余的 expert，只负责这些 expert 的计算。每台 Pendant 用线缆与其中 1 台 TP 节点直连
+- **8 台 Pendant 节点**（12 台的配置中为 4 台，8 台单体和 4 台单体中为 0 台；也支持任意 2〜8 台 Pendant）：持有其余的 expert，只负责这些 expert 的计算。每台 Pendant 用线缆与其中 1 台 TP 节点直连
   （1 台 TP 连 1 台 Pendant）。
 
 **运行起来的流程非常简洁。**
 
-1. 把未切分的基础源权重**只放到 `head` 的 `~/expertatlas/kimi31/source/`** 下（§6；面板顶部的 `Guide` 页面也有目录结构与下载命令示例）。
+1. 把未切分的基础源权重放到 **`head`（或指定的存储节点）的 `~/expertatlas/kimi31/source/`** 下（§6；面板顶部的 `Guide` 页面也有目录结构与下载命令示例）。
 2. 在面板的 `[ LAUNCH ]`（或用 `k31-launch`）中先选 **① 使用的节点**、再选 **② 权重格式**，可点击 **`Check`** 单独执行启动前检查，随后点击 **`Start`** 启动（§9）。
 3. **仅在首次启动时**，会自动向缺失镜像的节点推送引擎容器，并从 `source/` 自动切分、通过 200GbE RoCE 分发并校验各节点的权重（约 20 分钟；若 `head` 空间不足，可按 §8 用 CLI 每次放 1 种源权重依次切分）。**第 2 次及之后启动**时，各节点直接以只读方式打开本地文件，零网络重传、零磁盘写入，约 3.5 分钟就绪。
 
@@ -81,9 +81,11 @@ non-expert 的 EXL3 5bit（作者（Fiore-lab）为本软件包量化的权重�
 
 ### 机器与布线
 
-- 16 台 DGX Spark（12 台的配置则为 12 台。GB10）。其中 1 台作为 head。head 需要约 1.71 TB（12 台的配置约 1.75〜2.85 TB）的空闲空间，所以请选用 SSD 为 4 TB 的型号（见下文“磁盘”）。
-- **8 台 TP 节点**：把 CX7 的其中一个端口接到 200G 交换机上（用于 TP 之间的通信，NCCL）。
-- **8 台 Pendant 节点**：用 CX7 的另一个端口与其中 1 台 TP 节点直连。8 台 TP 节点各连 1 台 Pendant。
+- 4 台、8 台、12 台或 16 台 DGX Spark（GB10）。其中 1 台作为 head。如果把源权重全部放在 head 上，16 台需要约 1.71 TB、12 台约 1.75〜2.85 TB、8 台约 3.54 TB 的空闲空间，所以请选用 SSD 为 4 TB 的型号。4 台时 1 台放不下，要分散到多台节点（见下文“磁盘”）。
+- **TP 节点**（8 台，TP4 单体为 4 台）：把 CX7 的其中一个端口接到 200G 交换机上（用于 TP 之间的通信，NCCL）。
+  4 台时也可以不用交换机，采用直连环网（§4.1）。
+- **8 台单体、4 台单体**：不使用 Pendant，因此不需要其他线缆。
+- **8 台 Pendant 节点**（16 台的配置）：用 CX7 的另一个端口与其中 1 台 TP 节点直连。8 台 TP 节点各连 1 台 Pendant。
   TP 一侧也使用它的另一个端口。
 - **12 台的配置**（expert 使用 3/4 bit 混合或 EXL3 3bit，4 台 Pendant）：Pendant 与 4 台 TP 节点各直连 1 台。
   `pendant4-map.bin` 的前提是 Pendant 连接在 **TP 的 rank 2、5、6、7** 的节点上。
@@ -98,7 +100,7 @@ non-expert 的 EXL3 5bit（作者（Fiore-lab）为本软件包量化的权重�
 
 - DGX OS（含驱动）。
 - docker 和 NVIDIA Container Toolkit。使用 GPU 的容器必须能**不加 sudo** 运行（把用户加入 docker 组）。
-- python3。head 上还需要 PyYAML（`python3 -c 'import yaml'` 能执行成功）和 zstd。
+- python3。head 上还需要 zstd。拓扑的 YAML 由容器内的 Python 读取，宿主机不需要 PyYAML。
 - head 能访问互联网（安装时构建运行时：Docker Hub、NVIDIA 的 CUDA 软件源、Ubuntu、PyPI；权重来自 Hugging Face）。
   软件包中的第三方软件只有面板的字体和结构化输出（默认开启）的语法引擎 llguidance（MIT，`bin/libllguidance.so`），
   运行时则直接从各发布方获取。
@@ -108,15 +110,19 @@ non-expert 的 EXL3 5bit（作者（Fiore-lab）为本软件包量化的权重�
 
 ### 磁盘
 
-| 节点 | 16 台的配置 | 12 台 · 3/4 bit 混合 | 12 台 · 仅 EXL3 3bit | 明细 |
-|---|---|---|---|---|
-| head | 约 1.71 TB | 约 2.85 TB（按顺序切分则约 1.75 TB） | 约 2.7 TB（按顺序则约 1.71 TB） | 源权重（原模型 1.56 TB、DSpark 5 GB、non-expert 的 EXL3 5bit 34 GB。12 台的配置还有 EXL3 3bit 的 expert 1.02 TB）＋ head 自己的部件（part） |
-| 其他 TP 节点 | 约 110 GB | 约 215 GB | 约 110 GB | 部件（§7） |
-| Pendant 节点 | 约 103 GB | 约 255 GB | 约 106 GB | 部件 |
+| 节点 | 16 台的配置 | 12 台 · 3/4 bit 混合 | 12 台 · 仅 EXL3 3bit | 8 台 · TP8 单体（`exl3-2+arq`） | 4 台 · TP4 单体（`exl3-1+2+arq`） | 明细 |
+|---|---|---|---|---|---|---|
+| 源权重合计 | 约 1.60 TB | 约 2.62 TB | 约 2.62 TB | 约 3.31 TB | 约 3.65 TB | `pull-weights` 的下载量（§6） |
+| head（源权重全部放在 head 时） | 约 1.71 TB | 约 2.85 TB（按顺序切分则约 1.75 TB） | 约 2.7 TB（按顺序则约 1.71 TB） | 约 3.54 TB | 约 4.19 TB（4 TB 机型也放不下，需分散放置） | 源权重（原模型 1.56 TB、DSpark 5 GB、non-expert 的 EXL3 5bit 34 GB。12 台的配置还有 EXL3 3bit 的 expert 1.02 TB；8 台和 4 台还有 EXL3 2bit 684 GB、ARQ R1 341 GB、ARQ R2 681 GB，4 台另有 EXL3 1bit 344 GB）＋ head 自己的部件（part） |
+| 其他 TP 节点 | 约 110 GB | 约 215 GB | 约 110 GB | 约 230 GB | 约 540 GB | 部件（§7）或 Slice-8 |
+| Pendant 节点 | 约 103 GB | 约 255 GB | 约 106 GB | — | — | 部件 |
 
-- head 需要约 1.71 TB（= 1.56 TiB）。`df -h` 中的 T 指 TiB（1 TB = 0.91 TiB）。head 的 `df -h` 中的 Avail 请以
+- 16 台的配置中，head 需要约 1.71 TB（= 1.56 TiB）。`df -h` 中的 T 指 TiB（1 TB = 0.91 TiB）。head 的 `df -h` 中的 Avail 请以
   **1.7T 以上**（留有少许余量的值）为准。
-- 源权重只放在 head 上。其他节点在第一次制作部件之前什么都不需要。
+- 源权重通常放在 head 上。head 放不下时，**可以按文件夹分散放到多台节点**（`--source-nodes`，§6）。head 也可以兼作存储节点。
+  8 台单体和 4 台单体时，存储节点要从 TP 节点中选择。
+  - 文件夹不能再拆分，因此存放原模型（1.56 TB）的节点需要同时容纳原模型和它自己的 Slice-8：4 台单体约 2.1 TB，
+    **必须有 1 台 4 TB 机型**（其余 3 台用 2 TB 机型即可）；8 台单体约 1.8 TB，按计算 2 TB 机型也放得下，但余量只有约 0.1 TB。
 - 切分之后，可以删除源权重（§7“切分之后”）。但更改配置后重新切分时还会用到。
 - 在 12 台的配置中，EXL3 expert 的源权重（1.02 TB）也要放在 head 上。与原模型同时放置时为上表中的值；每次只放 1 个、
   按顺序切分，则需要的空间更少（§8“存储空间不足时”）。
@@ -126,9 +132,8 @@ non-expert 的 EXL3 5bit（作者（Fiore-lab）为本软件包量化的权重�
 
 bootstrap 只检查这些项目，不会替你修复。如有不满足的项目，它会输出该节点的名称和 `NG:` 后的原因，然后停止。
 
-1. **在所有节点上创建根目录（root）**。所有节点使用相同的绝对路径（默认是 `/home/<user>/expertatlas/kimi31`）。
-
-       mkdir -p ~/expertatlas/kimi31          # 在全部 16 台上执行
+1. **确定根目录（root）**。所有节点使用相同的绝对路径（默认是 `/home/<user>/expertatlas/kimi31`）。文件夹由 bootstrap 在所有节点上
+   自动创建，无需手工创建；只需确认该用户对上级文件夹有写入权限。
 
 2. **让 docker 无需 sudo**：执行 `sudo usermod -aG docker <user>` 后，重新登录。
 3. **免密码 sudo**：`sudo -n true` 必须能成功（例如在 `/etc/sudoers.d/` 中写入 `<user> ALL=(ALL) NOPASSWD: ALL`）。
@@ -136,10 +141,21 @@ bootstrap 只检查这些项目，不会替你修复。如有不满足的项目�
    **管理地址（IP）逐台登录 1 次**，确认主机指纹（这样会以 IP 的形式记录到 head 的 `~/.ssh/known_hosts` 中）。
    用主机名登录留下的记录不算数。
 
-       for a in <16 management addresses>; do ssh $a hostname; done  # 在 head 上执行。首次登录的节点请确认后回答 yes
+       for a in <all management addresses>; do ssh $a hostname; done  # 在 head 上执行。首次登录的节点请确认后回答 yes
 
-5. **CX7 的地址**：事先用 netplan 等工具设置好 NCCL 的地址（8 台 TP 节点）和 Pendant 线缆两端的地址。
+5. **CX7 的地址**：事先用 netplan 等工具设置好 NCCL 的地址（TP 节点），有 Pendant 时还包括线缆两端的地址。
    每条线缆使用不同的网段（示例中为 10.2.<TP 的 rank>.1 和 .2）。部件的分发也经由这些地址。
+   接交换机的 TP 节点示例（`enp1s0f0np0` 一行只用于有 Pendant 线缆的节点；地址因节点而异；仅当交换机端口也支持巨型帧时才写 `mtu: 9000`）：
+
+       # /etc/netplan/60-k31-cx7.yaml
+       network:
+         version: 2
+         ethernets:
+           enp1s0f1np1: {addresses: [10.0.1.10/24], mtu: 9000}
+           enp1s0f0np0: {addresses: [10.2.0.1/24], mtu: 9000}
+
+       sudo chmod 600 /etc/netplan/60-k31-cx7.yaml && sudo netplan apply
+
 6. **端口**：在 head 上空出 8131（API）、8141（面板）、127.0.0.1:5000（registry）。使用无推理时的 GPU 时钟（§11）时，
    还要空出各节点的 8139（只接受来自 head 的请求）。
 
@@ -197,6 +213,17 @@ nodes:                            # 全部 16 台
 1. **交叉布线与每半边独立 `/24` 网段**：
    - 将每台节点的**端口 0（`enp1s0f0np0` / `enP2p1s0f0np0`）连接到下一台节点的端口 1（`enp1s0f1np1` / `enP2p1s0f1np1`）**（不可 0 对 0 或 1 对 1，否则 NCCL 子网感知路由无法匹配设备）。
    - 每根线缆的每个 PCIe 半边分配独立的 `/24` 网段（4 根线 × 2 半边 = 8 个 `/24`，MTU 9000），并在全部 4 台节点安装 `lldpd`（`sudo apt install lldpd`）。SSH 与 TCP 握手通过管理网（`addr`）进行，对向节点之间无需直连线缆。
+   - 单台节点的 netplan 示例（线缆两端使用不同地址；其他节点按同样形式填写各自的地址）：
+
+     # /etc/netplan/60-k31-cx7.yaml (node-0)
+     network:
+       version: 2
+       ethernets:
+         enp1s0f0np0:   {addresses: [172.16.88.1/24], mtu: 9000}
+         enP2p1s0f0np0: {addresses: [172.16.89.1/24], mtu: 9000}
+         enp1s0f1np1:   {addresses: [172.16.92.2/24], mtu: 9000}
+         enP2p1s0f1np1: {addresses: [172.16.93.2/24], mtu: 9000}
+
 2. **环网 `topology.yaml`**：
    - 设置 `topology: auto`（或 `ring4`）并将各节点设为 `tp: true`（可省略 `nccl` 与 `pendant_link`）。在 `auto` 模式下，每次 `check`、`topology-check` 与启动都会通过 LLDP 与 `/24` 自动校验环网布线，并在保持 `head` 为 rank 0 的前提下按物理环顺序自动排列节点（可通过 `~/expertatlas/kimi31/bin/k31ctl.sh topology` 查看判定结果）。
 
@@ -217,6 +244,13 @@ nodes:
 
 3. **带 Arm 获取栅栏（Acquire Fence）的 NCCL（环网推荐）**：
    - 在全部 4 台节点的 `~/fenced-nccl/libnccl.so.2.30.7` 放置合入 `NVIDIA/nccl#2393`（commit `05d026f4`，针对 `sm_121` 编译的 `v2.30.7-1`）的 `libnccl.so.2.30.7` 后，`k31ctl.sh` 会在 `ring4` 启动时自动挂载并预加载。
+   - 不放置时，会使用运行时自带的 NCCL 启动。为防止长时间运行时无提示地停住，环网配置强烈建议放置（接交换机时不使用）。
+   - 构建方法（在 1 台 DGX Spark 上构建，再复制到 4 台；需要 CUDA Toolkit 和 git）：
+
+         git clone -b v2.30.7-1 https://github.com/NVIDIA/nccl.git && cd nccl
+         git fetch origin 05d026f4685c1c15f53f8f76af91766e3e0eb4b6 && git cherry-pick -n FETCH_HEAD
+         make -j src.build CUDA_HOME=/usr/local/cuda NVCC_GENCODE="-gencode=arch=compute_121,code=sm_121"
+         mkdir -p ~/fenced-nccl && cp build/lib/libnccl.so.2.30.7 ~/fenced-nccl/
 
 ## 5. 安装（bootstrap）
 
@@ -231,10 +265,11 @@ nodes:
 
 bootstrap 做的事情：
 
-1. 在 head 上组装镜像：从各发布方获取并构建运行时（`k31-runtime:r3`，几分钟，需要互联网），再把 files 的内容放在其上，成为
+1. 在 head 上组装镜像：从各发布方获取并构建运行时（`k31-runtime:r4`，几分钟，需要互联网），再把 files 的内容放在其上，成为
    `k31:<Version>`。每个文件都与 `MANIFEST.json` 中的 sha256 核对（`ASSEMBLED k31:<Version>`）。运行时只构建一次，之后的
    Version 会沿用。
 2. 检查所有节点：docker、NVIDIA Container Toolkit、sudo、python3、根目录、uid。每台都显示 `ok` 即为通过。
+   同时在所有节点的根目录下创建文件夹（`weights/parts`、`s8_cache`、`logs`、`dev`，存储节点上还有 `source/maps`）。
    同时用 sudo 在所有节点上放置 `/etc/tmpfiles.d/k31.conf`（每次 OS 启动时创建 `/run/k31` 的配置）。
 3. 创建启动器专用的 ssh 密钥，并在所有节点的 `~/.ssh/authorized_keys` 中添加 1 行（显示 `key added`，第 2 次起显示 `key kept`。
    添加之前的文件保留为 `authorized_keys.bak-<date>-pre-k31launcher`）。
@@ -245,11 +280,13 @@ bootstrap 做的事情：
    输出会停住，结束后各节点的行会一起显示。
    如果镜像已经在所有节点上（如第 2 次运行），则不再分发，也不会显示这一行。
 6. 运行启动器（`LAUNCHER k31:<Version> on 8141: stopped`）。最后的 `stopped` 是引擎的状态（启动器本身在运行）。
+   同时把映射（`standard-map.bin`、`pendant4-map.bin`）放到 head 和存储节点的 `source/maps/`，并在所有节点上安装无推理时
+   GPU 时钟的常驻程序（`k31_clockd`，§11）。
 
 **全新安装时，最后会以下面 2 行 ERROR 结束（退出码 1）。这是正常的**（因为还没有部件）：
 
     ERROR EXPERTS: expert の部品を選ぶ（起動画面）
-    ERROR installed. Before the first start (normal on a new install): put the weights under …
+    ERROR installed. Before the first start (normal on a new install): download weights onto designated storage node(s) with '…/k31-install.sh pull-weights --profile <tp4|tp8|tp8-pen4|tp8-pen8>' …
 
 （第 1 行中 `expert の部品を選ぶ（起動画面）` 的意思是：选择 expert 的部件（启动页面）。）
 
@@ -262,7 +299,7 @@ bootstrap 做的事情：
 | 输出 | 含义 |
 |---|---|
 | `NG:user` | 拓扑中的 `user` 与该节点的用户不一致 |
-| `NG:no-<root>` | 该节点上没有根目录（§3 第 1 步） |
+| `NG:no-<root>` | 该节点上没有根目录，或无法创建（§3 第 1 步） |
 | `NG:tp-addr-not-<address>` | NCCL 的网络接口上没有拓扑中写的地址 |
 | `NG:gid-<number>-not-RoCEv2-IPv4` | 该 GID 编号对应的不是 RoCE v2 的 IPv4（按 §4 的查询方法修正编号） |
 | `NG:link-<address>-not-here` | 该节点上没有线缆的地址 |
@@ -272,8 +309,8 @@ bootstrap 做的事情：
 安装后如需修改拓扑，请直接修改 `~/expertatlas/kimi31/conf/topology.yaml`，然后重新运行 topology-check
 （如果给 bootstrap 传入另一个 my-topology.yaml，它会显示“is there and differs”并停止）。
 
-打开面板：在浏览器中打开 `http://<head management address>:8141/panel`。用顶部的切换按钮选择“Inference”（推理）、“Links”（连接）、“Weights”（权重）、
-“Engine settings”（引擎设置）页面。英文显示的地址是 `http://<head>:8141/panel?lang=en`。
+打开面板：在浏览器中打开 `http://<head management address>:8141/panel`。用顶部的切换按钮选择“Inference”（推理）、“Architecture”（配置）、“Links”（连接）、
+“Engine settings”（引擎设置）、“Guide”（使用说明）页面。英文显示的地址是 `http://<head>:8141/panel?lang=en`。
 
 **面板和 API 没有身份验证**。请只在可信的局域网（LAN）内使用，不要暴露到互联网上。
 
@@ -333,7 +370,7 @@ bootstrap 做的事情：
 - 如果 head 无法连接互联网，请在另一台机器上下载，然后把整个文件夹（不改变文件名和大小）
   用 rsync 等方式传到 head 上的相同路径。
 
-**放置映射**（在软件包所在的文件夹中执行。2 个都放也可以）：
+**映射**（2 个）由 bootstrap 自动放到 head 和存储节点的 `source/maps/`。只有需要手工重新放置时，才在软件包所在的文件夹中执行：
 
     mkdir -p ~/expertatlas/kimi31/source/maps && cp standard-map.bin pendant4-map.bin ~/expertatlas/kimi31/source/maps/
 
@@ -344,7 +381,7 @@ bootstrap 做的事情：
     (cd ~/k31-x3 && sha256sum -c SHA256SUMS) && mv ~/k31-x3/exl3-3-v3 ~/expertatlas/kimi31/source/
 
 - 放置位置为 `source/exl3-3-v3/`（1,472 个文件）。软件包内置了文件名和大小的列表，放好后就会被登记。
-- 映射使用 `pendant4-map.bin`（见上文“放置映射”）。
+- 映射使用 `pendant4-map.bin`（见上文“映射”）。
 - 如果 head 上无法与原模型同时放置，请按 §8“存储空间不足时”的顺序进行。
 
 **8 台（TP8 单体 `exl3-2+arq`）与 4 台（TP4 单体 `exl3-1+2+arq`）所需追加权重（或使用 `pull-weights` 自动下载）**：
@@ -352,6 +389,17 @@ bootstrap 做的事情：
 使用 `k31-install.sh pull-weights` 可无需在宿主机安装 `pipx`，直接将配置所需的全部权重下载到指定权重存储节点（`--source-nodes`，支持按文件夹分布到多台节点）的 `<root>/source/` 下并完成 SHA256 校验：
 
     ~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp8 --source-nodes "0"   # 8 台 TP8（4 台 TP4 用 --profile tp4，12 台用 tp8-pen4）
+
+分散到多台节点时，用 `--on <键>=<节点 id>` 指定哪个文件夹放到哪台节点（在终端中不加 `--on` 运行时，会逐项询问）。
+4 台 TP4 中只有 0 号节点是 4 TB 机型时的示例：
+
+    ~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp4 --source-nodes "0,1,2,3" \
+      --on original=0 --on exl3-2=1 --on ne-exl3=1 --on dspark=1 --on arq-r2=2 --on exl3-1=3 --on arq-r1=3
+
+- 下载前，可用 `pull-weights --list` 查看键和大小的列表；同一命令加上 `--dry-run` 则只检查放置位置和可用空间。
+- 中途断开时，再次运行同一命令即可：已校验的文件会跳过，从中断处继续下载。
+- 使用 Hugging Face 令牌时，把它放在环境变量 `HF_TOKEN` 中运行，或用 `--hf-token-stdin` 从标准输入传入（不会出现在命令行中）。
+- 首次启动时，直接从各存储节点切分并分发。
 
 若手动使用 `hf download`，校验后移入 `<root>/source/`（各 1,472 个文件）：
 
@@ -387,7 +435,7 @@ bootstrap 做的事情：
 速度几乎没有差别。使用 EXL3 6bit 时同样需要 ne-exl3-v3。
 
 **确认方法**：软件包内置了这 4 项的文件名和大小列表。放到上述路径后，启动器会在后台比对并
-登记（即使不打开面板，放好后约 1 分钟即可）。结果可以在“Weights”页面的 ① Weights and map files（权重和映射文件）中查看，也可以用
+登记（即使不打开面板，放好后约 1 分钟即可）。结果可以用
 `~/expertatlas/kimi31/bin/k31-weights status` 查看（如果 1 项都还没有登记，status 不会输出任何内容）。
 
 - 与列表一致的项不需重新读取，会立即变为“Registered”（已登记）。
@@ -549,9 +597,9 @@ bootstrap 做的事情：
 在“Inference”页面的 `[ LAUNCH ]` 卡片中，按 **① 选择节点（Nodes）** → **② 选择权重格式** 的顺序选择，再点击 **③ `Check` 或 `Start`**
 （顶部栏的 **`Guide`** 标签页也提供了完整的目录结构、所需文件与启动说明）。
 
-- **① Nodes（`使うノード`）**：8 台固定 TP 节点，外加通过预设按钮（`8n`＝无 Pendant 的 Slice-8 / `12n`＝4 台 Pendant 推荐配置 / `16n`＝全部 8 台 Pendant）或单选复选框（支持任意 2〜8 台 Pendant）选择要使用的 Pendant 节点。
+- **① Nodes（`使うノード`）**：通过预设按钮（`4 nodes`＝TP4 单体 / `8n`＝TP8 单体，无 Pendant 的 Slice-8 / `12n`＝4 台 Pendant 推荐配置 / `16n`＝全部 8 台 Pendant）或单选复选框（支持任意 2〜8 台 Pendant）选择要使用的 Pendant 节点。
 - **② 权重格式与主要选项**：
-  - **expert**：可选 `EXL3 3-bit + MXFP4 (3/4-bit mixed)`（12 台推荐）、`EXL3 3-bit`、`MXFP4 (4-bit)`（适用于 15〜16 台）、`EXL3 3-bit + ARQ`、`EXL3 2-bit + ARQ (Slice-8)`（8 台 TP8 单体专用）。
+  - **expert**：可选 `EXL3 3-bit + MXFP4 (3/4-bit mixed)`（12 台推荐）、`EXL3 3-bit`、`MXFP4 (4-bit)`（适用于 15〜16 台）、`EXL3 3-bit + ARQ`、`EXL3 2-bit + ARQ (Slice-8)`（8 台 TP8 单体专用）、`EXL3 1/2-bit + ARQ`（4 台 TP4 单体专用，`exl3-1+2+arq`）。
   - **non-expert**：`BF16` 或 `EXL3 5bit`（推荐：decode 约快 20 %，默认 KV 扩大为 1,310,720 token）。**head**（输出层）：`BF16` 或 `EXL3 6bit`。**DSpark**：`On` / `Off`。
   - **SpecTree**：开启 DSpark 时的草稿树验证模式（`Auto`〔推荐、默认〕/ `By config` / `On` / `Off`；运行中也可在 `[ NODE ]` 实时切换）。
   - **KV size** 与 **Concurrent inference**：可直接选择共享 KV 池总容量（`Auto` 或指定 token 数）及并发通道数（`1..8`）。
@@ -578,9 +626,13 @@ bootstrap 做的事情：
     ~/expertatlas/kimi31/bin/k31-launch start --check               # 启动（未放置时自动切分分发）→ RUNNING 后执行正常性检查
     ~/expertatlas/kimi31/bin/k31-launch status                      # running (ready)
 
-    # 示例 2：切换到 16 台 MXFP4、8 台 TP8 单体（Slice-8）或 4 台 TP4（1/2/3/4-bit VRAM 常驻）
-    ~/expertatlas/kimi31/bin/k31-launch choose --pendants all --format mxfp4 --non-expert exl3-5
-    ~/expertatlas/kimi31/bin/k31-launch choose --pendants none --format exl3-3+mxfp4 --non-expert exl3-5
+    # 示例 2：切换到其他配置
+    # 16 台 MXFP4（TP8 + 8 台 Pendant）
+    ~/expertatlas/kimi31/bin/k31-launch choose --tp 8 --pendants all --format mxfp4 --non-expert exl3-5
+    # 8 台 TP8 单体，推荐（2/3/4-bit，Slice-8 + ARQ）
+    ~/expertatlas/kimi31/bin/k31-launch choose --tp 8 --pendants none --format exl3-2+arq --non-expert exl3-5 --head exl3-6
+    # 4 台 TP4 单体，推荐（1/2/3/4-bit 全部常驻，Slice-8 + ARQ）
+    ~/expertatlas/kimi31/bin/k31-launch choose --tp 4 --pendants none --format exl3-1+2+arq --non-expert exl3-5 --head exl3-6
     # 4 台 TP4 运行期间 0 ms 在线切换单遍 / 高精度双遍解码（无需重启）：
     curl -X POST http://<head>:8131/v1/schedule -H 'Content-Type: application/json' -d '{"two_pass": true}'
 
@@ -896,7 +948,8 @@ stream 时：
 - **无推理时的 GPU 时钟**：既没有请求、也没有 expert 交换的状态持续 30 秒后，前端会把所有节点的 GPU 降到 300 MHz。
   下一个请求到来时，在交给引擎之前先恢复（要等所有节点的回复，会晚几 ms）。在 [ NODE ] 中，GPU 在 300 MHz 以下的节点，
   名字前会显示月亮标记（引擎停止时，如果 GPU 在低时钟下休息，也会显示）。
-  需要在各节点上装一次小的常驻程序（`k31_clockd`，以 root 运行的 systemd 服务）。各节点的 sudo 必须无需密码即可使用：
+  由各节点上的小常驻程序（`k31_clockd`，以 root 运行的 systemd 服务）负责。bootstrap 和 `upgrade` 会自动安装，只有重新安装、
+  查看状态或卸下时才需要下面的命令（各节点的 sudo 必须无需密码即可使用）：
 
       ~/expertatlas/kimi31/bin/k31-install.sh clockd install      # 装到所有节点（只装部分节点时用 --nodes "编号 …"）
       ~/expertatlas/kimi31/bin/k31-install.sh clockd status       # 各节点的状态和时钟
@@ -909,8 +962,8 @@ stream 时：
   常驻程序是与引擎分开的服务，由各节点的 systemd 启动和停止（节点启动时随之启动，崩溃后会重新启动）。
   在 [ NODE ] 标题下方的“クロック制御 ● 运行中的节点/全部节点”可以看到状态（引擎停止时也会显示）。圆点在所有节点都运行时为绿色，
   有节点停止、无应答、未安装或版本较旧时为橙色，所有节点都未安装或已关闭时为灰色。有问题的节点名字前会显示“!”，
-  把光标放在该行上会显示原因。“版本较旧”是指该节点的 `k31_clockd.py` 与当前 Version 的不同：升级 Version 不会替换常驻程序，
-  需要再执行一次 `clockd install`。
+  把光标放在该行上会显示原因。“版本较旧”是指该节点的 `k31_clockd.py` 与当前 Version 的不同：`upgrade` 时会自动更新，
+  如果仍有此标记，请再执行一次 `clockd install`。
 - **删除部件**（面板上没有此功能。需先停止引擎）：`~/expertatlas/kimi31/bin/k31-weights remove <part> --confirm <part>`。
   当前启动设置正在使用的部件不能删除。删除的部件只是被移到各节点的 `~/trash/<date>/` 中，要腾出空间，需要删除那里的内容。
 
@@ -939,6 +992,7 @@ stream 时：
 | 命令 | 作用 |
 |---|---|
 | `~/expertatlas/kimi31/bin/k31-install.sh status` | Version、启动器、registry 的状态 |
+| `~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile <tp4\|tp8\|tp8-pen4\|tp8-pen8> [--source-nodes "…"] [--on KEY=ID …] [--dry-run]`, `pull-weights --list` | 从 Hugging Face 把源权重下载到存储节点的 `source/` 并校验 SHA256。`--list` 显示列表，`--dry-run` 只做检查（§6） |
 | `~/expertatlas/kimi31/bin/k31-install.sh topology-check` | 把拓扑与实际节点进行核对 |
 | `~/expertatlas/kimi31/bin/k31-install.sh push <Version> [--nodes "编号 …"]` | 把 Version 分发到所有（或指定）节点并校验 |
 | `~/expertatlas/kimi31/bin/k31-install.sh upgrade <Version> [--restart] [--nodes "编号 …"]` | 更换 Version |
@@ -956,7 +1010,7 @@ stream 时：
 | `~/expertatlas/kimi31/bin/k31-launch status` | 引擎的状态、Version、当前所选节点与权重设置（与面板的 `[ LAUNCH ]` 和 `[ NODE ]` 相同） |
 | `~/expertatlas/kimi31/bin/k31-launch dist-check`（别名 `precheck`） | 单独运行与点击 `Start` 时完全相同的启动前检查（配置、128 GB 内存估算、所选节点链路/GPU/空闲内存及容器/权重放置状态） |
 | `~/expertatlas/kimi31/bin/k31-launch parts` | 部件（是否已校验）以及已保存的权重组合 |
-| `~/expertatlas/kimi31/bin/k31-launch choose --pendants <pen4\|all\|none\|编号,…> --format <exl3-3+mxfp4\|exl3-3\|mxfp4\|exl3-3+arq\|exl3-2+arq> [--non-expert bf16\|exl3-5] [--head bf16\|exl3-6] [--dspark 1\|0] [--spec-tree auto\|config\|on\|off] [--kv-size N] [--lanes 1..8] [--live-mix 1\|0]` | 选择使用的节点与权重格式（与 `[ LAUNCH ]` 相同） |
+| `~/expertatlas/kimi31/bin/k31-launch choose [--tp 4\|8] --pendants <pen4\|all\|none\|编号,…> --format <exl3-3+mxfp4\|exl3-3\|mxfp4\|exl3-3+arq\|exl3-2+arq\|exl3-1+2+arq> [--non-expert bf16\|exl3-5] [--head bf16\|exl3-6] [--dspark 1\|0] [--spec-tree auto\|config\|on\|off] [--kv-size N] [--lanes 1..8] [--live-mix 1\|0]` | 选择使用的节点与权重格式（与 `[ LAUNCH ]` 相同） |
 | `~/expertatlas/kimi31/bin/k31-launch choose --experts <part\|only>` / `--combo <combination> [--placement <placement>\|none] [--mix <allocation>]` | 直接按具体部件名或搭配、放置、分配表选择（`--set <name>` 使用已保存的预设） |
 | `~/expertatlas/kimi31/bin/k31-launch choose --usage <usage data\|none>` | 选择启动时读取的使用频率数据（默认 `none`；兼容 `--learn`） |
 | `~/expertatlas/kimi31/bin/k31-launch save <name>` | 把当前的选择保存为权重组合（与“Save as”相同） |
@@ -988,7 +1042,7 @@ stream 时：
 
 | 术语 | 含义 |
 |---|---|
-| TP | 引擎主体的 8 台节点（张量并行，tensor parallel）。rank 0 的节点为 head |
+| TP | 引擎主体的 8 台节点（TP4 单体为 4 台；张量并行，tensor parallel）。rank 0 的节点为 head |
 | head（节点） | TP 中 rank 0 的节点。还运行前端、面板、registry |
 | 输出层（lm_head） | 模型的最后一层。页面上的“head BF16 / EXL3 6bit”指的是它 |
 | Pendant | 只计算一部分 expert 的节点。与 1 台 TP 节点直连 |

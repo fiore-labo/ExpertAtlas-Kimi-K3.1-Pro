@@ -10,7 +10,7 @@ API で使う、の順に進められるように書いています。上から�
 | 3 | 事前の準備（全台） | 1〜2 時間 [推定] |
 | 4 | トポロジーを書く | 30 分 [推定] |
 | 5 | 入れる（bootstrap） | 数分〜十数分 [推定] |
-| 6 | ウェイトの入手（構成ごとに要るもの） | ダウンロード 1.56 TB（1 Gbps で約 3.5 時間）。12 台の構成はさらに 1.02 TB |
+| 6 | ウェイトの入手（構成ごとに要るもの） | ダウンロード 1.56 TB（1 Gbps で約 3.5 時間）。12 台の構成はさらに 1.02 TB、8 台は合計約 3.31 TB、4 台は合計約 3.65 TB |
 | 7 | 切り分けとは何か、なぜ要るのか、切り分けたあと | |
 | 8 | ウェイトの自動切り分けと CLI での事前切り分け（ストレージが足りないときは順番に） | 初回のみ 約 20 分 |
 | 9 | 起動する（「推論」の画面 `[ LAUNCH ]`、またはコマンド `k31-launch`） | 約 3.5 分 |
@@ -30,14 +30,14 @@ API で使う、の順に進められるように書いています。上から�
 Kimi K3.1-Pro（Moonshot AI。92 層、各層 896 個の expert をもつ MoE ＋ 27 層 MoonViT 画像エンコーダ。元のチェックポイントで 1.56 TB）を、
 DGX Spark（NVIDIA GB10、1 台 128 GB の統合メモリ）16 台、12 台、8 台（TP8 単体・Slice-8）、または **4 台（TP4 単体・Dual-Half Slice-8 `1/2/3/4-bit` 100 % VRAM 常駐 ＋ ライブ切替 `高精度 2パス Decode`）** で動かします。
 
-- **TP の 8 台**: エンジンの本体です。non-expert（attention、KDA など）を 8 つに分けて持ち、expert の一部（8 台単体では全部）も持ちます。
+- **TP の 8 台**（4 台単体では 4 台）: エンジンの本体です。non-expert（attention、KDA など）を台数で分けて持ち、expert の一部（8 台単体と 4 台単体では全部）も持ちます。
   ランク 0 の台を **head** と呼びます。head は、API の窓口、操作パネル（ランチャー）、イメージの配布役（registry）も動かします。
-- **Pendant の 8 台**（12 台の構成では 4 台、8 台単体では 0 台。2〜8 台の任意選択も可）: expert の残りを持ち、その計算だけをします。各 Pendant は、TP のどれか 1 台とケーブルで直結します
+- **Pendant の 8 台**（12 台の構成では 4 台、8 台単体と 4 台単体では 0 台。2〜8 台の任意選択も可）: expert の残りを持ち、その計算だけをします。各 Pendant は、TP のどれか 1 台とケーブルで直結します
   （TP 1 台に Pendant 1 台）。
 
 **動かすまでの流れはシンプルです。**
 
-1. 元のベースウェイトを **head の `~/expertatlas/kimi31/source/` のみ** に置く（§6。パネル上部の `使い方` タブにも一覧とコマンド例があります）。
+1. 元のベースウェイトを **head（または指定した保存ノード）の `~/expertatlas/kimi31/source/`** に置く（§6。パネル上部の `使い方` タブにも一覧とコマンド例があります）。
 2. パネルの `[ LAUNCH ]`（または `k31-launch`）で **① 使うノード** と **② 使いたいウェイト** を選び、任意で **`チェック`** を押して確認したあと **`起動`** を押す（§9）。
 3. **初回起動時のみ**、未転送のエンジン本体コンテナの配布と、`source/` から各台の分（部品または Slice-8）への切り分け・転送・照合が自動で走ります（約 20 分。ストレージが足りないときだけ §8 の CLI で順番に切り分けます）。**2 回目以降の起動**では、各台に置かれたローカルファイルを読み取り専用で開くため、再配布ゼロ・ディスク書き込みゼロで約 3.5 分で起動します。
 
@@ -79,9 +79,11 @@ non-expert の EXL3 5bit（作り手がこのパッケージのために量子�
 
 ### 機械と配線
 
-- DGX Spark 16 台（12 台の構成なら 12 台。GB10）。1 台を head にします。head には約 1.71 TB（12 台の構成では約 1.75〜2.85 TB）の空きが要るので、SSD が 4 TB の機種にします（下の「ディスク」）。
-- **TP の 8 台**: CX7 の片方のポートを、200G のスイッチにつなぎます（TP 間の通信、NCCL）。
-- **Pendant の 8 台**: CX7 のもう片方のポートで、TP のどれか 1 台と直結します。TP の 8 台それぞれに Pendant を 1 台ずつ。
+- DGX Spark 4 台・8 台・12 台・16 台のどれか（GB10）。1 台を head にします。元のウェイトを head にまとめて置くなら、16 台で約 1.71 TB、12 台で約 1.75〜2.85 TB、8 台で約 3.54 TB の空きが要るので、SSD が 4 TB の機種にします。4 台では 1 台に入りきらないので、複数の台に分けて置きます（下の「ディスク」）。
+- **TP の台**（8 台。TP4 単体では 4 台）: CX7 の片方のポートを、200G のスイッチにつなぎます（TP 間の通信、NCCL）。
+  4 台なら、スイッチを使わない直結リングでも動きます（§4.1）。
+- **8 台単体・4 台単体**: Pendant を使わないので、TP のほかに要るケーブルはありません。
+- **Pendant の 8 台**（16 台の構成）: CX7 のもう片方のポートで、TP のどれか 1 台と直結します。TP の 8 台それぞれに Pendant を 1 台ずつ。
   TP 側も、そのもう片方のポートを使います。
 - **12 台の構成**（expert を 3/4 bit の混成か EXL3 3bit にして、Pendant 4 台）: Pendant は TP の 4 台に 1 台ずつ直結します。
   `pendant4-map.bin` は、Pendant が **TP のランク 2・5・6・7** の台につながっていることを前提にしています。
@@ -96,7 +98,7 @@ non-expert の EXL3 5bit（作り手がこのパッケージのために量子�
 
 - DGX OS（ドライバ入り）。
 - docker と NVIDIA Container Toolkit。GPU を使うコンテナが **sudo なしで** 動くこと（ユーザーを docker グループに入れる）。
-- python3。head はさらに PyYAML（`python3 -c 'import yaml'` が通ること）と zstd。
+- python3。head はさらに zstd。トポロジーの YAML はコンテナの中の Python で読むので、ホストに PyYAML は要りません。
 - head からインターネットにつながること（入れるときに runtime を作る: Docker Hub、NVIDIA の CUDA のリポジトリ、Ubuntu、PyPI。
   ウェイトは Hugging Face）。一式に入れた第三者のソフトウェアは、パネルのフォントと、構造化出力（既定でオン）の文法エンジン
   llguidance（MIT、`bin/libllguidance.so`）だけなので、runtime は配布元から直接取ります。
@@ -106,15 +108,20 @@ non-expert の EXL3 5bit（作り手がこのパッケージのために量子�
 
 ### ディスク
 
-| 台 | 16 台の構成 | 12 台・3/4 bit の混成 | 12 台・EXL3 3bit だけ | 内訳 |
-|---|---|---|---|---|
-| head | 約 1.71 TB | 約 2.85 TB（順番に切り分ければ約 1.75 TB） | 約 2.7 TB（順番なら約 1.71 TB） | 元ウェイト（元のモデル 1.56 TB、DSpark 5 GB、non-expert の EXL3 5bit 34 GB。12 台の構成はさらに EXL3 3bit の expert 1.02 TB）＋ head 自身の部品 |
-| ほかの TP の台 | 約 110 GB | 約 215 GB | 約 110 GB | 部品（§7） |
-| Pendant の台 | 約 103 GB | 約 255 GB | 約 106 GB | 部品 |
+| 台 | 16 台の構成 | 12 台・3/4 bit の混成 | 12 台・EXL3 3bit だけ | 8 台・TP8 単体（`exl3-2+arq`） | 4 台・TP4 単体（`exl3-1+2+arq`） | 内訳 |
+|---|---|---|---|---|---|---|
+| 元のウェイトの合計 | 約 1.60 TB | 約 2.62 TB | 約 2.62 TB | 約 3.31 TB | 約 3.65 TB | `pull-weights` が落とす量（§6） |
+| head（元のウェイトをまとめて置くとき） | 約 1.71 TB | 約 2.85 TB（順番に切り分ければ約 1.75 TB） | 約 2.7 TB（順番なら約 1.71 TB） | 約 3.54 TB | 約 4.19 TB（4 TB の機種にも入らない。分けて置く） | 元ウェイト（元のモデル 1.56 TB、DSpark 5 GB、non-expert の EXL3 5bit 34 GB。12 台の構成はさらに EXL3 3bit の expert 1.02 TB。8 台・4 台は EXL3 2bit 684 GB、ARQ R1 341 GB、ARQ R2 681 GB、4 台はさらに EXL3 1bit 344 GB）＋ head 自身の部品 |
+| ほかの TP の台 | 約 110 GB | 約 215 GB | 約 110 GB | 約 230 GB | 約 540 GB | 部品（§7）または Slice-8 |
+| Pendant の台 | 約 103 GB | 約 255 GB | 約 106 GB | — | — | 部品 |
 
-- head に要るのは約 1.71 TB（= 1.56 TiB）です。`df -h` の T は TiB です（1 TB = 0.91 TiB）。head は `df -h` の Avail で
+- 16 台の構成で head に要るのは約 1.71 TB（= 1.56 TiB）です。`df -h` の T は TiB です（1 TB = 0.91 TiB）。head は `df -h` の Avail で
   **1.7T 以上**（少し余裕を見た値）を目安にしてください。
-- 元ウェイトは head にだけ置きます。ほかの台は、最初に部品を作るまで何も要りません。
+- 元ウェイトは、ふつうは head に置きます。head に入りきらないときは、**複数の台にフォルダ単位で分けて置けます**（`--source-nodes`、§6）。
+  head も保存ノードを兼ねられます。8 台単体・4 台単体では、保存ノードは TP の台から選びます。
+  - 分けられるのはフォルダ単位なので、元のモデル（1.56 TB）を置く台には、それに自分の Slice-8 を足した空きが要ります。
+    4 台単体では約 2.1 TB で、**4 TB の機種が 1 台要ります**（残りの 3 台は 2 TB の機種で足ります）。8 台単体では約 1.8 TB で、
+    2 TB の機種でも計算上は入りますが、余裕は約 0.1 TB しかありません。
 - 切り分けたあと、元ウェイトは消してもかまいません（§7「切り分けたあと」）。ただし、構成を変えて切り分け直すときに、また要ります。
 - 12 台の構成では、EXL3 の expert の元（1.02 TB）も head に置きます。元のモデルと同時に置くと上の値になり、1 つずつ置いて
   順番に切り分ければ、少なく済みます（§8「ストレージが足りないとき」）。
@@ -124,9 +131,8 @@ non-expert の EXL3 5bit（作り手がこのパッケージのために量子�
 
 bootstrap はこれを確かめるだけで、直しはしません。足りないと、その台の名前と `NG:` の理由を出して止まります。
 
-1. **置き場（root）を全台に作る**。全台で同じ絶対パスにします（既定は `/home/<ユーザー>/expertatlas/kimi31`）。
-
-       mkdir -p ~/expertatlas/kimi31          # 16 台すべてで
+1. **置き場（root）を決める**。全台で同じ絶対パスにします（既定は `/home/<ユーザー>/expertatlas/kimi31`）。フォルダは bootstrap が
+   全台に自動で作るので、手で作る必要はありません。そのユーザーが親のフォルダに書き込めることだけ確かめてください。
 
 2. **docker を sudo なしで**: `sudo usermod -aG docker <ユーザー>` のあと、ログインし直します。
 3. **パスワードなしの sudo**: `sudo -n true` が通ること（例: `/etc/sudoers.d/` に `<ユーザー> ALL=(ALL) NOPASSWD: ALL`）。
@@ -134,10 +140,22 @@ bootstrap はこれを確かめるだけで、直しはしません。足りな�
    **管理用のアドレス（IP）で 1 回ずつ入って**、フィンガープリントを確かめておきます（head の `~/.ssh/known_hosts` に IP で載る）。
    ホスト名で入った記録は数えられません。
 
-       for a in <16 台の管理用アドレス>; do ssh $a hostname; done      # head で。初めての台は確かめて yes と答える
+       for a in <全台の管理用アドレス>; do ssh $a hostname; done      # head で。初めての台は確かめて yes と答える
 
-5. **CX7 のアドレス**: NCCL のアドレス（TP の 8 台）と、Pendant のケーブルの両端のアドレスを、netplan などで先に設定します。
+5. **CX7 のアドレス**: NCCL のアドレス（TP の台）と、Pendant があるときはケーブルの両端のアドレスを、netplan などで先に設定します。
    ケーブルごとに別のネットワークにします（見本では 10.2.<TP のランク>.1 と .2）。部品の配布もこのアドレスを通ります。
+   スイッチにつなぐ TP の台の例です（2 行目の `enp1s0f0np0` は Pendant のケーブルがある台だけ。アドレスは台ごとに変えます。
+   `mtu: 9000` は、スイッチのポートもジャンボフレームに対応しているときに書きます）:
+
+       # /etc/netplan/60-k31-cx7.yaml
+       network:
+         version: 2
+         ethernets:
+           enp1s0f1np1: {addresses: [10.0.1.10/24], mtu: 9000}
+           enp1s0f0np0: {addresses: [10.2.0.1/24], mtu: 9000}
+
+       sudo chmod 600 /etc/netplan/60-k31-cx7.yaml && sudo netplan apply
+
 6. **ポート**: head の 8131（API）、8141（パネル）、127.0.0.1:5000（registry）を空けておきます。推論がないときの GPU クロック（§11）を
    使うときは、各台の 8139 も（head からだけ受けます）。
 
@@ -188,6 +206,29 @@ nodes:                            # 全 16 台
 - 見本に `roles.pendant_links` がある場合、それは前の形の名残です。今は使いません（消してかまいません）。
   どの Pendant を使うかは、起動のときに選ぶ expert の部品で決まります（§9）。
 
+**8 台の TP8 単体・4 台の TP4 単体をスイッチでつなぐとき**は、Pendant を使わないので、`pendant_link` と各台の `link` は書きません。
+各台に `tp: {addr, gid}` だけを書きます。
+
+```yaml
+# 8 台の TP8 単体（スイッチ接続）
+schema: 1
+user: k31
+host_root: /home/k31/expertatlas/kimi31
+tz: UTC
+head: 0
+nccl: {hca: rocep1s0f1, socket_ifname: enp1s0f1np1}
+registry_port: 5000
+roles: {tp_nodes: "0 1 2 3 4 5 6 7"}      # 4 台の TP4 単体なら "0 1 2 3" とし、nodes も 4 台分にする
+nodes:
+  - {id: 0, name: node-0, addr: 10.0.0.10, tp: {addr: 10.0.1.10, gid: 3}}
+  - {id: 1, name: node-1, addr: 10.0.0.11, tp: {addr: 10.0.1.11, gid: 3}}
+  # ……（残りの台も同じ形で）
+```
+
+4 台でスイッチを使うときは、`topology: full` を 1 行足すと、直結リング（§4.1）かどうかの自動判定をせずにスイッチ接続として扱います。
+元のウェイトを複数の台に分けて置くときは、`source_nodes: [0, 1, 2, 3]` のように保存ノードの id を書けます（bootstrap の `--source-nodes` や
+`pull-weights` の `--source-nodes` で指定しても、同じ行が書き込まれます）。
+
 ### 4.1 スイッチなし・4 台の DGX Spark 直結リング（`TOPOLOGY=auto` / `ring4`）
 
 4 台構成（TP4 単体・Slice-8）は、200GbE スイッチを使わずに **4 台の DGX Spark を 200 Gb/s 直結ケーブル 4 本でリング状につないだ構成**でもそのまま動きます（エンジン・重み・高精度 2パス Decode・Vision・パネルすべて共通。Decode の RoCE 集団通信と Prefill の all-to-all は、向かいのノード分を両隣が 2 ストライプで中継します）。
@@ -200,6 +241,17 @@ nodes:                            # 全 16 台
      - `node-1 (p0) – node-3 (p1)`: 半分 0 `172.16.94.0/24`、半分 1 `172.16.95.0/24`
      - `node-3 (p0) – node-2 (p1)`: 半分 0 `172.16.90.0/24`、半分 1 `172.16.91.0/24`
      - `node-2 (p0) – node-0 (p1)`: 半分 0 `172.16.92.0/24`、半分 1 `172.16.93.0/24`
+   - 上の例での `node-0` の netplan（ほかの台も同じ形で。線の両端で違うアドレスにします）:
+
+     # /etc/netplan/60-k31-cx7.yaml (node-0)
+     network:
+       version: 2
+       ethernets:
+         enp1s0f0np0:   {addresses: [172.16.88.1/24], mtu: 9000}
+         enP2p1s0f0np0: {addresses: [172.16.89.1/24], mtu: 9000}
+         enp1s0f1np1:   {addresses: [172.16.92.2/24], mtu: 9000}
+         enP2p1s0f1np1: {addresses: [172.16.93.2/24], mtu: 9000}
+
 2. **リング用の `topology.yaml`**:
    - `topology: auto`（または `ring4`）とし、各ノードは `tp: true` と書くだけで、`nccl` や `pendant_link` は省略できます。`auto` では起動・`check`・`topology-check` のたびに LLDP と `/24` から配線を検証し、`head`（ランク 0）を固定したままリング順に自動で並べ替えます（`~/expertatlas/kimi31/bin/k31ctl.sh topology` で判定を確認できます）。
 
@@ -219,7 +271,14 @@ nodes:
 ```
 
 3. **Arm 送信 acquire fence 入り NCCL（推奨）**:
-   - Arm（GB10）での NCCL リング通信における弱いメモリ順序の無言停止を防ぐ修正（`NVIDIA/nccl#2393`、commit `05d026f4` を `v2.30.7-1` に cherry-pick して `-gencode=arch=compute_121,code=sm_121` でビルドした `libnccl.so.2.30.7`）を各ノードの `~/fenced-nccl/libnccl.so.2.30.7` に置くと、`k31ctl.sh` が自動でマウントして読み込みます。
+   - Arm（GB10）での NCCL リング通信における弱いメモリ順序の無言停止を防ぐ修正（`NVIDIA/nccl#2393`、commit `05d026f4` を `v2.30.7-1` に cherry-pick して `-gencode=arch=compute_121,code=sm_121` でビルドした `libnccl.so.2.30.7`）を各ノードの `~/fenced-nccl/libnccl.so.2.30.7` に置くと、リング構成のときに `k31ctl.sh` が自動でマウントして読み込みます。
+   - 置かなくても runtime に入っている NCCL で起動します。長く動かすときの無言停止を防ぐため、リングでは入れることを強く勧めます（スイッチ接続では使いません）。
+   - 作り方（DGX Spark 1 台で作り、4 台に写します。CUDA Toolkit と git が要ります）:
+
+         git clone -b v2.30.7-1 https://github.com/NVIDIA/nccl.git && cd nccl
+         git fetch origin 05d026f4685c1c15f53f8f76af91766e3e0eb4b6 && git cherry-pick -n FETCH_HEAD
+         make -j src.build CUDA_HOME=/usr/local/cuda NVCC_GENCODE="-gencode=arch=compute_121,code=sm_121"
+         mkdir -p ~/fenced-nccl && cp build/lib/libnccl.so.2.30.7 ~/fenced-nccl/
 
 ## 5. 入れる（bootstrap）
 
@@ -234,10 +293,11 @@ head で、§3 のユーザーのまま（sudo を付けずに）走らせます
 
 bootstrap がすること:
 
-1. head でイメージを組み立てる。runtime（`k31-runtime:r3`）を配布元から取って作り（数分。インターネットが要る）、その上に
+1. head でイメージを組み立てる。runtime（`k31-runtime:r4`）を配布元から取って作り（数分。インターネットが要る）、その上に
    files の中身を置いて `k31:<Version>` にします。各ファイルは `MANIFEST.json` の sha256 と照らします
    （`ASSEMBLED k31:<Version>`）。runtime は 1 度作れば、次の Version からは作り直しません。
 2. 全台の確かめ: docker、NVIDIA Container Toolkit、sudo、python3、置き場、uid。各台に `ok` と出れば合格です。
+   このとき、置き場の下のフォルダ（`weights/parts`、`s8_cache`、`logs`、`dev`、保存ノードには `source/maps`）を全台に作ります。
    あわせて全台に `/etc/tmpfiles.d/k31.conf`（OS の起動のたびに `/run/k31` を作る設定）を sudo で置きます。
 3. ランチャー専用の ssh の鍵を作り、全台の `~/.ssh/authorized_keys` に 1 行足します（`key added`、2 回目からは `key kept`。
    足す前のファイルは `authorized_keys.bak-<日付>-pre-k31launcher` に残ります）。
@@ -248,11 +308,13 @@ bootstrap がすること:
    表示が止まり、終わってから各台の行がまとめて出ます。
    イメージがもう全台にあるとき（2 回目など）は、配らないのでこの行は出ません。
 6. ランチャーを動かします（`LAUNCHER k31:<Version> on 8141: stopped`）。最後の `stopped` はエンジンの状態です（ランチャーは動いています）。
+   あわせて、マップ（`standard-map.bin`、`pendant4-map.bin`）を head と保存ノードの `source/maps/` に置き、推論がないときの GPU クロックの
+   常駐（`k31_clockd`、§11）を全台に入れます。
 
 **新しく入れたときの最後は、次の 2 行の ERROR で終わります（終了コード 1）。これは正常です**（まだ部品がないため）:
 
     ERROR EXPERTS: expert の部品を選ぶ（起動画面）
-    ERROR installed. Before the first start (normal on a new install): put the weights under …
+    ERROR installed. Before the first start (normal on a new install): download weights onto designated storage node(s) with '…/k31-install.sh pull-weights --profile <tp4|tp8|tp8-pen4|tp8-pen8>' …
 
 ERROR がこの 2 つだけなら成功です。ほかの ERROR は、そこに書かれた理由を直して、bootstrap をもう一度走らせてください。
 やり直しても、鍵・設定・ウェイトは消えません。
@@ -263,7 +325,7 @@ ERROR がこの 2 つだけなら成功です。ほかの ERROR は、そこに�
 | 出力 | 意味 |
 |---|---|
 | `NG:user` | トポロジーの `user` と、その台のユーザーが違う |
-| `NG:no-<置き場>` | その台に置き場がない（§3 の 1） |
+| `NG:no-<置き場>` | その台に置き場がない、または作れない（§3 の 1） |
 | `NG:tp-addr-not-<アドレス>` | NCCL のネットワークに、トポロジーのアドレスが付いていない |
 | `NG:gid-<番号>-not-RoCEv2-IPv4` | その GID の番号が、RoCE v2 の IPv4 でない（§4 の調べ方で番号を直す） |
 | `NG:link-<アドレス>-not-here` | ケーブルのアドレスがその台にない |
@@ -273,8 +335,8 @@ ERROR がこの 2 つだけなら成功です。ほかの ERROR は、そこに�
 入れたあとでトポロジーを直すときは、`~/expertatlas/kimi31/conf/topology.yaml` を直接直して、topology-check をやり直します
 （bootstrap に別の my-topology.yaml を渡すと、「is there and differs」と出て止まります）。
 
-パネルは、ブラウザで `http://<head の管理用アドレス>:8141/panel` を開きます。上の切り替えで「推論」「接続」「ウェイト」
-「エンジン設定」の画面を選びます。英語の表示は `http://<head>:8141/panel?lang=en` です。
+パネルは、ブラウザで `http://<head の管理用アドレス>:8141/panel` を開きます。上の切り替えで「推論」「構成」「接続」
+「エンジン設定」「使い方」の画面を選びます。英語の表示は `http://<head>:8141/panel?lang=en` です。
 
 **パネルと API には認証がありません**。信頼できる LAN の中だけで使い、インターネットに出さないでください。
 
@@ -334,7 +396,7 @@ ERROR がこの 2 つだけなら成功です。ほかの ERROR は、そこに�
 - head がインターネットにつながらないときは、別の機械で落とし、フォルダごと（ファイルの名前と大きさを変えずに）
   rsync などで head の同じパスへ運びます。
 
-**マップを置く**（一式のフォルダで。2 つとも置いてかまいません）:
+**マップ**（2 つとも）は、bootstrap が head と保存ノードの `source/maps/` に自動で置きます。手で置き直すときだけ、一式のフォルダで:
 
     mkdir -p ~/expertatlas/kimi31/source/maps && cp standard-map.bin pendant4-map.bin ~/expertatlas/kimi31/source/maps/
 
@@ -345,7 +407,7 @@ ERROR がこの 2 つだけなら成功です。ほかの ERROR は、そこに�
     (cd ~/k31-x3 && sha256sum -c SHA256SUMS) && mv ~/k31-x3/exl3-3-v3 ~/expertatlas/kimi31/source/
 
 - 置く場所は `source/exl3-3-v3/`（1,472 ファイル）です。パッケージは名前と大きさの一覧を持っているので、置けば登録されます。
-- マップは `pendant4-map.bin` を使います（上の「マップを置く」）。
+- マップは `pendant4-map.bin` を使います（上の「マップ」）。
 - head に元のモデルと同時に置けないときは、§8「ストレージが足りないとき」の順番にします。
 
 **8 台（TP8 単体 `exl3-2+arq`）・4 台（TP4 単体 `exl3-1+2+arq`）で足すもの（または `pull-weights` による一括取得）**:
@@ -353,6 +415,18 @@ ERROR がこの 2 つだけなら成功です。ほかの ERROR は、そこに�
 `k31-install.sh pull-weights` を使うと、ホストへの `pipx` 導入なしで、指定したウェイト保存ノード（`--source-nodes`、複数ノードへのフォルダ単位分散可）の `<置き場>/source/` へ必要なウェイト一式を直接ダウンロードし SHA256 まで照合できます:
 
     ~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp8 --source-nodes "0"   # 8 台 TP8（4 台 TP4 は --profile tp4、12 台は tp8-pen4）
+
+複数の台に分けて置くときは、どのフォルダをどの台に置くかを `--on <キー>=<台の id>` で決めます（端末から `--on` なしで走らせると、1 つずつ聞かれます）。
+4 台の TP4 で、0 番の台だけが 4 TB の機種のときの例:
+
+    ~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile tp4 --source-nodes "0,1,2,3" \
+      --on original=0 --on exl3-2=1 --on ne-exl3=1 --on dspark=1 --on arq-r2=2 --on exl3-1=3 --on arq-r1=3
+
+- 落とす前に、`pull-weights --list` でキーと大きさの一覧を、同じコマンドに `--dry-run` を付けて置き場所と空きの確かめだけを見られます。
+- 途中で切れたら、同じコマンドをもう一度走らせます。確かめ済みのファイルは飛ばして、続きから落とします。
+- Hugging Face のトークンを使うときは、環境変数 `HF_TOKEN` に入れて走らせるか、`--hf-token-stdin` で標準入力から渡します
+  （コマンドの行には出ません）。
+- 初回の起動では、各保存ノードから直接切り分けて配ります。
 
 手動で `hf download` する場合は、それぞれ検証後に `<置き場>/source/` の直下へ置きます（各 1,472 ファイル）:
 
@@ -388,7 +462,7 @@ ERROR がこの 2 つだけなら成功です。ほかの ERROR は、そこに�
 速さはほとんど変わりません。EXL3 6bit を使うときも ne-exl3-v3 が要ります。
 
 **確かめ方**: パッケージは、この 4 つの名前と大きさの一覧を持っています。上のパスに置くと、ランチャーが裏で照らして
-登録します（パネルを開かなくても、置いてから 1 分ほど）。結果は「ウェイト」の画面の ① ウェイトとマップファイルか、
+登録します（パネルを開かなくても、置いてから 1 分ほど）。結果は
 `~/expertatlas/kimi31/bin/k31-weights status` で見られます（まだ 1 つも登録されていないと、status は何も出しません）。
 
 - 一覧と一致するものは、読み直さずにすぐ「登録済み」になります。
@@ -552,9 +626,9 @@ R3 からは、手動の「ウェイト」切り分けタブを開く必要は�
 「推論」の画面の `[ LAUNCH ]` カードで、**① 使うノード** → **② 使いたいウェイト** の順に選び、**③ `チェック` または `起動`** を押します
 （上部の **`使い方`** タブからもディレクトリ構成・置くファイル・起動手順を確認できます）。
 
-- **① 使うノード**: TP 8 台（固定）に加え、使う Pendant をプリセット（`8台`＝Pendant なし Slice-8 / `12台`＝Pendant 4 台推奨 / `16台`＝Pendant 8 台全台）または個別のチェックボックス（2〜8 台の任意構成に対応）で選びます。
+- **① 使うノード**: プリセット（`4台`＝TP4 単体 / `8台`＝TP8 単体、Pendant なし Slice-8 / `12台`＝Pendant 4 台推奨 / `16台`＝Pendant 8 台全台）または個別のチェックボックス（2〜8 台の任意構成に対応）で選びます。
 - **② 使いたいウェイトと主要設定**:
-  - **expert**: `EXL3 3bit + MXFP4（3/4bit 混成）`（12 台推奨）、`EXL3 3bit`、`MXFP4（4bit）`（15〜16 台向け）、`EXL3 3bit + ARQ`、`EXL3 2bit + ARQ（Slice-8）`（8 台単体専用）から選びます。
+  - **expert**: `EXL3 3bit + MXFP4（3/4bit 混成）`（12 台推奨）、`EXL3 3bit`、`MXFP4（4bit）`（15〜16 台向け）、`EXL3 3bit + ARQ`、`EXL3 2bit + ARQ（Slice-8）`（8 台単体専用）、`EXL3 1/2bit + ARQ`（4 台単体専用、`exl3-1+2+arq`）から選びます。
   - **non-expert**: `BF16` か `EXL3 5bit`（推奨: decode 約 2 割高速・既定 KV 1,310,720 token）。**head**（出力層）: `BF16` か `EXL3 6bit`。**DSpark**: `あり` / `なし`。
   - **SpecTree**: DSpark ありのときの木構造ドラフト検証モード（`自動判別`〔推奨・既定〕/ `構成連動` / `オン` / `オフ`。稼働中も `[ NODE ]` から即時切り替え可）。
   - **KV サイズ**・**同時推論**: 全会話で共有する KV プール総量（`自動` または明示指定）と同時推論レーン数（`1..8`）を直接選べます。
@@ -581,9 +655,13 @@ R3 からは、手動の「ウェイト」切り分けタブを開く必要は�
     ~/expertatlas/kimi31/bin/k31-launch start --check               # 起動（未配置なら自動で切り出し・転送）→ RUNNING 後に正常性確認
     ~/expertatlas/kimi31/bin/k31-launch status                      # running (ready)
 
-    # 例 2: 16 台 MXFP4 / 8 台 TP8 単体（Slice-8）/ 4 台 TP4 単体（1/2/3/4-bit VRAM 常駐）への切り替え
-    ~/expertatlas/kimi31/bin/k31-launch choose --pendants all --format mxfp4 --non-expert exl3-5
-    ~/expertatlas/kimi31/bin/k31-launch choose --pendants none --format exl3-3+mxfp4 --non-expert exl3-5
+    # 例 2: ほかの構成への切り替え
+    # 16 台 MXFP4（TP8 + Pendant 8）
+    ~/expertatlas/kimi31/bin/k31-launch choose --tp 8 --pendants all --format mxfp4 --non-expert exl3-5
+    # 8 台 TP8 単体・推奨（2/3/4-bit、Slice-8 + ARQ）
+    ~/expertatlas/kimi31/bin/k31-launch choose --tp 8 --pendants none --format exl3-2+arq --non-expert exl3-5 --head exl3-6
+    # 4 台 TP4 単体・推奨（1/2/3/4-bit 全常駐、Slice-8 + ARQ）
+    ~/expertatlas/kimi31/bin/k31-launch choose --tp 4 --pendants none --format exl3-1+2+arq --non-expert exl3-5 --head exl3-6
     # 4 台 TP4 の稼働中 1パス / 高精度 2パス Decode 即時切替（0 ms・再起動不要）:
     curl -X POST http://<head>:8131/v1/schedule -H 'Content-Type: application/json' -d '{"two_pass": true}'
 
@@ -903,7 +981,8 @@ JSON の指定は 400（`… structured output is not available on this server n
 - **GPUアイドリング**: 要求も expert の入れ替えもない時間が 30 秒続くと、窓口が全台の GPU を 300 MHz に下げます。
   次の要求が来たら、エンジンに渡す前に戻します（全台の返事を待つので、数 ms 遅れます）。[ NODE ] では、GPU が 300 MHz 以下の台の
   名前の前に月の印が出ます（エンジンを止めているときも、GPU が低いクロックで休んでいれば出ます）。
-  各台に小さな常駐（`k31_clockd`、root で動く systemd のサービス）を一度だけ入れます。各台の sudo がパスワードなしで使えることが要ります:
+  各台の小さな常駐（`k31_clockd`、root で動く systemd のサービス）が受け持ちます。bootstrap と `upgrade` が自動で入れるので、手で入れるのは
+  入れ直すときと、様子を見る・外すときだけです（各台の sudo がパスワードなしで使えることが要ります）:
 
       ~/expertatlas/kimi31/bin/k31-install.sh clockd install      # 全台に入れる（--nodes "番号 …" で一部だけ）
       ~/expertatlas/kimi31/bin/k31-install.sh clockd status       # 各台の状態とクロック
@@ -917,7 +996,7 @@ JSON の指定は 400（`… structured output is not available on this server n
   [ NODE ] の見出しの下の「クロック制御 ● 動いている台/全台」で様子が分かります（エンジンを止めていても出ます）。点は、全台で
   動いていれば緑、止まっている・答えない・入っていない・古い台があれば橙、どの台にも入っていないかオフなら灰です。問題のある台は
   名前の前に「!」が出て、行にカーソルを置くと理由が出ます。「古い版」はその台の `k31_clockd.py` がこの Version のものと違うこと
-  で、Version を上げても常駐は入れ替わらないので、`clockd install` をもう一度実行します。
+  です。`upgrade` のときに自動で新しくなりますが、残っていたら `clockd install` をもう一度実行します。
 - **部品を消す**（パネルにはない。エンジンを止めて）: `~/expertatlas/kimi31/bin/k31-weights remove <部品> --confirm <部品>`。
   今の起動設定で使っている部品は消せません。消したものは各台の `~/trash/<日付>/` に移るだけなので、空きを作るにはそこを消します。
 
@@ -946,6 +1025,7 @@ JSON の指定は 400（`… structured output is not available on this server n
 | コマンド | すること |
 |---|---|
 | `~/expertatlas/kimi31/bin/k31-install.sh status` | Version、ランチャー、registry の状態 |
+| `~/expertatlas/kimi31/bin/k31-install.sh pull-weights --profile <tp4\|tp8\|tp8-pen4\|tp8-pen8> [--source-nodes "…"] [--on KEY=ID …] [--dry-run]`, `pull-weights --list` | 元のウェイトを Hugging Face から保存ノードの `source/` へ落とし、SHA256 で確かめる。`--list` は一覧、`--dry-run` は確かめだけ（§6） |
 | `~/expertatlas/kimi31/bin/k31-install.sh topology-check` | トポロジーを実際の台と照らす |
 | `~/expertatlas/kimi31/bin/k31-install.sh push <Version> [--nodes "番号 …"]` | Version を全台（または指定した台）に配って照合 |
 | `~/expertatlas/kimi31/bin/k31-install.sh upgrade <Version> [--restart] [--nodes "番号 …"]` | Version を入れ替える |
@@ -963,7 +1043,7 @@ JSON の指定は 400（`… structured output is not available on this server n
 | `~/expertatlas/kimi31/bin/k31-launch status` | エンジンの状態、Version、選択中のノード・ウェイト設定（パネルの `[ LAUNCH ]` と `[ NODE ]` と同じ） |
 | `~/expertatlas/kimi31/bin/k31-launch dist-check`（別名 `precheck`） | `起動` 押下時のチェック（構成・128 GB メモリ見積もり・各選択ノードの接続/GPU/空きメモリ・コンテナ/ウェイト配置）を単独で実行 |
 | `~/expertatlas/kimi31/bin/k31-launch parts` | 部品（確認済みか）と、保存したウェイトセット |
-| `~/expertatlas/kimi31/bin/k31-launch choose --pendants <pen4\|all\|none\|番号,…> --format <exl3-3+mxfp4\|exl3-3\|mxfp4\|exl3-3+arq\|exl3-2+arq> [--non-expert bf16\|exl3-5] [--head bf16\|exl3-6] [--dspark 1\|0] [--spec-tree auto\|config\|on\|off] [--kv-size N] [--lanes 1..8] [--live-mix 1\|0]` | 使うノードと使いたいウェイト形式を選ぶ（`[ LAUNCH ]` と同じ） |
+| `~/expertatlas/kimi31/bin/k31-launch choose [--tp 4\|8] --pendants <pen4\|all\|none\|番号,…> --format <exl3-3+mxfp4\|exl3-3\|mxfp4\|exl3-3+arq\|exl3-2+arq\|exl3-1+2+arq> [--non-expert bf16\|exl3-5] [--head bf16\|exl3-6] [--dspark 1\|0] [--spec-tree auto\|config\|on\|off] [--kv-size N] [--lanes 1..8] [--live-mix 1\|0]` | 使うノードと使いたいウェイト形式を選ぶ（`[ LAUNCH ]` と同じ） |
 | `~/expertatlas/kimi31/bin/k31-launch choose --experts <部品\|only>` / `--combo <組み合わせ> [--placement <配置>\|none] [--mix <割り当て>]` | 個別の部品名や組み合わせ・配置・割り当てを直接選ぶ（`--set <名前>` で保存したセット） |
 | `~/expertatlas/kimi31/bin/k31-launch choose --usage <使用頻度データ\|none>` | 起動時に読む使用頻度データを選ぶ（既定 `none`。`--learn` も互換） |
 | `~/expertatlas/kimi31/bin/k31-launch save <名前>` | 今の選び方をウェイトセットとして保存（「名前を付けて保存」と同じ） |
@@ -995,7 +1075,7 @@ JSON の指定は 400（`… structured output is not available on this server n
 
 | 用語 | 意味 |
 |---|---|
-| TP | エンジン本体の 8 台（テンソル並列）。ランク 0 の台が head |
+| TP | エンジン本体の 8 台（TP4 単体では 4 台。テンソル並列）。ランク 0 の台が head |
 | head（台） | TP のランク 0 の台。窓口、パネル、registry も動かす |
 | 出力層（lm_head） | モデルの最後の層。画面の「head BF16 / EXL3 6bit」はこちら |
 | Pendant | expert の一部だけを計算する台。TP の 1 台と直結 |
