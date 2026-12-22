@@ -251,7 +251,7 @@ The 4-node configuration (`TP4` standalone Slice-8) also runs **without a 200GbE
          enP2p1s0f1np1: {addresses: [172.16.93.2/24], mtu: 9000}
 
 2. **Ring `topology.yaml`**:
-   - Set `topology: auto` (or `ring4`) and `tp: true` on each node (`nccl` and `pendant_link` may be omitted). Under `auto`, every `check`, `topology-check`, and start validates cabling via LLDP + `/24` subnets and automatically orders the 4 ranks around the ring keeping `head` at rank 0 (`~/expertatlas/kimi31/bin/k31ctl.sh topology` prints the verdict).
+   - Set `topology: auto` (or `ring4`) and `tp: true` on each node (`nccl` and `pendant_link` may be omitted). Under `auto`, every `check`, `topology-check`, and start validates cabling via LLDP + `/24` subnets and automatically orders the 4 ranks around the ring keeping `head` at rank 0 (`~/expertatlas/kimi31/bin/k31ctl topology` prints the verdict).
 
 ```yaml
 schema: 1

@@ -253,7 +253,7 @@ nodes:
          enP2p1s0f1np1: {addresses: [172.16.93.2/24], mtu: 9000}
 
 2. **リング用の `topology.yaml`**:
-   - `topology: auto`（または `ring4`）とし、各ノードは `tp: true` と書くだけで、`nccl` や `pendant_link` は省略できます。`auto` では起動・`check`・`topology-check` のたびに LLDP と `/24` から配線を検証し、`head`（ランク 0）を固定したままリング順に自動で並べ替えます（`~/expertatlas/kimi31/bin/k31ctl.sh topology` で判定を確認できます）。
+   - `topology: auto`（または `ring4`）とし、各ノードは `tp: true` と書くだけで、`nccl` や `pendant_link` は省略できます。`auto` では起動・`check`・`topology-check` のたびに LLDP と `/24` から配線を検証し、`head`（ランク 0）を固定したままリング順に自動で並べ替えます（`~/expertatlas/kimi31/bin/k31ctl topology` で判定を確認できます）。
 
 ```yaml
 schema: 1

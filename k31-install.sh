@@ -985,14 +985,16 @@ topology_check() {
   if [ "$is_ring" = 1 ] || { [ "$tp_cnt" = 4 ] && [ "${TOPO_YAML_MODE:-auto}" = auto ]; }; then
     local rmode="auto"; [ "$is_ring" = 1 ] && rmode="ring4"
     local rjson
-    rjson=$(docker run --rm --network host -u $(id -u):$(id -g) -e HOME="$HOME" -e K31_DATA="$ROOT" \
-      --mount type=bind,readonly,src="$ROOT/conf",dst=/conf --mount type=bind,readonly,src="$HOME/.ssh",dst="$HOME/.ssh" \
-      --entrypoint python3 "$img" /opt/k31/tools/k31_ring_topo.py --topo /conf/topology.yaml --want "$rmode" --json 2>/dev/null) || true
+    local r_mnt="--mount type=bind,readonly,src=$ROOT/conf,dst=/w/conf"
+    [ -d /run/k31 ] && r_mnt="$r_mnt --mount type=bind,src=/run/k31,dst=/run/k31"
+    rjson=$(docker run --rm --network host -u $(id -u):$(id -g) -e HOME="$HOME" -e K31_DATA=/w \
+      $r_mnt --mount type=bind,readonly,src="$HOME",dst="$HOME" \
+      --entrypoint python3 "$img" /opt/k31/tools/k31_ring_topo.py --topo /w/conf/topology.yaml --want "$rmode" --json 2>/dev/null) || true
     if [ -n "$rjson" ]; then
       echo "$rjson" | python3 -c '
 import json, sys
 r = json.load(sys.stdin)
-print(f"tp4-fabric: verdict={r.get(\"verdict\")} mode={r.get(\"mode\")} order={r.get(\"order\")}")
+print("tp4-fabric: verdict=%s mode=%s order=%s" % (r.get("verdict"), r.get("mode"), r.get("order")))
 for p in r.get("problems") or []:
     print("  NG:" + p.get("what", "ring") + " " + p.get("msg", ""))
 if r.get("mode") == "ring4":

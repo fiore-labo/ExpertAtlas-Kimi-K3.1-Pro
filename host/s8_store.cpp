@@ -1390,6 +1390,31 @@ static int s8_nccl_p2p_bytes(k31_comm* comm, int src_rank, int dst_rank, const v
     return 0;
 }
 
+// Collective variant of s8_nccl_p2p_bytes called in lockstep by all ranks during s8_bootstrap:
+// on a 4-node switchless ring, streams opposite-rank payloads over the 200GbE CX7 NCCL ring broadcast
+// instead of management-LAN TCP (avoiding management link contention with NFS/SSH and 40x faster).
+static int s8_nccl_p2p_bytes_coll(k31_comm* comm, int src_rank, int dst_rank, const void* send_host, void* recv_host,
+                                  size_t nbytes, void* h_bounce, void* d_bounce, size_t bounce_cap, cudaStream_t s) {
+    if (src_rank == dst_rank) {
+        if (comm->rank == src_rank && send_host != recv_host && nbytes) memcpy(recv_host, send_host, nbytes);
+        return 0;
+    }
+    if (comm->ring4 && comm->world == 4 && ((src_rank ^ dst_rank) == 2)) {
+        size_t off = 0;
+        while (off < nbytes) {
+            size_t chunk = std::min(bounce_cap, nbytes - off);
+            if (comm->rank == src_rank) memcpy(h_bounce, (const uint8_t*)send_host + off, chunk);
+            cudaStreamSynchronize(s);
+            if (ncclBroadcast(d_bounce, d_bounce, chunk, ncclUint8, src_rank, comm->nccl, s) != ncclSuccess) return -1;
+            if (cudaStreamSynchronize(s) != cudaSuccess) return -1;
+            if (recv_host && comm->rank != src_rank) memcpy((uint8_t*)recv_host + off, h_bounce, chunk);
+            off += chunk;
+        }
+        return 0;
+    }
+    return s8_nccl_p2p_bytes(comm, src_rank, dst_rank, send_host, recv_host, nbytes, h_bounce, d_bounce, bounce_cap, s);
+}
+
 static int s8_nccl_allgather_bytes(k31_comm* comm, const void* send_host, void* recv_host, size_t send_bytes,
                                    void* h_bounce, void* d_bounce, cudaStream_t s) {
     if (comm->world <= 1) {
@@ -1800,13 +1825,13 @@ static int s8_distribute_ne_from_source(k31_comm* comm, int orig_owner_rank, int
             for (int r = 0; r < comm->world; r++) {
                 if (!(all_want[r] & (1u << s))) continue;
                 uint64_t sz = (rank == k_owner) ? (uint64_t)blob.size() : 0;
-                if (s8_nccl_p2p_bytes(comm, k_owner, r, &sz, &sz, 8, h_bounce, d_bounce, bounce_cap, stream) != 0) return -1;
+                if (s8_nccl_p2p_bytes_coll(comm, k_owner, r, &sz, &sz, 8, h_bounce, d_bounce, bounce_cap, stream) != 0) return -1;
                 std::vector<uint8_t> rblob;
                 if (rank == r && r != k_owner) rblob.resize((size_t)sz);
-                if (s8_nccl_p2p_bytes(comm, k_owner, r,
-                                      rank == k_owner ? blob.data() : nullptr,
-                                      rank == r ? (r == k_owner ? blob.data() : rblob.data()) : nullptr,
-                                      (size_t)sz, h_bounce, d_bounce, bounce_cap, stream) != 0) return -1;
+                if (s8_nccl_p2p_bytes_coll(comm, k_owner, r,
+                                           rank == k_owner ? blob.data() : nullptr,
+                                           rank == r ? (r == k_owner ? blob.data() : rblob.data()) : nullptr,
+                                           (size_t)sz, h_bounce, d_bounce, bounce_cap, stream) != 0) return -1;
                 if (rank == r) {
                     if (stats) stats->sliced_bytes += sz;
                     std::vector<st_entry_w> got_ents;
@@ -2209,10 +2234,10 @@ int s8_bootstrap(k31_comm* comm, const char* cache_dir_c, const char* src_dirs_c
                 } else if (rank == dst_r) {
                     buf.resize(fsz);
                 }
-                if (s8_nccl_p2p_bytes(comm, peer_have, dst_r,
-                                      rank == peer_have ? buf.data() : nullptr,
-                                      rank == dst_r ? buf.data() : nullptr,
-                                      fsz, h_bounce, d_bounce, bounce_cap, stream) != 0) {
+                if (s8_nccl_p2p_bytes_coll(comm, peer_have, dst_r,
+                                           rank == peer_have ? buf.data() : nullptr,
+                                           rank == dst_r ? buf.data() : nullptr,
+                                           fsz, h_bounce, d_bounce, bounce_cap, stream) != 0) {
                     cudaFreeHost(h_bounce); cudaStreamDestroy(stream); return -1;
                 }
                 if (rank == dst_r) {
@@ -2339,10 +2364,10 @@ int s8_bootstrap(k31_comm* comm, const char* cache_dir_c, const char* src_dirs_c
                     for (int dst_r = 0; dst_r < world; dst_r++) {
                         if (!(all_inv[(size_t)dst_r].x3_need[L] & (1u << s))) continue;
                         if (rank == dst_r && dst_r != owner) recv_chunk.resize(chunk_sz);
-                        if (s8_nccl_p2p_bytes(comm, owner, dst_r,
-                                              rank == owner ? pre_sliced[wi][rs][s].data() : nullptr,
-                                              rank == dst_r ? (dst_r == owner ? pre_sliced[wi][rs][s].data() : recv_chunk.data()) : nullptr,
-                                              chunk_sz, h_bounce, d_bounce, bounce_cap, stream) != 0) {
+                        if (s8_nccl_p2p_bytes_coll(comm, owner, dst_r,
+                                                   rank == owner ? pre_sliced[wi][rs][s].data() : nullptr,
+                                                   rank == dst_r ? (dst_r == owner ? pre_sliced[wi][rs][s].data() : recv_chunk.data()) : nullptr,
+                                                   chunk_sz, h_bounce, d_bounce, bounce_cap, stream) != 0) {
                             cudaFreeHost(h_bounce); cudaStreamDestroy(stream); return -1;
                         }
                         if (rank == dst_r) {
@@ -2449,14 +2474,14 @@ int s8_bootstrap(k31_comm* comm, const char* cache_dir_c, const char* src_dirs_c
                             if (fd >= 0) close(fd);
                         }
                     }
-                    if (s8_nccl_p2p_bytes(comm, peer_have, dst_r, &fsz, &fsz, 8, h_bounce, d_bounce, bounce_cap, stream) != 0 || !fsz) {
+                    if (s8_nccl_p2p_bytes_coll(comm, peer_have, dst_r, &fsz, &fsz, 8, h_bounce, d_bounce, bounce_cap, stream) != 0 || !fsz) {
                         cudaFreeHost(h_bounce); cudaStreamDestroy(stream); return -1;
                     }
                     if (rank == dst_r && dst_r != peer_have) fbuf.resize((size_t)fsz);
-                    if (s8_nccl_p2p_bytes(comm, peer_have, dst_r,
-                                          rank == peer_have ? fbuf.data() : nullptr,
-                                          rank == dst_r ? fbuf.data() : nullptr,
-                                          (size_t)fsz, h_bounce, d_bounce, bounce_cap, stream) != 0) {
+                    if (s8_nccl_p2p_bytes_coll(comm, peer_have, dst_r,
+                                               rank == peer_have ? fbuf.data() : nullptr,
+                                               rank == dst_r ? fbuf.data() : nullptr,
+                                               (size_t)fsz, h_bounce, d_bounce, bounce_cap, stream) != 0) {
                         cudaFreeHost(h_bounce); cudaStreamDestroy(stream); return -1;
                     }
                     if (rank == dst_r) {
@@ -2639,10 +2664,10 @@ int s8_bootstrap(k31_comm* comm, const char* cache_dir_c, const char* src_dirs_c
                     for (int dst_r = 0; dst_r < world; dst_r++) {
                         if (!(all_inv[(size_t)dst_r].mx4_need[L] & (1u << s))) continue;
                         if (rank == dst_r && dst_r != mx_owner) recv_mx.resize(chunk_sz);
-                        if (s8_nccl_p2p_bytes(comm, mx_owner, dst_r,
-                                              rank == mx_owner ? sliced_mx[s].data() : nullptr,
-                                              rank == dst_r ? (dst_r == mx_owner ? sliced_mx[s].data() : recv_mx.data()) : nullptr,
-                                              chunk_sz, h_bounce, d_bounce, bounce_cap, stream) != 0) {
+                        if (s8_nccl_p2p_bytes_coll(comm, mx_owner, dst_r,
+                                                   rank == mx_owner ? sliced_mx[s].data() : nullptr,
+                                                   rank == dst_r ? (dst_r == mx_owner ? sliced_mx[s].data() : recv_mx.data()) : nullptr,
+                                                   chunk_sz, h_bounce, d_bounce, bounce_cap, stream) != 0) {
                             cudaFreeHost(h_bounce); cudaStreamDestroy(stream); return -1;
                         }
                         if (rank == dst_r) {
@@ -2736,14 +2761,14 @@ int s8_bootstrap(k31_comm* comm, const char* cache_dir_c, const char* src_dirs_c
                             if (fd >= 0) close(fd);
                         }
                     }
-                    if (s8_nccl_p2p_bytes(comm, peer_have, dst_r, &fsz, &fsz, 8, h_bounce, d_bounce, bounce_cap, stream) != 0 || !fsz) {
+                    if (s8_nccl_p2p_bytes_coll(comm, peer_have, dst_r, &fsz, &fsz, 8, h_bounce, d_bounce, bounce_cap, stream) != 0 || !fsz) {
                         cudaFreeHost(h_bounce); cudaStreamDestroy(stream); return -1;
                     }
                     if (rank == dst_r && dst_r != peer_have) fbuf.resize((size_t)fsz);
-                    if (s8_nccl_p2p_bytes(comm, peer_have, dst_r,
-                                          rank == peer_have ? fbuf.data() : nullptr,
-                                          rank == dst_r ? fbuf.data() : nullptr,
-                                          (size_t)fsz, h_bounce, d_bounce, bounce_cap, stream) != 0) {
+                    if (s8_nccl_p2p_bytes_coll(comm, peer_have, dst_r,
+                                               rank == peer_have ? fbuf.data() : nullptr,
+                                               rank == dst_r ? fbuf.data() : nullptr,
+                                               (size_t)fsz, h_bounce, d_bounce, bounce_cap, stream) != 0) {
                         cudaFreeHost(h_bounce); cudaStreamDestroy(stream); return -1;
                     }
                     if (rank == dst_r) {
@@ -2988,10 +3013,10 @@ int s8_bootstrap(k31_comm* comm, const char* cache_dir_c, const char* src_dirs_c
                     for (int dst_r = 0; dst_r < world; dst_r++) {
                         if (!(need_ref(dst_r, L) & (1u << s))) continue;
                         if (rank == dst_r && dst_r != ow) recv_arq.resize(chunk_sz);
-                        if (s8_nccl_p2p_bytes(comm, ow, dst_r,
-                                              rank == ow ? sliced_arq[s].data() : nullptr,
-                                              rank == dst_r ? (dst_r == ow ? sliced_arq[s].data() : recv_arq.data()) : nullptr,
-                                              chunk_sz, h_bounce, d_bounce, bounce_cap, stream) != 0) {
+                        if (s8_nccl_p2p_bytes_coll(comm, ow, dst_r,
+                                                   rank == ow ? sliced_arq[s].data() : nullptr,
+                                                   rank == dst_r ? (dst_r == ow ? sliced_arq[s].data() : recv_arq.data()) : nullptr,
+                                                   chunk_sz, h_bounce, d_bounce, bounce_cap, stream) != 0) {
                             cudaFreeHost(h_bounce); cudaStreamDestroy(stream); return -1;
                         }
                         if (rank == dst_r) {

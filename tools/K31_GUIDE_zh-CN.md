@@ -225,7 +225,7 @@ nodes:                            # 全部 16 台
          enP2p1s0f1np1: {addresses: [172.16.93.2/24], mtu: 9000}
 
 2. **环网 `topology.yaml`**：
-   - 设置 `topology: auto`（或 `ring4`）并将各节点设为 `tp: true`（可省略 `nccl` 与 `pendant_link`）。在 `auto` 模式下，每次 `check`、`topology-check` 与启动都会通过 LLDP 与 `/24` 自动校验环网布线，并在保持 `head` 为 rank 0 的前提下按物理环顺序自动排列节点（可通过 `~/expertatlas/kimi31/bin/k31ctl.sh topology` 查看判定结果）。
+   - 设置 `topology: auto`（或 `ring4`）并将各节点设为 `tp: true`（可省略 `nccl` 与 `pendant_link`）。在 `auto` 模式下，每次 `check`、`topology-check` 与启动都会通过 LLDP 与 `/24` 自动校验环网布线，并在保持 `head` 为 rank 0 的前提下按物理环顺序自动排列节点（可通过 `~/expertatlas/kimi31/bin/k31ctl topology` 查看判定结果）。
 
 ```yaml
 schema: 1

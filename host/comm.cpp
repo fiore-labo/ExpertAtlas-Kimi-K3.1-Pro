@@ -133,6 +133,12 @@ int comm_init(k31_comm* c, int rank, int world, const char* master_ip, int port)
         fprintf(stderr, "comm: ring4 relay_buf alloc failed\n");
         return -1;
     }
+    if (c->ring4 && world == 4) {
+        if (comm_p2p_host(c, 0, 2, 0, 0, 0) != 0 || comm_p2p_host(c, 1, 3, 0, 0, 0) != 0) {
+            fprintf(stderr, "comm: ring4 opposite-rank p2p socket init failed\n");
+            return -1;
+        }
+    }
     return 0;
 }
 int comm_allgather_cols(k31_comm* c, const void* local, void* out, size_t rows, size_t row_bytes, cudaStream_t s) {
@@ -308,7 +314,7 @@ int comm_p2p_host(k31_comm* c, int src_rank, int dst_rank, const void* send_host
             if (c->peer_ip[lo] == 0) { fprintf(stderr, "comm_p2p: peer_ip[%d] unknown\n", lo); return -1; }
             struct sockaddr_in a; memset(&a, 0, sizeof a);
             a.sin_family = AF_INET; a.sin_port = htons((uint16_t)pport); a.sin_addr.s_addr = c->peer_ip[lo];
-            for (int tries = 0; tries < 300; tries++) {
+            for (int tries = 0; tries < 6000; tries++) {
                 fd = socket(AF_INET, SOCK_STREAM, 0);
                 if (connect(fd, (struct sockaddr*)&a, sizeof a) == 0) break;
                 close(fd); fd = -1; usleep(100000);
@@ -316,6 +322,7 @@ int comm_p2p_host(k31_comm* c, int src_rank, int dst_rank, const void* send_host
             if (fd < 0) { fprintf(stderr, "comm_p2p: rank %d cannot connect to rank %d port %d\n", c->rank, lo, pport); return -1; }
         }
         setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+        setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof one);
         c->p2p_sock[peer] = fd;
     }
     if (nbytes == 0) return 0;
