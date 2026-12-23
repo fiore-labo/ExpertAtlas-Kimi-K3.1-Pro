@@ -318,7 +318,7 @@ class Engine:
             self._drop(sock)
 
     def submit(self, ids, max_tokens, temperature, top_p, top_k, min_p, seed, stop_ids, cold=False, pre=0, exact=False, of=None, base=0, head=False,
-               parts=False, blob=b"", vis_blob=b"", high_prec=None):
+               parts=False, blob=b"", vis_blob=b"", high_prec=None, no_tools=False):
         """blob: the job's grammar (k31_gram.job_blob), sent behind the ids with flags
         bit 3 and rsv = its bytes (host/serve.h). GrammarNotReady when this connection's engine has not confirmed the
         vocabulary table: rank 0 would answer ERROR 6 (and an engine from before the feature would lose the framing)"""
@@ -345,7 +345,7 @@ class Engine:
             hp_bits = 16 if high_prec is True else (32 if high_prec is False else 0)
             payload = (blob or b"") + (vis_blob or b"")
             hdr = JOB.pack(MAGIC, GEN, len(ids), max_tokens, float(temperature), float(top_p), float(min_p), int(top_k),
-                           seed & 0xFFFFFFFFFFFFFFFF, min(len(stop_ids), 16), (1 if cold else 0) | (2 if exact else 0) | (4 if head else 0) | (8 if blob else 0) | (64 if vis_blob else 0) | hp_bits | (min(max(int(pre), 0), (1 << 23) - 1) << 8),
+                           seed & 0xFFFFFFFFFFFFFFFF, min(len(stop_ids), 16), (1 if cold else 0) | (2 if exact else 0) | (4 if head else 0) | (8 if blob else 0) | (64 if vis_blob else 0) | (128 if no_tools else 0) | hp_bits | (min(max(int(pre), 0), (1 << 23) - 1) << 8),
                            *st, jid, len(payload))
             # the counters and the panel learn of the job before its bytes go out: the reader may hand
             # on its first events (a later part from the cache: within milliseconds) before sendall returns
@@ -492,12 +492,13 @@ class Reply:
     eos:     [EOS] ends the reply as <|end_of_msg|> does: it is a stop id of every job, and its
              name went into the answer as text; False with K31_STRUCTURED=0 (as before)"""
 
-    def __init__(self, tk, thinking, written=True, eos=True):
+    def __init__(self, tk, thinking, written=True, eos=True, allowed_tools=None):
         self.tk = tk
         self.OPEN, self.CLOSE, self.SEP, self.END = (tk.convert_tokens_to_ids(t) for t in
                                                      ("<|open|>", "<|close|>", "<|sep|>", "<|end_of_msg|>"))
         self.EOS = tk.convert_tokens_to_ids("[EOS]") if eos else None
         self.written = written
+        self.allowed_tools = None if allowed_tools is None else frozenset(allowed_tools)
         self.stack = ["message", "think" if thinking else "response"]
         self.mode = "text"          # or "open" / "close" (reading a tag up to <|sep|>)
         self.tag = bytearray()
@@ -507,6 +508,8 @@ class Reply:
         self.json = None
         self.ncall = 0
         self.reasoning_tokens = 0
+        self.dropped_calls = []
+        self.dropped_chars = 0
         self.ended = False
 
     def _bytes(self, i):
@@ -530,10 +533,19 @@ class Reply:
             out.append(("reasoning", text))
         elif ch == "response":
             out.append(("content", text))
-        elif ch == "argument" and self.arg is not None:
-            self.arg["text"] += text; out.append(("call_text", text))
-        elif ch == "json" and self.json is not None:
-            self.json.append(text); out.append(("call_text", text))
+        elif ch == "argument":
+            if self.arg is not None and self.call is not None:
+                self.arg["text"] += text; out.append(("call_text", text))
+            else:
+                self.dropped_chars += len(text)
+        elif ch == "json":
+            if self.json is not None and self.call is not None:
+                self.json.append(text); out.append(("call_text", text))
+            else:
+                self.dropped_chars += len(text)
+        elif ch in ("tools", "call"):
+            if text.strip():
+                self.dropped_chars += len(text)
         elif text.strip():          # text outside any channel: keep it visible
             out.append(("content", text))
 
@@ -600,13 +612,21 @@ class Reply:
             # a call's text as it is
             # written, for the panel only ("call_text": the client gets the call whole at its end, as before)
             if name == "call":
-                self.call = {"name": a.get("tool"), "args": [], "json": None}
-                out.append(("call_text", "[" + str(a.get("tool") or "tool") + "] "))
+                tname = a.get("tool")
+                if tname and (self.allowed_tools is None or tname in self.allowed_tools):
+                    self.call = {"name": tname, "args": [], "json": None}
+                    out.append(("call_text", "[" + str(tname) + "] "))
+                else:
+                    self.call = None
+                    self.dropped_calls.append(str(tname or "<unnamed>"))
             elif name == "argument":
-                self.arg = {"key": a.get("key", ""), "type": a.get("type", "string"), "text": ""}
-                out.append(("call_text", ("  ·  " if self.call and self.call["args"] else "") + self.arg["key"] + ": "))
+                if self.call is not None:
+                    self.arg = {"key": a.get("key", ""), "type": a.get("type", "string"), "text": ""}
+                    out.append(("call_text", ("  ·  " if self.call["args"] else "") + self.arg["key"] + ": "))
+                else:
+                    self.arg = None
             elif name == "json":
-                self.json = []
+                self.json = [] if self.call is not None else None
         else:
             if name in self.stack:          # close up to the matching open tag
                 while self.stack and self.stack[-1] != name:
@@ -656,6 +676,8 @@ class Reply:
         self.ended = True
         if self.mode == "text":
             self._flush(out)
+        elif self.tag:
+            self.dropped_chars += len(self.tag)
         if cut:
             self.call = self.arg = self.json = None
             return out
@@ -675,11 +697,12 @@ class Reply:
         once more after a DONE reason 5, and the reply goes on from where it stood before that job"""
         return (list(self.stack), self.mode, bytes(self.tag), self.dec.getstate(), self._copy_call(self.call),
                 None if self.arg is None else dict(self.arg), None if self.json is None else list(self.json),
-                self.ncall, self.reasoning_tokens, self.ended)
+                self.ncall, self.reasoning_tokens, list(self.dropped_calls), self.dropped_chars, self.ended)
 
     def restore(self, s):
-        stack, self.mode, tag, dec, c, a, j, self.ncall, self.reasoning_tokens, self.ended = s
+        stack, self.mode, tag, dec, c, a, j, self.ncall, self.reasoning_tokens, dropped_calls, self.dropped_chars, self.ended = s
         self.stack, self.tag, self.call = list(stack), bytearray(tag), self._copy_call(c)
+        self.dropped_calls = list(dropped_calls)
         self.dec.setstate(dec)
         self.arg = None if a is None else dict(a)
         self.json = None if j is None else list(j)
@@ -818,6 +841,7 @@ class Ctx:
     asks_lock = threading.Lock()
     ins = None                  # the token counts of the texts REASONING CONTROL inserts (think_ins)
     sg = None                   # Structured (structured output); None: K31_STRUCTURED=0, every request as before the feature
+    xtml_mask = True            # K31_XTML_MASK (default 1): enforce tool-less XTML control-token logit mask in engine
     clock = None                # Clock (--idle-clock): the GPU clocks while no inference runs
     vision = False              # Vision (MoonViT + PatchMergerV2) enabled on this endpoint
     media_cfg = None
@@ -1187,7 +1211,7 @@ class Structured:
       5    tool_choice a named function                                 one call of it
       6    response_format + "required" or a named function             an empty answer, calls as 4 / 5
       7    tools, tool_choice auto or absent, K31_STRUCTURED_AUTO=1     its calls, if any, are held to the tools
-      8    anything else                                                as before the feature: the same bytes to the engine
+      8    anything else                                                plain reply (tool-less XTML control-token mask on engine)
 
     A call is held to its frame and a declared name, its arguments as far as its tool's tier goes (k31_gram). A
     response_format schema that the check or the library refuses is a 400; a tool's schema never is (what cannot be
@@ -1196,13 +1220,13 @@ class Structured:
     rows 4 to 7 run as before the feature, with a log line; so does any request whose tool list gets no grammar at
     all (rows 2 and 6 too), and one that declares tools in a system message.
     Switches (the front's environment; IMPL.md 14.3 k: an empty or unreadable value is the default, with a log line):
-    K31_STRUCTURED_AUTO (0), K31_STRUCTURED_DRAFTS (1: the answer's job may use drafts), K31_STRUCTURED_ROW2_TEXT (0:
+    K31_STRUCTURED_AUTO (1), K31_STRUCTURED_DRAFTS (1: the answer's job may use drafts), K31_STRUCTURED_ROW2_TEXT (0:
     row 2 without text before the calls; 1: k31_gram's restricted form), K31_STRUCTURED_WAIT_S (15, from 1 to 120:
     seconds a request waits for the engine's answer to the vocabulary command), K31_LLG_LIB (the library file,
     k31_llg.lib_path). Tests only: K31_TEST_SUSPEND_S (R5_SUSPEND_S; 0: no suspension)."""
 
     def __init__(self, tk):
-        self.auto = switch("K31_STRUCTURED_AUTO", 0) == 1
+        self.auto = switch("K31_STRUCTURED_AUTO", 1) == 1
         self.drafts = switch("K31_STRUCTURED_DRAFTS", 1) == 1
         self.row2_text = switch("K31_STRUCTURED_ROW2_TEXT", 0) == 1
         self.wait_s = switch("K31_STRUCTURED_WAIT_S", 15.0, 1.0, 120.0, float)
@@ -1451,6 +1475,27 @@ def err_body(msg, typ="invalid_request_error", code=None):
     return {"error": {"message": msg, "type": typ, "param": None, "code": code}}
 
 
+def declared_tool_names(tools, msgs, mode, named=None):
+    """Set of tool names allowed to be emitted as tool_calls for this request (empty when no tools or tool_choice=none)."""
+    if mode == "none":
+        return frozenset()
+    names = set()
+    sys_tools = [m.get("tools") for m in (msgs or []) if isinstance(m, dict) and m.get("role") == "system" and m.get("tools")]
+    for src in [tools] + sys_tools:
+        if not isinstance(src, list):
+            continue
+        for t in src:
+            fn = t.get("function") if isinstance(t, dict) and isinstance(t.get("function"), dict) else t
+            n = fn.get("name") if isinstance(fn, dict) else None
+            if isinstance(n, str) and n:
+                names.add(n)
+    if not names:
+        return frozenset()
+    if mode == "named" and named:
+        return frozenset([named]) if named in names else frozenset()
+    return frozenset(names)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "k31-openai/1"
@@ -1689,6 +1734,7 @@ class Handler(BaseHTTPRequestHandler):
     def _prompt(self, req):
         raw_ids = req.get("k31_raw_ids")
         if isinstance(raw_ids, list) and raw_ids:
+            req["_k31_allowed_tools"] = None
             return [int(i) for i in raw_ids], False, 0, None, []
         msgs = req.get("messages")
         if not isinstance(msgs, list) or not msgs:
@@ -1720,6 +1766,8 @@ class Handler(BaseHTTPRequestHandler):
             kw["tool_choice"] = "none"
         elif tc == "required" or isinstance(tc, dict):
             kw["tool_choice"] = "required"
+        eff_mode = mode if mode is not None else ("none" if tc == "none" else "auto")
+        req["_k31_allowed_tools"] = declared_tool_names(tools, msgs, eff_mode, name)
         thinking = True
         ctk = req.get("chat_template_kwargs") or {}
         eff = req.get("reasoning_effort") or ctk.get("reasoning_effort")
@@ -1927,7 +1975,8 @@ class Handler(BaseHTTPRequestHandler):
             pl = Ctx.think.plan(len(P), mt, Ctx.context, req)
             if pl.active:
                 th = k31_think.Think(pl, think_ins())
-        reply = Reply(Ctx.tk, thinking, written=con is not None, eos=Ctx.sg is not None)
+        allowed_tools = req.get("_k31_allowed_tools")
+        reply = Reply(Ctx.tk, thinking, written=con is not None, eos=Ctx.sg is not None, allowed_tools=allowed_tools)
         if con is not None:
             Ctx.sg.counted("constrained")
         # the client's stop strings are not applied to the text before a forced call
@@ -2196,10 +2245,11 @@ class Handler(BaseHTTPRequestHandler):
                     hp_req = req.get("k31_high_precision")
                     if not isinstance(hp_req, bool):
                         hp_req = req.get("k31_two_pass") if isinstance(req.get("k31_two_pass"), bool) else None
+                    no_tools_mask = bool(Ctx.xtml_mask and allowed_tools is not None and not allowed_tools and not blob and kind != "step")
                     jid = eng.submit(prompt, room, temp, top_p, top_k, min_p, seed, stop_ids, cold=bool(req.get("k31_cold")) and not parts,
                                      pre=pre0 if not parts else 0, exact=bool(req.get("k31_spec_exact")),
                                      of=first, base=n_out, head=bool(parts), parts=th is not None, blob=blob,
-                                     vis_blob=req.get("_k31_vis_blob", b""), high_prec=hp_req)
+                                     vis_blob=req.get("_k31_vis_blob", b""), high_prec=hp_req, no_tools=no_tools_mask)
                 except GrammarNotReady as e:
                     if no_grammar(str(e)):
                         continue
@@ -2395,9 +2445,9 @@ class Handler(BaseHTTPRequestHandler):
 
             if not cancelled_by_stop:
                 try:
-                    # a tool call the failure cut is not returned; nor one that a
-                    # constrained reply did not close (max_tokens, a cancel): the closed calls are the reply's
-                    emit(reply.end(cut=reason not in R_KNOWN or con is not None))
+                    # a tool call cut short by max_tokens, context limit, cancel or failure is not returned:
+                    # only calls completely closed before the cut are the reply's
+                    emit(reply.end(cut=reason != R_STOP or con is not None))
                 except OSError:
                     client_gone = True
         except BaseException:
@@ -2442,6 +2492,10 @@ class Handler(BaseHTTPRequestHandler):
         log(f"{rid}: prompt {len(ids)} (reused {cached}), {n_out} tokens, {len(state['calls'])} tool calls, finish {finish}, "
             f"prefill {t_pre:.1f} s, total {dt:.1f} s{', client gone' if client_gone else ''}"
             + (f", {parts} parts, thinking {th.think_n} ({'; '.join(th.events) or 'nothing done'})" if th is not None else ""))
+        if reply.dropped_calls or reply.dropped_chars:
+            log(f"{rid}: xtml: dropped undeclared/malformed call content (calls={reply.dropped_calls}, chars={reply.dropped_chars})")
+        if not failed and not cancelled_by_stop and n_out > 0 and not "".join(state["content"]) and not "".join(state["reasoning"]) and not state["calls"]:
+            log(f"{rid}: warning: {n_out} generated tokens produced empty visible reply; raw={ascii(Ctx.tk.decode(live[:64]))}")
         # an engine failure is an error, also after tokens and in a reply of one
         # job: the reply stops anywhere (the engine is gone), not to be taken as complete. A stream keeps the text sent.
         if failed:
@@ -2556,6 +2610,7 @@ def main():
     # K31_STRUCTURED (default 1); 0: every request as before the feature, nothing is
     # asked of the engine, and k31_schema / k31_llg / k31_gram are not imported (14.3 j). The front's side is set up
     # before the engine is asked (the connection below asks it)
+    Ctx.xtml_mask = switch("K31_XTML_MASK", 1) == 1
     if switch("K31_STRUCTURED", 1) != 0:
         Ctx.sg = Structured(Ctx.tk)
     else:

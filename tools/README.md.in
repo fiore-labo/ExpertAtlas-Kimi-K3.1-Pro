@@ -6,8 +6,8 @@ Kimi K3.1-Pro (Moonshot AI: 92 layers, 896 experts a layer, 1.56 TB as released,
 DGX Spark (GB10, 128 GB of unified memory each): **16 nodes** with the experts as released (MXFP4), **12 nodes** with 4
 Pendants, **8 TP nodes alone (Slice-8)**, or **4 TP nodes alone (`TP4` 100 % VRAM-resident `1/2/3/4-bit` with live
 high-precision `2-Pass Self-SpecTree Decode`)**, with native C++/CUDA multimodal **Vision (`MoonViT` BF16)**. On 12
-nodes, **3/4-bit mixing** (`EXL3-3 + MXFP4 21 %`) reaches **`97.54 %` Assistant Top-1 (`0.00712` KLD vs `8× B300` FP32
-teacher logits)** at **`~929 tok/s` prefill** and **`~35.1–37.5 tok/s` decode** (`1.31M` KV). Package **R4 · @VERSION@**.
+nodes, **3/4-bit mixing** (`EXL3-3 + MXFP4 21 %`) reaches **`97.54 %` Assistant Top-1 (`0.00712` KLD on Method A vs [`brandonmusic/Kimi-K3.1-Pro-Teacher-Logits`](https://huggingface.co/datasets/brandonmusic/Kimi-K3.1-Pro-Teacher-Logits) `8× B300` FP32
+teacher logits)** at **`~929 tok/s` prefill** and **`~35.1–37.5 tok/s` decode** (`1.31M` KV). Package **R4.1 · @VERSION@**.
 
 The package holds what Fiore-lab wrote (`k31-@VERSION@.files.tar.zst`): the engine, the Pendant daemon, the
 OpenAI-compatible API (the front), the panel (Expert Atlas), the launcher, the start script and the weights tool. Its
@@ -46,7 +46,16 @@ Before you install, know that:
 - **The output is not identical to the original model's.** Setups of 12 nodes or fewer quantize the experts. How close
   they come is in the Setups table and in benchmarks/.
 
-## What is new in R4 (since 20261213-de1ff60c [R3])
+## What is new in R4.1 (since 20261223-e6082a60 [R4])
+
+- **Engine-level XTML control-token logit masking on tool-less replies (`K31_SV_F_NO_TOOLS`)**:
+  - Enforces Kimi K3.1 XTML structural invariants directly on the special-token logits (`163584..163839`) inside `bin/k31` (`host/serve.cpp`, `host/fwd.cpp`, `host/hk.cu`, `host/specsamp.h`) across 1-Pass, 2-Pass, SpecTree, multi-lane batched decode, greedy, and sampled paths with **zero throughput overhead** (CUDA-Graph compatible).
+  - Guarantees non-empty `response` text before `<|close|>response<|sep|>` (eliminating rare 4-token empty `stop` replies) and forbids `<|open|>` throughout tool-less turns (eliminating unrequested `<|open|>call` / `<|open|>argument` blocks such as `reasoning_content` pseudo-tool calls under `reasoning_effort: "none"`). Also closes the `0/0` probability-zero draft acceptance edge case in speculative sampling.
+- **`STRUCTURED_AUTO=1` on by default & `Reply` / `finish_reason` hardening (`tools/k31_openai.py`, `tools/k31_launcher.py`, `tools/k31ctl.sh`)**:
+  - Requests with `tools` and `tool_choice="auto"` (or omitted) are now constrained by default (`STRUCTURED_AUTO=1`, Row 7) to declared tool names and JSON schemas via `llguidance`.
+  - The XTML reply parser now filters undeclared or unnamed tool calls even when grammar constraints are disabled, drops truncated unclosed tool calls when `max_tokens` is reached (`finish_reason: "length"`), and logs explicit diagnostics when malformed XTML tags are dropped or produce empty visible text.
+
+### Highlights from R4 (20261222-569d6b93 to 20261223-e6082a60)
 
 - **4-node `TP4` standalone (`4 × DGX Spark = 512 GB UMA`) — 100 % VRAM-resident `1/2/3/4-bit` & live `2-Pass Self-SpecTree Decode`**:
   - Runs Kimi K3.1-Pro on **4 nodes without Pendants** via zero-reconversion Dual-Half `Slice-8` (`s(2r)` + `s(2r+1)`), keeping all `82,432` experts resident in VRAM (`4,456` top-KL/boundary experts directly in `EXL3 2-bit` + `77,976` `EXL3 1-bit` + dynamic `2-bit` hot pool + `3/4-bit ARQ` buddy pool): **`465–568 tok/s` prefill** (5-stage pipeline: early-router `O_DIRECT`, KL-adaptive `CAP=64`, `2×(M/2)` ping-pong RoCE overlap, direct-BF16 multi-MoE combine, background `EXL3` fold) and **`23.7–60.9 tok/s` 1-Pass decode**.
@@ -59,7 +68,7 @@ Before you install, know that:
 - **Native C++/CUDA Multimodal Vision (`MoonViT` + `PatchMergerV2` BF16, `VISION=auto`)**:
   - Zero-PyTorch 27-layer `MoonViT` (Blackwell `sm_121a` Tensor Core FlashAttention-2, 2D RoPE, bilinear `pos_emb`) + `PatchMergerV2` (`853.3 MiB` unquantized BF16, `cos_sim 0.9989–0.9994` to PyTorch reference, bit-exact `0.0` preprocessing diff) executed on a single designated rank (`Rank 1`, `+0.94 GB`; **`+0 MB` on `head`, other TP ranks, and Pendants**; `~33 ms` warm encode + RoCE broadcast; **`0.0 %` text speed impact**).
   - Automatic `vision.safetensors` extraction & distribution at startup from `source/original`, SHA-256 negative synthetic token IDs for zero-change `pool` KV prefix caching (**`0 ms` `MoonViT` skip** on multi-turn follow-ups with zero same-resolution collision), OpenAI `/v1/chat/completions` `image_url` support (single/multi-image, RGBA, SSE streaming, composable with `json_schema`), and panel `[ CHAT ]` image button, drag & drop, `Ctrl+V` paste, and thumbnail preview.
-- **Public Method A (`8× NVIDIA B300` FP32 teacher-logits) & throughput benchmark suite (`benchmarks/`)**:
+- **Public Method A ([`brandonmusic/Kimi-K3.1-Pro-Teacher-Logits`](https://huggingface.co/datasets/brandonmusic/Kimi-K3.1-Pro-Teacher-Logits), `8× NVIDIA B300` FP32 teacher-logits) & throughput benchmark suite (`benchmarks/`)**:
   - Trilingual reports ([benchmarks/BENCHMARKS_en.md](benchmarks/BENCHMARKS_en.md), [benchmarks/BENCHMARKS_ja.md](benchmarks/BENCHMARKS_ja.md), [benchmarks/BENCHMARKS_zh-CN.md](benchmarks/BENCHMARKS_zh-CN.md)) and raw 11-domain JSON results (`163,840`-vocab IEEE-754 `float64` `log_softmax` KLD & Top-1 across `TP8 + Pen4`, `TP8`, `TP4 1/2/3/4-bit` 1-Pass & 2-Pass Decode, `TP4 2/3/4-bit`, and Vision).
 
 ### Highlights from R3 (20261213-de1ff60c)
@@ -156,7 +165,7 @@ Before you install, know that:
 | Method A, all `512` cuts, counted as on the `E8-1.15bpw` card (Assistant KLD / Top-1, prefill path) | not measured | **`0.01501` / `96.78 %`** | **`0.03145` / `94.43 %`** | `0.06596` / `91.08 %` |
 | Prefill / Decode speed (`EXL3 5-bit` NE, `SpecTree`) | ~930+ / ~27+ tok/s | **`~929` / `35.1–37.5 tok/s`** (`1.31M` KV) | **`901–934` / `32.3–33.7 tok/s`** (up to `1.31M` KV) | **`465–568` / `24–61 tok/s`** (1-Pass) or **`13.5–17.7 tok/s`** (2-Pass) |
 
-The two Method A rows use different conditions. The upper row is a subset of `11` cuts, counted without the header tokens of a reply; the lower row is all `512` cuts counted as on the `E8-1.15bpw` card (Assistant KLD `0.07391` / Top-1 `90.54 %`). Use the lower row when comparing with the card (details in §7 of [benchmarks/BENCHMARKS_en.md](benchmarks/BENCHMARKS_en.md)).
+**Method A** is the external evaluation against [`brandonmusic/Kimi-K3.1-Pro-Teacher-Logits`](https://huggingface.co/datasets/brandonmusic/Kimi-K3.1-Pro-Teacher-Logits) (full `163,840`-vocab FP32 teacher logits captured on `8× NVIDIA B300`). The two Method A rows use different conditions. The upper row is a subset of `11` cuts, counted without the header tokens of a reply; the lower row is all `512` cuts counted as on the `E8-1.15bpw` card (Assistant KLD `0.07391` / Top-1 `90.54 %`). Use the lower row when comparing with the card (details in §7 of [benchmarks/BENCHMARKS_en.md](benchmarks/BENCHMARKS_en.md)).
 
 All setups run from the same image: you simply pick the nodes and weight format on `[ LAUNCH ]`, so one fleet can switch
 freely on the panel. The non-experts run in BF16 (as released) or EXL3 5-bit (decode about 20 % faster, more room for KV).

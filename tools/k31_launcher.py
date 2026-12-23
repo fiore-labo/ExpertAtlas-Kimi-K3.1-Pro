@@ -272,7 +272,7 @@ SETTINGS = {
     # the structured output: the front's K31_STRUCTURED* (k31ctl.sh passes them); on by default
     "STRUCTURED": (1, BOOL, "start", G_SRV, "構造化出力", ["オン（既定）: response_format（json_object / json_schema）と、tool_choice の required・名前を指定した呼び出しを、その JSON の形に縛る。",
                                                           "オフ: 前と同じ（縛らない）。"]),
-    "STRUCTURED_AUTO": (0, BOOL, "start", G_SRV, "構造化出力: auto のツール", ["tool_choice が auto か無しのときも、ツールの呼び出しを縛る。"]),
+    "STRUCTURED_AUTO": (1, BOOL, "start", G_SRV, "構造化出力: auto のツール", ["オン（既定）: tool_choice が auto か無しのときも、ツールの呼び出しを宣言された名前・スキーマに縛る。"]),
     "STRUCTURED_DRAFTS": (1, BOOL, "start", G_SRV, "構造化出力: DSpark draft", ["縛った答えでも DSpark の下書きを使う。オフ: 答えは 1 ステップ 1 トークン（思考は下書きあり）。"]),
     "STRUCTURED_ROW2_TEXT": (0, BOOL, "start", G_SRV, "構造化出力: 呼び出しの前の文", ["response_format とツール（auto）が一緒のとき、呼び出しの前に文を置ける形にする。"]),
     "STRUCTURED_WAIT_S": (15, INT(1, 120), "start", G_SRV, "構造化出力: 待ち", ["エンジンに接続し直したあと、要求が語彙の受け渡しを待つ秒数。"]),

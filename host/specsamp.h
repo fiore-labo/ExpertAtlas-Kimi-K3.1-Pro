@@ -81,7 +81,7 @@ static inline sv_gumbel_rank sv_choose_ranked(std::vector<sv_cand>& c, const k31
     }
     if (id0 < 0 && !c.empty()) id0 = c[0].id;
     // If top_p / min_p / top_k masked down to 1 candidate in Pass-1, record raw-logit runner-up for boundary sensitivity
-    if (id1 < 0 && c.size() > 1 && c[1].id != id0) {
+    if (id1 < 0 && c.size() > 1 && c[1].id != id0 && c[1].v > -INFINITY) {
         id1 = c[1].id;
         const float lm = c[0].v > c[1].v ? (c[0].v - c[1].v) : 0.0f;
         return {id0, id1, -1, lm, 1e9f};
@@ -114,7 +114,7 @@ static inline int sv_verify(std::vector<sv_cand>& c, const k31_sv_job* j, int64_
     for (size_t i = 0; i < keep; i++) {
         if (c[i].id != d) continue;
         const double Pd = p[i] / S, qd = exp(c[i].q / T - qlogz);
-        if (qd <= Pd || sv_uniform(sv_salt(j->seed, SV_SALT_ACCEPT), pos, d) * qd < Pd) { *out = d; return 1; }
+        if (Pd > 0.0 && (qd <= Pd || sv_uniform(sv_salt(j->seed, SV_SALT_ACCEPT), pos, d) * qd < Pd)) { *out = d; return 1; }
         break;
     }
     // rejected (or d outside the kept set: P(d) = 0): a draw from max(P - q, 0), whose support is inside the kept set
@@ -128,10 +128,12 @@ static inline int sv_verify(std::vector<sv_cand>& c, const k31_sv_job* j, int64_
     }
     if (best < 0) {      // P <= q on the whole kept set: only rounding (then P = q and d is accepted); a draw from P
         for (size_t i = 0; i < keep; i++) {
+            if (!(p[i] > 0.0)) continue;
             const double sc = c[i].v / T - log(-log(sv_uniform(sr, pos, c[i].id)));
             if (sc > bs) { bs = sc; best = c[i].id; }
         }
     }
+    if (best < 0 && !c.empty()) best = c[0].id;
     *out = best;
     return 0;
 }
@@ -203,10 +205,12 @@ static inline int sv_verify_tree_node(std::vector<sv_cand>& c, const k31_sv_job*
     }
     if (best < 0) {
         for (size_t i = 0; i < keep; i++) {
+            if (!(p[i] > 0.0)) continue;
             const double sc = c[i].v / T - log(-log(sv_uniform(sr, pos, c[i].id)));
             if (sc > bs) { bs = sc; best = c[i].id; }
         }
     }
+    if (best < 0 && !c.empty()) best = c[0].id;
     *out = best;
     return -1;
 }

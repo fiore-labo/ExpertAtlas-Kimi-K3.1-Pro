@@ -18,6 +18,7 @@ int hk_argmax(const __nv_bfloat16* logits, int M, int n, int id0, float* val, in
 int hk_gather_rows(const __nv_bfloat16* src, const int32_t* rows, int n, int w, __nv_bfloat16* dst, cudaStream_t s);
 // y [M, w] = per row, sum over its K slots of wgt * p[inv[slot]] (slot order; overwrites y). p rows grouped by expert.
 // greedy head: per-rank argmax keys of the vocab slice (global ids id0 + i), then the pick over the all-gathered [W][M] keys
+int hk_mask_special(__nv_bfloat16* logits, int M, int n, int id0, const uint8_t* xmask, cudaStream_t s);
 int hk_argmax_key(const __nv_bfloat16* logits, int M, int n, int id0, unsigned long long* key, cudaStream_t s);
 int hk_argmax_pick(const unsigned long long* keys, int M, int W, int32_t* next, cudaStream_t s);
 // MoE layer residual: prefix = bf16(prefix + bf16(up + bf16(sh)))

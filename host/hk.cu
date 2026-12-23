@@ -118,6 +118,23 @@ __global__ void k_moe_residual(BF* prefix, const BF* up, const float* sh, int64_
     prefix[i] = __float2bfloat16(__bfloat162float(prefix[i]) + y);
 }
 
+// XTML special-token logit mask on the slice [id0, id0 + n) for M <= 16 decode rows:
+// xmask[r] == 0: off; 1: forbid all special ids 163584..163839; 2: allow <|close|> (163588) only;
+// 3: allow <|sep|> (163589) only; 4: allow <|open|> (163587) only; 5: allow [EOS]/<|end_of_msg|>/<|close|>/<|sep|> only.
+__global__ void k_mask_special(BF* logits, int n, int id0, const uint8_t* xmask) {
+    const int r = blockIdx.x, tid = threadIdx.x;
+    const uint8_t m = xmask[r];
+    if (!m) return;
+    const int j = (163584 + tid) - id0;
+    if (j < 0 || j >= n) return;
+    int keep = 0;
+    if      (m == 2) keep = (tid == 4);
+    else if (m == 3) keep = (tid == 5);
+    else if (m == 4) keep = (tid == 3);
+    else if (m == 5) keep = (tid == 1 || tid == 2 || tid == 4 || tid == 5);
+    if (!keep) ((uint16_t*)logits)[(int64_t)r * n + j] = 0xFF80u;
+}
+
 // argmax key: (order-preserving float bits << 32) | (0xffffffff - global id): the max key is the max value, lowest id on
 // a tie, so a rank-gathered max over keys is the global greedy token (and needs one all-gather of 8 bytes per row).
 static __device__ __forceinline__ unsigned long long am_key(float v, int id) {
@@ -183,6 +200,10 @@ int hk_mla_split(const BF* kv, const BF* kva, int M, BF* K, BF* V, cudaStream_t 
 int hk_mul_sigmoid(const BF* a, const BF* g, BF* out, int64_t n, cudaStream_t s) { k_mul_sigmoid<<<nb(n, 256), 256, 0, s>>>(a, g, out, n); return 0; }
 int hk_argmax(const BF* logits, int M, int n, int id0, float* val, int32_t* idx, cudaStream_t s) { k_argmax<<<M, 256, 0, s>>>(logits, M, n, id0, val, idx); return 0; }
 int hk_gather_rows(const BF* src, const int32_t* rows, int n, int w, BF* dst, cudaStream_t s) { if (n > 0) k_gather_rows<<<n, 256, 0, s>>>(src, rows, n, w, dst); return 0; }
+int hk_mask_special(BF* logits, int M, int n, int id0, const uint8_t* xmask, cudaStream_t s) {
+    if (M > 0 && M <= 16 && xmask && id0 + n > 163584 && id0 < 163840) k_mask_special<<<M, 256, 0, s>>>(logits, n, id0, xmask);
+    return 0;
+}
 int hk_argmax_key(const BF* logits, int M, int n, int id0, unsigned long long* key, cudaStream_t s) { if (M > 0) k_argmax_key<<<M, 256, 0, s>>>(logits, n, id0, key); return 0; }
 int hk_argmax_pick(const unsigned long long* keys, int M, int W, int32_t* next, cudaStream_t s) { if (M > 0) k_argmax_pick<<<(M + 127) / 128, 128, 0, s>>>(keys, M, W, next); return 0; }
 int hk_moe_residual(BF* prefix, const BF* up, const float* sh, int64_t n, cudaStream_t s) { k_moe_residual<<<nb(n, 256), 256, 0, s>>>(prefix, up, sh, n); return 0; }

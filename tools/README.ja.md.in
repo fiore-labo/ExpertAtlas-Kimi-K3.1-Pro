@@ -6,9 +6,9 @@ Kimi K3.1-Pro（Moonshot AI。92 層・各層 896 expert・公開時 1.56 TB、�
 NVIDIA DGX Spark（GB10、1 台 128 GB 統合メモリ）で動かす一式です。expert を公開時のまま（MXFP4）使う **16 台**、
 Pendant 4 台の **12 台**、Pendant なしの **8 台（TP8 単体・Slice-8）** に加え、わずか **4 台（TP4 単体・100 % VRAM 常駐
 `1/2/3/4-bit` ＋ ライブ切替式 `高精度 2パス Self-SpecTree Decode`）**、およびネイティブ C++/CUDA マルチモーダル
-**Vision（`MoonViT` BF16）** に対応します。12 台の **3/4 bit 混成**（`EXL3-3 + MXFP4 21 %`）では `8× B300` FP32 教師ロジットに対する
+**Vision（`MoonViT` BF16）** に対応します。12 台の **3/4 bit 混成**（`EXL3-3 + MXFP4 21 %`）では、外部ベンチマーク **方法A**（[`brandonmusic/Kimi-K3.1-Pro-Teacher-Logits`](https://huggingface.co/datasets/brandonmusic/Kimi-K3.1-Pro-Teacher-Logits) の `8× B300` FP32 教師ロジット）に対する
 応答 Top-1 一致率 **`97.54 %`（KLD `0.00712`）**、Prefill **`約 929 tok/s`**、Decode **`35.1〜37.5 tok/s`**（`1.31M` KV）に到達します。
-パッケージ **R4 · @VERSION@**。
+パッケージ **R4.1 · @VERSION@**。
 
 一式に入っているのは、Fiore-lab が書いたものです（`k31-@VERSION@.files.tar.zst`）。エンジン、Pendant のデーモン、
 OpenAI 互換の API（窓口）、パネル（Expert Atlas）、ランチャー、起動スクリプト、ウェイトの道具です。第三者のものは、
@@ -44,7 +44,16 @@ Kimi K3.1-Pro を DGX Spark のクラスタで動かせること自体に意味�
 - **出力は元のモデルと完全には同じではありません。** 12 台以下の構成は expert を量子化しています。元のモデルとの一致の
   度合いは「構成」の表と benchmarks にあります。
 
-## R4 で新しくなったこと（20261213-de1ff60c [R3] から）
+## R4.1 で新しくなったこと（20261223-e6082a60 [R4] から）
+
+- **エンジン側でのツールなし応答向け XTML 制御トークン・ロジットマスク（`K31_SV_F_NO_TOOLS`）**:
+  - ツールなし要求（`tools` 未指定または `tool_choice="none"`）において、Kimi K3.1 の XTML 構造規則を `bin/k31` 内の特殊トークン（`163584..163839`）ロジットへ直接マスク適用するようにしました（CUDA Graph 対応、1-Pass / 2-Pass / SpecTree / 複数レーンバッチ / greedy / sampling 全経路対応、**速度低下ゼロ**）。
+  - `response` 内で非空白本文が出る前の即クローズ（4 トークン空 `stop`）と、`<|open|>` による未要求のタグ生成（`reasoning_effort: "none"` 時の `reasoning_content` 擬似ツール呼び出しや無言消費）をサンプリング段階で確率 0 に遮断します。あわせて投機サンプリングでターゲット確率 0 のドラフトが採択され得る境界条件も修正しました。
+- **`STRUCTURED_AUTO=1` の既定オン化と `Reply` パーサ・`finish_reason` の強化（`tools/k31_openai.py`, `tools/k31_launcher.py`, `tools/k31ctl.sh`）**:
+  - `tools` を渡す `tool_choice="auto"`（または省略）の要求でも、既定（`STRUCTURED_AUTO=1`）で宣言済みツール名・JSON スキーマに `llguidance` 文法で拘束します。
+  - 文法オフ時でも未宣言・名前なしの `call` を `tool_calls` 化せず、`max_tokens` 上限で途中切断された未クローズの呼び出しは破棄して `finish_reason: "length"` を返すように修正し、不正 XTML 破棄・空応答時の警告ログを追加しました。
+
+### R4 での主な更新（20261222-569d6b93〜20261223-e6082a60）
 
 - **4 台 `TP4` 単体構成（`4 × DGX Spark = 512 GB UMA`）— 100 % VRAM 常駐 `1/2/3/4-bit` ＆ ライブ切替式 `高精度 2パス Self-SpecTree Decode`**:
   - 再変換不要の Dual-Half `Slice-8`（`s(2r)` + `s(2r+1)`）により **Pendant なしの 4 台** で全 `82,432` expert を VRAM に 100 % 常駐（高 KL・境界層の `4,456` 個を 1bit 重複なしの `EXL3 2-bit`、残り `77,976` 個を `EXL3 1-bit` ＋ 動的 `2-bit` ホットプール ＋ `3/4-bit ARQ` バディプール）：5 段パイプライン（先行ルータ `O_DIRECT`、KL 適応 `CAP=64`、`2×(M/2)` 往復 RoCE 重複、直接 BF16 結合、裏 `EXL3` Fold）により **Prefill `465〜568 tok/s`**・**通常 1パス Decode `23.7〜60.9 tok/s`** を実現しました。
@@ -57,7 +66,7 @@ Kimi K3.1-Pro を DGX Spark のクラスタで動かせること自体に意味�
 - **C++/CUDA ネイティブ マルチモーダル Vision（`MoonViT` + `PatchMergerV2` BF16、`VISION=auto`）**:
   - PyTorch 非依存の 27 層 `MoonViT`（Blackwell `sm_121a` Tensor Core FlashAttention-2、2D RoPE、bilinear `pos_emb`）＋ `PatchMergerV2`（BF16 原重み `853.3 MiB`、PyTorch 参照実装と `cos_sim 0.9989〜0.9994`・前処理 `diff = 0.0` 完全一致）を指定単一ランク（`Rank 1`、`+0.94 GB`；**`head`・他 TP・Pendant は追加 `0 MB`**、warm 約 `33 ms` ＋ RoCE 配信、**テキスト推論への速度劣化 `0.0 %`**）で実行します。
   - 初回起動時の `source/original` からの `vision.safetensors` 自動抽出・転送、SHA-256 負数合成トークン ID による `pool` KV プレフィックスキャッシュ連携（マルチターン 2 ターン目以降 **`0 ms` で `MoonViT` スキップ**・同解像度別画像の非衝突）、OpenAI `/v1/chat/completions` の `image_url` 対応（複数画像・透過 RGBA・SSE ストリーミング・`json_schema` 構造化出力併用）、およびパネル `[ CHAT ]` の画像ボタン・ドラッグ＆ドロップ・`Ctrl+V` 貼り付け・サムネイルプレビューに対応しました。
-- **方法A（`8× NVIDIA B300` FP32 教師ロジット）＆ 実測速度ベンチマーク集の同梱（`benchmarks/`）**:
+- **方法A（[`brandonmusic/Kimi-K3.1-Pro-Teacher-Logits`](https://huggingface.co/datasets/brandonmusic/Kimi-K3.1-Pro-Teacher-Logits)、`8× NVIDIA B300` FP32 教師ロジット）＆ 実測速度ベンチマーク集の同梱（`benchmarks/`）**:
   - 3 言語のベンチマーク報告書（[benchmarks/BENCHMARKS_ja.md](benchmarks/BENCHMARKS_ja.md)、[benchmarks/BENCHMARKS_en.md](benchmarks/BENCHMARKS_en.md)、[benchmarks/BENCHMARKS_zh-CN.md](benchmarks/BENCHMARKS_zh-CN.md)）と全 11 分野の生 JSON データを収録しました。
 
 ### R3（20261213-de1ff60c）での主な更新
@@ -145,7 +154,7 @@ Kimi K3.1-Pro を DGX Spark のクラスタで動かせること自体に意味�
 | 方法A 全 `512` カット・`E8-1.15bpw` のカードと同じ数え方（応答 KLD / Top-1、Prefill 経路） | 未測定 | **`0.01501` / `96.78 %`** | **`0.03145` / `94.43 %`** | `0.06596` / `91.08 %` |
 | Prefill / Decode 速度（`EXL3 5bit` NE, `SpecTree`） | 約 930+ / 約 27+ tok/s | **`約 929` / `35.1〜37.5 tok/s`**（`1.31M` KV） | **`901〜934` / `32.3〜33.7 tok/s`**（最大 `1.31M` KV） | **`465〜568` / `24〜61 tok/s`**（1パス）または **`13.5〜17.7 tok/s`**（2パス） |
 
-方法A の 2 行は条件が違います。上の行は `11` カットの部分集合を、応答の見出しを含まない数え方で採点した値、下の行は全 `512` カットを `E8-1.15bpw` のカード（応答 KLD `0.07391` / Top-1 `90.54 %`）と同じ数え方で採点した値です。カードとの比較には下の行を使ってください（詳細は [benchmarks/BENCHMARKS_ja.md](benchmarks/BENCHMARKS_ja.md) の §8）。
+**方法A**は、公開データセット [`brandonmusic/Kimi-K3.1-Pro-Teacher-Logits`](https://huggingface.co/datasets/brandonmusic/Kimi-K3.1-Pro-Teacher-Logits)（`8× NVIDIA B300` で採取された全 `163,840` 語彙 FP32 教師ロジット）に対する外部ベンチマークです。方法A の 2 行は条件が違います。上の行は `11` カットの部分集合を、応答の見出しを含まない数え方で採点した値、下の行は全 `512` カットを `E8-1.15bpw` のカード（応答 KLD `0.07391` / Top-1 `90.54 %`）と同じ数え方で採点した値です。カードとの比較には下の行を使ってください（詳細は [benchmarks/BENCHMARKS_ja.md](benchmarks/BENCHMARKS_ja.md) の §8）。
 
 すべて同じイメージです。構成の違いは `[ LAUNCH ]` で選ぶノードとウェイト形式だけなので、1 つの艦隊でパネルから自在に
 切り替えられます。non-expert は BF16（公開時のまま）か EXL3 5bit（decode が約 2 割速く、KV に回せるメモリが増える）です。

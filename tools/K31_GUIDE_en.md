@@ -784,7 +784,7 @@ How `tool_choice` works depends on whether structured output (below) is on or of
 
 | `tool_choice` | Structured output off (default) | Structured output on |
 |---|---|---|
-| Left out, `"auto"` | The model decides | The same (not constrained. With the setting `STRUCTURED_AUTO=1`, the name and the arguments are constrained when it calls) |
+| Left out, `"auto"` | The model decides | The same (with default `STRUCTURED_AUTO=1`, the name and the arguments are constrained to the declared tools when it calls) |
 | `"none"` | Tells the model not to call | The same (it only tells) |
 | `"required"` | Tells the model to call (it does not always call) | Always writes 1–16 calls (1 with `parallel_tool_calls: false`) |
 | `{"type": "function", "function": {"name": "X"}}` | Tells the same as `"required"` (the name is not used) | Always calls X, exactly once |

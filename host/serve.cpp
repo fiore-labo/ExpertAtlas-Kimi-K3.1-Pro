@@ -129,6 +129,114 @@ static void sv_farewell(int fd) {
 #include "gramstep.h"
 static_assert((int)GS_RETRY == (int)K31_SV_R_GRAM_RETRY && (int)GS_FAIL == (int)K31_SV_R_GRAM_FAIL, "the DONE reasons of a failed grammar step (serve.h, gramstep.h)");
 
+// ---------------------------------------------------------------------------------------------- XTML mask (tool-less replies)
+// Kimi K3.1's 163,840 vocabulary places all ordinary BPE text tokens at 0 .. 163583 and all 256 special tokens at
+// 163584 .. 163839 ([EOS]=163585, <|end_of_msg|>=163586, <|open|>=163587, <|close|>=163588, <|sep|>=163589).
+// On a tool-less assistant reply (K31_SV_F_NO_TOOLS, without an llguidance grammar), enforcing the XTML state transitions
+// directly on the special-token logits (hk_mask_special) guarantees with zero runtime overhead that:
+//   - an empty <|open|>response<|sep|><|close|>response<|sep|> never occurs (at least one non-whitespace token is emitted,
+//     bounded at 4 leading whitespace tokens);
+//   - <|open|> (e.g. <|open|>tools / <|open|>call / <|open|>argument) can never be sampled inside think, response, or close.
+enum {
+    SV_XT_OFF           = 0,
+    SV_XT_THINK         = 1,   // inside <|open|>think<|sep|> ...
+    SV_XT_THINK_CL_NAME = 2,   // after <|close|> of think
+    SV_XT_THINK_CL_SEP  = 3,   // after <|close|>think, waiting for <|sep|>
+    SV_XT_WAIT_RESP_OP  = 4,   // after <|close|>think<|sep|>, waiting for <|open|>
+    SV_XT_RESP_OP_NAME  = 5,   // after <|open|> of response
+    SV_XT_RESP_OP_SEP   = 6,   // after <|open|>response, waiting for <|sep|>
+    SV_XT_RESP_EMPTY0   = 7,   // inside <|open|>response<|sep|>, 0 leading whitespace tokens, no content yet
+    SV_XT_RESP_EMPTY3   = 10,  // ... up to 3 leading whitespace tokens
+    SV_XT_RESP_BODY     = 11,  // inside <|open|>response<|sep|>, content emitted, waiting for <|close|>
+    SV_XT_RESP_CLOSING  = 12   // after <|close|> of response through <|close|>message<|sep|><|end_of_msg|>
+};
+
+static const int32_t SV_WS_TOKS[285] = {
+    197, 198, 199, 200, 201, 216, 217, 218, 219, 220, 256, 257, 274, 282, 337, 353,
+    382, 427, 462, 530, 535, 702, 842, 1086, 1140, 1217, 1420, 1659, 1747, 1954, 2298, 2464,
+    2836, 3365, 3536, 3755, 3898, 4170, 4516, 4521, 4527, 4624, 4698, 5273, 5406, 5417, 5427, 5715,
+    6850, 7304, 7591, 7759, 7847, 7939, 8058, 8303, 8440, 9132, 9759, 9969, 10497, 11539, 11618, 11909,
+    12041, 12356, 13099, 13435, 13915, 14224, 14698, 15374, 15385, 15403, 15737, 17355, 17558, 17579, 17745, 17851,
+    17914, 18089, 18779, 19578, 19640, 20157, 20282, 20852, 21036, 21479, 22407, 22478, 22625, 22677, 23118, 23286,
+    23839, 24480, 24745, 24885, 25456, 25552, 25795, 25819, 26752, 27003, 27078, 28160, 28227, 28925, 29164, 29780,
+    30060, 30080, 30135, 30257, 32173, 32255, 32315, 33880, 34849, 35335, 35552, 35745, 36062, 36257, 37510, 37880,
+    38419, 38459, 38973, 39523, 40024, 40236, 40257, 42397, 42877, 43708, 43798, 44697, 44767, 44949, 47498, 47585,
+    47726, 47780, 47864, 48652, 49456, 50400, 50556, 50946, 51464, 52103, 52384, 52690, 53078, 53940, 54447, 55019,
+    55101, 55320, 55565, 55910, 56244, 56426, 56839, 57299, 59358, 59930, 60761, 61057, 62245, 62923, 63052, 63548,
+    63666, 64731, 64816, 65762, 66225, 67667, 67962, 70807, 71396, 72300, 74017, 75831, 76195, 76255, 76357, 76922,
+    77133, 77234, 77406, 77581, 77829, 78703, 78881, 79623, 81575, 82455, 83660, 83714, 83896, 84501, 84798, 84860,
+    85035, 86521, 86652, 89468, 90952, 90961, 91258, 91394, 93273, 93295, 93351, 93599, 94993, 96176, 96717, 96799,
+    97837, 99000, 99103, 102609, 103136, 104245, 104319, 104877, 107717, 107791, 111079, 111605, 112453, 112695, 113179, 114112,
+    114204, 118951, 119114, 119664, 119911, 121482, 122276, 123598, 124447, 124987, 126855, 126873, 127926, 129051, 129305, 129737,
+    130938, 131059, 131698, 132426, 132806, 133200, 134239, 134807, 136078, 136095, 137506, 138804, 139687, 141369, 141417, 141545,
+    142458, 142482, 143304, 148521, 150190, 154722, 155632, 156475, 158155, 160406, 160994, 161415, 163546
+};
+
+static inline int sv_is_ws_tok(int32_t id) {
+    return std::binary_search(SV_WS_TOKS, SV_WS_TOKS + 285, id) ? 1 : 0;
+}
+
+static inline uint8_t sv_xtml_mask(uint8_t st) {
+    if (st == SV_XT_OFF) return 0;
+    if (st == SV_XT_THINK || st == SV_XT_RESP_BODY) return 2;                       // <|close|> only
+    if (st == SV_XT_THINK_CL_SEP || st == SV_XT_RESP_OP_SEP) return 3;              // <|sep|> only
+    if (st == SV_XT_WAIT_RESP_OP) return 4;                                         // <|open|> only
+    if (st == SV_XT_RESP_CLOSING) return 5;                                         // closing tags & end token (no <|open|>)
+    return 1;                                                                       // ordinary BPE tokens only (no specials)
+}
+
+static inline uint8_t sv_xtml_next(uint8_t st, int32_t tok) {
+    switch (st) {
+        case SV_XT_OFF:           return SV_XT_OFF;
+        case SV_XT_THINK:         return tok == 163588 ? SV_XT_THINK_CL_NAME : SV_XT_THINK;
+        case SV_XT_THINK_CL_NAME: return (tok >= 0 && tok < 163584) ? SV_XT_THINK_CL_SEP : SV_XT_THINK_CL_NAME;
+        case SV_XT_THINK_CL_SEP:  return tok == 163589 ? SV_XT_WAIT_RESP_OP : SV_XT_THINK_CL_SEP;
+        case SV_XT_WAIT_RESP_OP:  return tok == 163587 ? SV_XT_RESP_OP_NAME : SV_XT_WAIT_RESP_OP;
+        case SV_XT_RESP_OP_NAME:  return (tok >= 0 && tok < 163584) ? SV_XT_RESP_OP_SEP : SV_XT_RESP_OP_NAME;
+        case SV_XT_RESP_OP_SEP:   return tok == 163589 ? SV_XT_RESP_EMPTY0 : SV_XT_RESP_OP_SEP;
+        case SV_XT_RESP_BODY:     return tok == 163588 ? SV_XT_RESP_CLOSING : SV_XT_RESP_BODY;
+        case SV_XT_RESP_CLOSING:  return SV_XT_RESP_CLOSING;
+        default:
+            if (st >= SV_XT_RESP_EMPTY0 && st <= SV_XT_RESP_EMPTY3) {
+                if (tok >= 0 && tok < 163584) {
+                    if (!sv_is_ws_tok(tok)) return SV_XT_RESP_BODY;
+                    return st < SV_XT_RESP_EMPTY3 ? (uint8_t)(st + 1) : SV_XT_RESP_BODY;
+                }
+            }
+            return st;
+    }
+}
+
+static uint8_t sv_xtml_init(const std::vector<int32_t>& ids) {
+    const int n = (int)ids.size();
+    int m0 = n - 1;
+    while (m0 >= 0 && ids[(size_t)m0] != 163586) m0--;
+    if (m0 + 3 >= n || ids[(size_t)(m0 + 1)] != 163587 || ids[(size_t)(m0 + 2)] != 2778) return SV_XT_OFF;
+    int p = m0 + 3;
+    while (p < n && ids[(size_t)p] != 163589) p++;
+    if (p + 3 >= n || ids[(size_t)(p + 1)] != 163587 || ids[(size_t)(p + 3)] != 163589) return SV_XT_OFF;
+    uint8_t st = SV_XT_OFF;
+    if (ids[(size_t)(p + 2)] == 12092) st = SV_XT_RESP_EMPTY0;      // <|open|>response<|sep|>
+    else if (ids[(size_t)(p + 2)] == 39964) st = SV_XT_THINK;       // <|open|>think<|sep|>
+    else return SV_XT_OFF;
+    for (int k = p + 4; k < n; k++) st = sv_xtml_next(st, ids[(size_t)k]);
+    return st;
+}
+
+static inline void sv_stage_xmask(k31_engine* E, uint8_t xst0, const int32_t* toks, const int32_t* parents, int T) {
+    if (!xst0 || T <= 0 || T > 16) return;
+    uint8_t st[16], xm[16];
+    st[0] = xst0;
+    xm[0] = sv_xtml_mask(st[0]);
+    for (int r = 1; r < T; r++) {
+        const int p = parents ? parents[r] : (r - 1);
+        const uint8_t pst = (p >= 0 && p < r) ? st[p] : st[r - 1];
+        st[r] = sv_xtml_next(pst, toks[r]);
+        xm[r] = sv_xtml_mask(st[r]);
+    }
+    eng_set_xmask(E, xm, T);
+}
+
 // ---------------------------------------------------------------------------------------------- the loop
 typedef struct {                 // the pool plan as sent (host/pool.h pool_plan), then ntbl table entries after the ids
     int32_t action, slot, start, load, save_live, save_live_pos, ncopy, copy_src[2], copy_dst[2], dense, nsave, save_pos[4], save_buf[4], ntbl, nfree_words;
@@ -171,6 +279,7 @@ struct sv_lane {
     // masks of the lane's rows in the running step (kept between the steps: no allocation a step), and for the job's
     // line the host seconds the grammar took here (masks, fill, accept, advance) over grows rows
     std::vector<char> gblob; gram_m* gm; int gdrafts; gs_rows gR; double gt[4]; long grows;
+    uint8_t xst;                 // tool-less XTML state (SV_XT_*; 0 = off)
     // rank 0
     std::vector<int32_t> fed;
     pool_plan plan;
@@ -797,7 +906,7 @@ int k31_serve(k31_engine* E, k31_comm* comm, int rank, int world, const char* ma
     std::vector<sv_lane> lanes((size_t)NLANE);
     for (int l = 0; l < NLANE; l++) {
         sv_lane& L = lanes[(size_t)l];
-        L.phase = SV_L_FREE; L.sb = L.db = 0; L.d_vis = 0; L.parked = 0; L.copy_steps = L.copy_kept = 0; L.gm = 0; L.gdrafts = 0; L.eval_dump = 0;
+        L.phase = SV_L_FREE; L.sb = L.db = 0; L.d_vis = 0; L.parked = 0; L.copy_steps = L.copy_kept = 0; L.gm = 0; L.gdrafts = 0; L.xst = 0; L.eval_dump = 0;
         if (COPY_N > 0) L.cp.init(COPY_N, COPY_P);
         if (NLANE > 1 && (cudaMalloc(&L.sb, stb ? stb : 16) != cudaSuccess || cudaMalloc(&L.db, dsb ? dsb : 16) != cudaSuccess)) {
             fprintf(stderr, "[rank %d] serve: lane buffers failed\n", rank); return 1;
@@ -1433,6 +1542,7 @@ int k31_serve(k31_engine* E, k31_comm* comm, int rank, int world, const char* ma
             (void)lru_hits;
         }
         L.gm = 0; L.gdrafts = 0; L.grows = 0; L.gt[0] = L.gt[1] = L.gt[2] = L.gt[3] = 0;
+        L.xst = (!(L.job.flags & 8) && (L.job.flags & K31_SV_F_NO_TOOLS)) ? sv_xtml_init(L.ids) : SV_XT_OFF;
         if (L.job.flags & 8) {
             k31_sv_gram gh; memset(&gh, 0, sizeof gh);
             const size_t gn = L.gblob.size() > sizeof gh ? L.gblob.size() - sizeof gh : 0;
@@ -1661,6 +1771,7 @@ int k31_serve(k31_engine* E, k31_comm* comm, int rank, int world, const char* ma
             float sum_m1_run = 0.0f;
             float surv_p = 1.0f;
             int32_t dy = y_chunk0;
+            uint8_t dxst = L.xst;
             int draft_cancel = 0;
             k31_dsp_tree_gate dgate = L.tgate;
             const int want_stree = (E->spec_on && !E->mla_expanded && TWO_PASS_MT > 0.0f) ? 1 : 0;
@@ -1792,6 +1903,7 @@ int k31_serve(k31_engine* E, k31_comm* comm, int rank, int world, const char* ma
                     }
                     const int T = tree.M, dpos0 = E->pos;
                     size_t xb = 8;
+                    sv_stage_xmask(E, dxst, tree.tokens, tree.parents, T);
                     if (fuse_sync_on && ((sampling && gpu_samp_on) || (!sampling && want_top3))) {
                         double fw_tw0 = 0.0, fw_tw1 = 0.0;
                         if (eng_forward_async_begin(E, tree.tokens, tree.parents, T, 0, dp, &fw_tw0, &fw_tw1)) die("2pass tree step", &L);
@@ -2004,6 +2116,7 @@ int k31_serve(k31_engine* E, k31_comm* comm, int rank, int world, const char* ma
                     L.tp2_p1_steps++;
                     L.tp2_p1_gen += dkeep;
                     dy = dc[dkeep - 1];
+                    if (dxst) for (int r = 0; r < dkeep; r++) dxst = sv_xtml_next(dxst, dc[r]);
                     if (br_cap > 0) s8_tier_2pass_record_picks_w(eng_xlive_log(E), T, 1u);
                     if (n_dual_xl > 0) s8_tier_2pass_record_rows_w(eng_xlive_log(E), dual_xl_rows, n_dual_xl, 8u);
                     s8_tier_2pass_record_rows_unc(E->m, eng_xlive_log(E), dpath, row_q4, dkeep, eng_xlive_wlog(E));
@@ -2055,6 +2168,7 @@ int k31_serve(k31_engine* E, k31_comm* comm, int rank, int world, const char* ma
                     din[0] = dy;
                     for (int i = 0; i < dnd; i++) din[1 + i] = dd[i];
                     size_t xb = 8;
+                    sv_stage_xmask(E, dxst, din, 0, T);
                     if (fuse_sync_on && ((sampling && gpu_samp_on) || (!sampling && want_top3))) {
                         double fw_tw0 = 0.0, fw_tw1 = 0.0;
                         if (eng_forward_async_begin(E, din, 0, T, 0, dp, &fw_tw0, &fw_tw1)) die("2pass draft step", &L);
@@ -2202,6 +2316,7 @@ int k31_serve(k31_engine* E, k31_comm* comm, int rank, int world, const char* ma
                     L.tp2_p1_steps++;
                     L.tp2_p1_gen += dkeep;
                     dy = dc[dkeep - 1];
+                    if (dxst) for (int r = 0; r < dkeep; r++) dxst = sv_xtml_next(dxst, dc[r]);
                     if (br_cap > 0 && T > dkeep) s8_tier_2pass_record_picks_w(eng_xlive_log(E), T, 1u);
                     s8_tier_2pass_record_picks_unc(E->m, eng_xlive_log(E), row_q4, dkeep, eng_xlive_wlog(E));
                     xl_rows(L, l, 0, T, dkeep, dpos0, 0, 0, 2);
@@ -2290,6 +2405,7 @@ int k31_serve(k31_engine* E, k31_comm* comm, int rank, int world, const char* ma
                     if (L.gen >= j->max_tokens) { L.reason = K31_SV_R_LENGTH; done = 1; break; }
                 }
                 L.y = draft_toks[keep - 1];
+                if (L.xst) for (int i = 0; i < keep; i++) L.xst = sv_xtml_next(L.xst, draft_toks[i]);
                 if (rank == 0) {
                     for (int i = 0; i < keep; i++) {
                         L.fed.push_back(i == 0 ? y_chunk0 : draft_toks[i - 1]);
@@ -2608,6 +2724,7 @@ int k31_serve(k31_engine* E, k31_comm* comm, int rank, int world, const char* ma
                 size_t xb = 8;
                 for (;;) {
                     prof_take(-1);
+                    sv_stage_xmask(E, L.xst, vtree.tokens, is_vtree ? vtree.parents : 0, T);
                     const int v_frc = is_vtree
                         ? eng_forward_tree(E, vtree.tokens, vtree.parents, T, 0, vp)
                         : eng_forward(E, vtree.tokens, T, 0, vp);
@@ -2720,6 +2837,7 @@ int k31_serve(k31_engine* E, k31_comm* comm, int rank, int world, const char* ma
                         if (L.gen >= j->max_tokens) { L.reason = K31_SV_R_LENGTH; done = 1; break; }
                     }
                     L.y = vc[keep - 1];
+                    if (L.xst) for (int r = 0; r < keep; r++) L.xst = sv_xtml_next(L.xst, vc[r]);
                     int branched = 0, sp_m = 0;
                     for (int r = 1; r < keep; r++) {
                         if (vpath[r] >= S) { branched = 1; break; }
@@ -2852,6 +2970,7 @@ int k31_serve(k31_engine* E, k31_comm* comm, int rank, int world, const char* ma
             size_t xb = 8;
             const int defer_ta_tree = (T > 1 && !s8_tier_2pass_is_active()) ? 1 : 0;
             if (defer_ta_tree) eng_set_defer_tier_account(E, 1);
+            sv_stage_xmask(E, L.xst, tree.tokens, tree.parents, T);
             if (fuse_sync_on && sampling && gpu_samp_on) {
                 double fw_tw0 = 0.0, fw_tw1 = 0.0;
                 if (eng_forward_async_begin(E, tree.tokens, tree.parents, T, 0, p, &fw_tw0, &fw_tw1)) die("tree step", &L);
@@ -2979,6 +3098,7 @@ int k31_serve(k31_engine* E, k31_comm* comm, int rank, int world, const char* ma
                     if (L.gen >= j->max_tokens) { L.reason = K31_SV_R_LENGTH; done = 1; break; }
                 }
                 L.y = c[keep - 1];
+                if (L.xst) for (int r = 0; r < keep; r++) L.xst = sv_xtml_next(L.xst, c[r]);
                 int branched = 0, sp_m = 0;
                 for (int r = 1; r < keep; r++) {
                     if (path[r] >= tree.spine_len) { branched = 1; break; }
@@ -3030,6 +3150,7 @@ int k31_serve(k31_engine* E, k31_comm* comm, int rank, int world, const char* ma
         size_t xb = 8;
         const int defer_ta_lin = (T > 1 && !s8_tier_2pass_is_active()) ? 1 : 0;
         if (defer_ta_lin) eng_set_defer_tier_account(E, 1);
+        if (!gram) sv_stage_xmask(E, L.xst, in, 0, T);
         if (fuse_sync_on && sampling && !gram && gpu_samp_on) {
             double fw_tw0 = 0.0, fw_tw1 = 0.0;
             if (eng_forward_async_begin(E, in, 0, T, 0, p, &fw_tw0, &fw_tw1)) die("step", &L);
@@ -3133,6 +3254,7 @@ int k31_serve(k31_engine* E, k31_comm* comm, int rank, int world, const char* ma
                 if (L.gen >= j->max_tokens) { L.reason = K31_SV_R_LENGTH; done = 1; break; }
             }
             L.y = c[keep - 1];
+            if (!gram && L.xst) for (int r = 0; r < keep; r++) L.xst = sv_xtml_next(L.xst, c[r]);
             // the kept tokens into the matcher (never a stop id, nothing once the grammar is complete). Its answer differs
             // between the ranks: a line, nothing else
             if (gram) { tg = sv_now(); if (gs_advance(&gg, j, c, keep)) gram_refused_line(L, l, pos0, done); L.gt[3] += sv_now() - tg; }
@@ -3255,6 +3377,23 @@ int k31_serve(k31_engine* E, k31_comm* comm, int rank, int world, const char* ma
             gs_masks(&gg, gram_dead(L.gm), &L.job, dr[i], nd[i], &L.gR);
             L.gt[0] += sv_now() - tg;
         }
+        {
+            uint8_t mb_xm[16] = {0};
+            int any_xm = 0;
+            for (int i = 0; i < c; i++) {
+                const sv_lane& L = lanes[(size_t)ls[i]];
+                if (!gram[i] && L.xst) {
+                    uint8_t st = L.xst;
+                    mb_xm[r0s[i]] = sv_xtml_mask(st);
+                    any_xm = 1;
+                    for (int k = 1; k < Tl[i]; k++) {
+                        st = sv_xtml_next(st, in[r0s[i] + k]);
+                        mb_xm[r0s[i] + k] = sv_xtml_mask(st);
+                    }
+                }
+            }
+            if (any_xm) eng_set_xmask(E, mb_xm, M);
+        }
         prof_take(-1);
         if (eng_forward_mb(E, run, Tl, mden_owner, in, pos, p)) die("batched step", 0);
         prof_take(100 + c);
@@ -3332,6 +3471,7 @@ int k31_serve(k31_engine* E, k31_comm* comm, int rank, int world, const char* ma
                     if (L.gen >= j->max_tokens) { L.reason = K31_SV_R_LENGTH; done = 1; break; }
                 }
                 L.y = cc[keep - 1];
+                if (!gram[i] && L.xst) for (int r = 0; r < keep; r++) L.xst = sv_xtml_next(L.xst, cc[r]);
                 if (gram[i]) { gram_gs gg(L.gm); tg = sv_now(); if (gs_advance(&gg, j, cc, keep)) gram_refused_line(L, l, pos[i], done); L.gt[3] += sv_now() - tg; }
             }
             if (gram[i]) L.grows += T;

@@ -8,12 +8,12 @@ Pendant 4 台の **12 台**、Pendant なしの **8 台（TP8 単体・Slice-8�
 `1/2/3/4-bit` ＋ ライブ切替式 `高精度 2パス Self-SpecTree Decode`）**、およびネイティブ C++/CUDA マルチモーダル
 **Vision（`MoonViT` BF16）** に対応します。12 台の **3/4 bit 混成**（`EXL3-3 + MXFP4 21 %`）では、外部ベンチマーク **方法A**（[`brandonmusic/Kimi-K3.1-Pro-Teacher-Logits`](https://huggingface.co/datasets/brandonmusic/Kimi-K3.1-Pro-Teacher-Logits) の `8× B300` FP32 教師ロジット）に対する
 応答 Top-1 一致率 **`97.54 %`（KLD `0.00712`）**、Prefill **`約 929 tok/s`**、Decode **`35.1〜37.5 tok/s`**（`1.31M` KV）に到達します。
-パッケージ **R4 · 20261223-e6082a60**。
+パッケージ **R4.1 · 20261223-e64a9fdc**。
 
-一式に入っているのは、Fiore-lab が書いたものです（`k31-20261223-e6082a60.files.tar.zst`）。エンジン、Pendant のデーモン、
+一式に入っているのは、Fiore-lab が書いたものです（`k31-20261223-e64a9fdc.files.tar.zst`）。エンジン、Pendant のデーモン、
 OpenAI 互換の API（窓口）、パネル（Expert Atlas）、ランチャー、起動スクリプト、ウェイトの道具です。第三者のものは、
 パネルのフォントと、構造化出力（既定でオン）の文法エンジン llguidance（MIT、`bin/libllguidance.so`）だけです
-（「ライセンス」の節）。インストールのときに、head でイメージ `k31:20261223-e6082a60` を組み立てます。その下の runtime
+（「ライセンス」の節）。インストールのときに、head でイメージ `k31:20261223-e64a9fdc` を組み立てます。その下の runtime
 k31-runtime:r4 は、配布元から直接取って head で作ります（NVIDIA の CUDA のベースイメージと CUDA のリポジトリ、Ubuntu、PyPI）。
 ウェイトも一式に入っていません。Hugging Face から落とします。
 
@@ -44,7 +44,16 @@ Kimi K3.1-Pro を DGX Spark のクラスタで動かせること自体に意味�
 - **出力は元のモデルと完全には同じではありません。** 12 台以下の構成は expert を量子化しています。元のモデルとの一致の
   度合いは「構成」の表と benchmarks にあります。
 
-## R4 で新しくなったこと（20261213-de1ff60c [R3] から）
+## R4.1 で新しくなったこと（20261223-e6082a60 [R4] から）
+
+- **エンジン側でのツールなし応答向け XTML 制御トークン・ロジットマスク（`K31_SV_F_NO_TOOLS`）**:
+  - ツールなし要求（`tools` 未指定または `tool_choice="none"`）において、Kimi K3.1 の XTML 構造規則を `bin/k31` 内の特殊トークン（`163584..163839`）ロジットへ直接マスク適用するようにしました（CUDA Graph 対応、1-Pass / 2-Pass / SpecTree / 複数レーンバッチ / greedy / sampling 全経路対応、**速度低下ゼロ**）。
+  - `response` 内で非空白本文が出る前の即クローズ（4 トークン空 `stop`）と、`<|open|>` による未要求のタグ生成（`reasoning_effort: "none"` 時の `reasoning_content` 擬似ツール呼び出しや無言消費）をサンプリング段階で確率 0 に遮断します。あわせて投機サンプリングでターゲット確率 0 のドラフトが採択され得る境界条件も修正しました。
+- **`STRUCTURED_AUTO=1` の既定オン化と `Reply` パーサ・`finish_reason` の強化（`tools/k31_openai.py`, `tools/k31_launcher.py`, `tools/k31ctl.sh`）**:
+  - `tools` を渡す `tool_choice="auto"`（または省略）の要求でも、既定（`STRUCTURED_AUTO=1`）で宣言済みツール名・JSON スキーマに `llguidance` 文法で拘束します。
+  - 文法オフ時でも未宣言・名前なしの `call` を `tool_calls` 化せず、`max_tokens` 上限で途中切断された未クローズの呼び出しは破棄して `finish_reason: "length"` を返すように修正し、不正 XTML 破棄・空応答時の警告ログを追加しました。
+
+### R4 での主な更新（20261222-569d6b93〜20261223-e6082a60）
 
 - **4 台 `TP4` 単体構成（`4 × DGX Spark = 512 GB UMA`）— 100 % VRAM 常駐 `1/2/3/4-bit` ＆ ライブ切替式 `高精度 2パス Self-SpecTree Decode`**:
   - 再変換不要の Dual-Half `Slice-8`（`s(2r)` + `s(2r+1)`）により **Pendant なしの 4 台** で全 `82,432` expert を VRAM に 100 % 常駐（高 KL・境界層の `4,456` 個を 1bit 重複なしの `EXL3 2-bit`、残り `77,976` 個を `EXL3 1-bit` ＋ 動的 `2-bit` ホットプール ＋ `3/4-bit ARQ` バディプール）：5 段パイプライン（先行ルータ `O_DIRECT`、KL 適応 `CAP=64`、`2×(M/2)` 往復 RoCE 重複、直接 BF16 結合、裏 `EXL3` Fold）により **Prefill `465〜568 tok/s`**・**通常 1パス Decode `23.7〜60.9 tok/s`** を実現しました。
@@ -67,7 +76,7 @@ Kimi K3.1-Pro を DGX Spark のクラスタで動かせること自体に意味�
     **② `使いたいウェイト`**（`EXL3 3bit + MXFP4`、`EXL3 3bit`、`MXFP4`、`EXL3 3bit + ARQ`、`EXL3 2bit + ARQ (Slice-8)`、
     `non-expert`、`head`、`DSpark`、`SpecTree`、`KV サイズ`、`同時推論`）→ **③ `チェック` / `起動`** の流れに統一しました。
   - 手動の「ウェイト切り分け画面」をなくし、`head` の `~/expertatlas/kimi31/source/` に未切り出しのベースウェイトを置いて `起動` を押すだけで、
-    未転送のエンジン本体コンテナ（`k31:20261223-e6082a60`）の配布と未配置ウェイトの切り出し・転送・照合を自動で行います。2 回目以降は
+    未転送のエンジン本体コンテナ（`k31:20261223-e64a9fdc`）の配布と未配置ウェイトの切り出し・転送・照合を自動で行います。2 回目以降は
     各ノードの分配済みファイルを読み取り専用で開くため、**再配布ゼロ・ディスク書き込みゼロ**で即起動します（分配完了後は `head` の
     `source/` を消しても起動できます）。
 - **起動時チェックを単独実行する `チェック` ボタン（`k31-launch dist-check`）**:
@@ -174,7 +183,7 @@ Kimi K3.1-Pro を DGX Spark のクラスタで動かせること自体に意味�
 
 ## 始め方
 
-    v=20261223-e6082a60; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
+    v=20261223-e64a9fdc; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
     mkdir k31-$v && cd k31-$v && curl -fLO $u/SHA256SUMS
     awk '{print $2}' SHA256SUMS | while read -r f; do curl -fLO "$u/$f"; done
     sha256sum -c SHA256SUMS                                    # 全部 OK

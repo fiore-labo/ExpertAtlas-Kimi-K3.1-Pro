@@ -6,8 +6,8 @@
 1.56 TB，含 27 层 MoonViT 视觉编码器）的软件包。支持使用原样（MXFP4）expert 的 **16 台**配置、使用 4 台 Pendant 的 **12 台**配置、
 不使用 Pendant 的 **8 台（TP8 单体 · Slice-8）**配置，以及仅需 **4 台（TP4 单体 · 100 % VRAM 常驻 `1/2/3/4-bit` + 在线切换
 高精度双遍 `Self-SpecTree` 解码）**配置，并原生内置无 PyTorch 依赖的 C++/CUDA 多模态 **Vision（`MoonViT` BF16）**。在 12 台
-**3/4 bit 混合**（`EXL3-3 + MXFP4 21 %`）下，相对 `8× B300` FP32 教师 logits 的回答 Top-1 一致率达 **`97.54 %`（KLD `0.00712`）**，
-Prefill **`约 929 tok/s`**，Decode **`35.1–37.5 tok/s`**（`1.31M` KV）。软件包版本 **R4 · @VERSION@**。
+**3/4 bit 混合**（`EXL3-3 + MXFP4 21 %`）下，在外部基准 **方法 A**（[`brandonmusic/Kimi-K3.1-Pro-Teacher-Logits`](https://huggingface.co/datasets/brandonmusic/Kimi-K3.1-Pro-Teacher-Logits) 的 `8× B300` FP32 教师 logits）上回答 Top-1 一致率达 **`97.54 %`（KLD `0.00712`）**，
+Prefill **`约 929 tok/s`**，Decode **`35.1–37.5 tok/s`**（`1.31M` KV）。软件包版本 **R4.1 · @VERSION@**。
 
 软件包包含 Fiore-lab 编写的文件（`k31-@VERSION@.files.tar.zst`）：推理引擎、Pendant 守护进程、OpenAI 兼容的 API
 （前端）、面板（Expert Atlas）、启动器（launcher）、启动脚本和权重工具。软件包中的第三方部分只有面板的字体和结构化输出
@@ -41,7 +41,16 @@ Ubuntu、PyPI）。软件包中也不含权重，权重从 Hugging Face 下载�
 - **一台停止，整个引擎就停止。** 因为所有节点分担同一个模型。
 - **输出与原模型不完全相同。** 12 台及以下的配置对 expert 做了量化。接近程度见“配置”表和 benchmarks/。
 
-## R4 新增内容（相对 20261213-de1ff60c [R3]）
+## R4.1 新增内容（相对 20261223-e6082a60 [R4]）
+
+- **引擎端无工具请求 XTML 控制 token logits 掩码（`K31_SV_F_NO_TOOLS`）**：
+  - 对无工具请求（未传 `tools` 或 `tool_choice="none"`），直接在 `bin/k31` 内对特殊 token（`163584..163839`）的 logits 施加 XTML 结构状态掩码（兼容 CUDA Graph，覆盖单遍、双遍、SpecTree、多路批解码、贪婪与采样全部路径，**零吞吐开销**）。
+  - 在采样阶段从概率上彻底杜绝 `response` 输出正文前提前闭合（4 token 空 `stop`）以及误采样 `<|open|>` 生成未请求调用块（如 `reasoning_effort: "none"` 下的 `reasoning_content` 伪工具调用或静默耗尽 `max_tokens`），并修复投机采样在概率下溢时可能误采纳目标概率为 0 的草稿的边界情况。
+- **`STRUCTURED_AUTO=1` 默认开启与 `Reply` 解析器 / `finish_reason` 加固（`tools/k31_openai.py`, `tools/k31_launcher.py`, `tools/k31ctl.sh`）**：
+  - 传入 `tools` 且 `tool_choice="auto"`（或省略）的请求现默认开启 `llguidance` 语法约束（`STRUCTURED_AUTO=1`），将调用严格限制在已声明的工具名与 JSON Schema 内。
+  - 即使关闭语法约束，解析器也会过滤未声明或无名工具调用；因 `max_tokens` 截断的未闭合调用将被丢弃并返回 `finish_reason: "length"`，同时在日志中记录异常 XTML 诊断信息。
+
+### R4 要点（20261222-569d6b93 至 20261223-e6082a60）
 
 - **4 台 `TP4` 单体配置（`4 × DGX Spark = 512 GB UMA`）—— 100 % VRAM 常驻 `1/2/3/4-bit` 与在线切换高精度双遍 `Self-SpecTree` 解码**：
   - 通过无需重切分的双半片 `Slice-8`（`s(2r)` + `s(2r+1)`）在**无 Pendant 的 4 台节点**上使全部 `82,432` 个 expert 100 % 常驻显存（`4,456` 个高 KL 与边界层 expert 直接以无 1-bit 冗余的 `EXL3 2-bit` 常驻 + `77,976` 个 `EXL3 1-bit` + 动态 `2-bit` 热池 + `3/4-bit ARQ` 伙伴池）：配合 5 级 Prefill 流水线（提前路由 `O_DIRECT`、KL 自适应 `CAP=64`、`2×(M/2)` 乒乓 RoCE 重叠、直接 BF16 多 MoE 归并、后台 `EXL3` 预展开）实现 **Prefill `465–568 tok/s`** 与 **常规单遍解码 `23.7–60.9 tok/s`**。
@@ -54,7 +63,7 @@ Ubuntu、PyPI）。软件包中也不含权重，权重从 Hugging Face 下载�
 - **原生 C++/CUDA 多模态视觉（`MoonViT` + `PatchMergerV2` BF16，`VISION=auto`）**：
   - 无 PyTorch 依赖的 27 层 `MoonViT`（Blackwell `sm_121a` Tensor Core FlashAttention-2、2D RoPE、双线性 `pos_emb`）+ `PatchMergerV2`（未量化 BF16 原权重 `853.3 MiB`，与 PyTorch 参考基准 `cos_sim 0.9989–0.9994`、预处理 `diff = 0.0` 逐位一致），仅在指定单一节点（`Rank 1`，`+0.94 GB`；**`head`、其余 TP 与 Pendant 额外占用 `0 MB`**，热态约 `33 ms` + RoCE 广播，**纯文本速度零退化 `0.0 %`**）上运行。
   - 支持首次启动自动从 `source/original` 提取并分发 `vision.safetensors`、基于 SHA-256 负数合成 token ID 的 `pool` KV 前缀缓存零改动复用（多轮追问 **`0 ms` 跳过 `MoonViT`** 且同分辨率异图零碰撞）、OpenAI `/v1/chat/completions` `image_url` 多模态接口（多图、透明 RGBA、SSE 流式、可与 `json_schema` 组合）以及面板 `[ CHAT ]` 图片按钮、拖拽、`Ctrl+V` 粘贴与缩略图预览。
-- **公开方法 A（`8× NVIDIA B300` FP32 教师 logits）与吞吐基准套件（`benchmarks/`）**：
+- **公开方法 A（[`brandonmusic/Kimi-K3.1-Pro-Teacher-Logits`](https://huggingface.co/datasets/brandonmusic/Kimi-K3.1-Pro-Teacher-Logits)，`8× NVIDIA B300` FP32 教师 logits）与吞吐基准套件（`benchmarks/`）**：
   - 随附三语基准测试报告（[benchmarks/BENCHMARKS_zh-CN.md](benchmarks/BENCHMARKS_zh-CN.md)、[benchmarks/BENCHMARKS_ja.md](benchmarks/BENCHMARKS_ja.md)、[benchmarks/BENCHMARKS_en.md](benchmarks/BENCHMARKS_en.md)）及全部 11 个领域的原始 JSON 数据。
 
 ### R3（20261213-de1ff60c）要点
@@ -131,7 +140,7 @@ Ubuntu、PyPI）。软件包中也不含权重，权重从 Hugging Face 下载�
 | 方法 A 全部 `512` 个切片 · 与 `E8-1.15bpw` 卡片相同的统计口径（回答 KLD / Top-1，Prefill 路径） | 未测 | **`0.01501` / `96.78 %`** | **`0.03145` / `94.43 %`** | `0.06596` / `91.08 %` |
 | Prefill / Decode 速度（`EXL3 5bit` NE, `SpecTree`） | 约 930+ / 约 27+ tok/s | **`约 929` / `35.1–37.5 tok/s`**（`1.31M` KV） | **`901–934` / `32.3–33.7 tok/s`**（最高 `1.31M` KV） | **`465–568` / `24–61 tok/s`**（单遍）或 **`13.5–17.7 tok/s`**（双遍） |
 
-方法 A 的两行条件不同：上一行是 `11` 个切片的子集、且不含回答消息头的口径；下一行是全部 `512` 个切片、与 `E8-1.15bpw` 卡片（回答 KLD `0.07391` / Top-1 `90.54 %`）相同的口径。与卡片比较时请使用下一行（详见 [benchmarks/BENCHMARKS_zh-CN.md](benchmarks/BENCHMARKS_zh-CN.md) 的 §7）。
+**方法 A** 是针对公开数据集 [`brandonmusic/Kimi-K3.1-Pro-Teacher-Logits`](https://huggingface.co/datasets/brandonmusic/Kimi-K3.1-Pro-Teacher-Logits)（在 `8× NVIDIA B300` 上采集的全 `163,840` 词表 FP32 教师 logits）的外部基准评测。方法 A 的两行条件不同：上一行是 `11` 个切片的子集、且不含回答消息头的口径；下一行是全部 `512` 个切片、与 `E8-1.15bpw` 卡片（回答 KLD `0.07391` / Top-1 `90.54 %`）相同的口径。与卡片比较时请使用下一行（详见 [benchmarks/BENCHMARKS_zh-CN.md](benchmarks/BENCHMARKS_zh-CN.md) 的 §7）。
 
 所有配置均使用同一个镜像：只需在 `[ LAUNCH ]` 中选择所用节点与权重格式，即可在同一集群上面板自由切换。
 non-expert 可以用 BF16（发布时原样）或 EXL3 5bit（decode 约快 20 %，可给 KV 留出更多内存）。

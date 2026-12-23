@@ -600,7 +600,12 @@ static int alloc_scratch(k31_engine* E, int Mmax) {
     A(erows, M * K31_TOPK, int32_t); A(ewts, M * K31_TOPK, float); A(einv, M * K31_TOPK, int32_t);
     A(logits, M * (m->vocab_r > 0 ? (size_t)m->vocab_r : (size_t)K31_VOCAB_R), BF16);
     A(amax_key, M, unsigned long long); A(amax_keys, M * W, unsigned long long); A(next_d, M, int32_t);
-    if (cudaMallocHost((void**)&E->h_ids, M * 4) != cudaSuccess || cudaMallocHost((void**)&E->h_next, M * 4) != cudaSuccess) return -1;
+    A(d_xmask, 16, uint8_t);
+    if (cudaMallocHost((void**)&E->h_ids, M * 4) != cudaSuccess || cudaMallocHost((void**)&E->h_next, M * 4) != cudaSuccess ||
+        cudaMallocHost((void**)&E->h_xmask, 16) != cudaSuccess) return -1;
+    memset(E->h_xmask, 0, 16);
+    CU(cudaMemset(E->d_xmask, 0, 16));
+    E->xmask_armed = 0;
 #undef A
     size_t ws = k31_kda_workspace_bytes(Mmax);
     { size_t wt = k31_kda_tree_workspace_bytes(16); if (wt > ws) ws = wt; }
@@ -4192,6 +4197,8 @@ static int step_begin(k31_engine* E, int M) {      // position and ids from the 
         CU(cudaMemcpyAsync(E->d_posg, E->h_posg, (size_t)((M + 15) / 16) * 4, cudaMemcpyHostToDevice, E->s));
     }
     CU(cudaMemcpyAsync(E->ids, E->h_ids, (size_t)M * 4, cudaMemcpyHostToDevice, E->s));
+    if (M <= 16 && E->d_xmask && E->h_xmask)
+        CU(cudaMemcpyAsync(E->d_xmask, E->h_xmask, 16, cudaMemcpyHostToDevice, E->s));
     // embedding: each TP8 rank holds 20480 vocab rows (TP4 rank holds 2 disjoint 20480-row halves); others contribute zeros
     const int r0 = is_tp4(E) ? 2 * m->rank : m->rank;
     CK(hk_embed(E->ids, M, m->embed, r0 * K31_VOCAB_R, K31_VOCAB_R, E->prefix, E->s));
@@ -4644,13 +4651,16 @@ static int step_end(k31_engine* E, int M, int want_next) {     // final norm (->
         if (is_tp4(E) && (m->head_h1 || m->head_q_h1.trellis)) {
             const int r0 = 2 * m->rank;
             CK(lin(E, E->xn, M, K31_H, m->head, &m->head_q, K31_VOCAB_R, E->logits_h0, 0));
+            CK(hk_mask_special(E->logits_h0, M, K31_VOCAB_R, r0 * K31_VOCAB_R, E->d_xmask, E->s));
             CK(hk_argmax_key(E->logits_h0, M, K31_VOCAB_R, r0 * K31_VOCAB_R, E->amax_key, E->s));
             CK(lin(E, E->xn, M, K31_H, m->head_h1, &m->head_q_h1, K31_VOCAB_R, E->logits_h1, 0));
+            CK(hk_mask_special(E->logits_h1, M, K31_VOCAB_R, (r0 + 1) * K31_VOCAB_R, E->d_xmask, E->s));
             CK(hk_argmax_key(E->logits_h1, M, K31_VOCAB_R, (r0 + 1) * K31_VOCAB_R, E->amax_key_h1, E->s));
             CK(tp4_max_u64(E->amax_key, E->amax_key_h1, M, E->s));
             CK(tp4_concat_cols_bf16(E->logits_h0, E->logits_h1, M, K31_VOCAB_R, K31_VOCAB_R, E->logits, E->s));
         } else {
             CK(lin(E, E->xn, M, K31_H, m->head, &m->head_q, K31_VOCAB_R, E->logits, 0));
+            CK(hk_mask_special(E->logits, M, K31_VOCAB_R, m->rank * K31_VOCAB_R, E->d_xmask, E->s));
             CK(hk_argmax_key(E->logits, M, K31_VOCAB_R, m->rank * K31_VOCAB_R, E->amax_key, E->s));
         }
         cudaStream_t cs = cbeg(E);
@@ -5883,7 +5893,14 @@ static int eng_forward_impl(k31_engine* E, const int32_t* ids, const int32_t* pa
         }
         __atomic_thread_fence(__ATOMIC_RELEASE);
     }
-    if (!(M >= 128 && piped)) { *E->h_pos = E->pos; memcpy(E->h_ids, ids, (size_t)M * 4); }
+    if (!(M >= 128 && piped)) {
+        *E->h_pos = E->pos;
+        memcpy(E->h_ids, ids, (size_t)M * 4);
+        if (E->h_xmask) {
+            if (E->xmask_armed) E->xmask_armed = 0;
+            else memset(E->h_xmask, 0, 16);
+        }
+    }
     if (M >= 128 && piped) {
         CK(prefill_pipelined(E, ids, M, final_h, next));          // advances E->pos and synchronizes
     } else {
@@ -5953,6 +5970,18 @@ extern "C" int eng_forward_async_begin(k31_engine* E, const int32_t* ids, const 
 extern "C" int eng_forward_async_finish(k31_engine* E, int M, int32_t* next, double tw0, double tw1) {
     const int piped = E->pipe_chunks >= 2 && E->prof_on != 1 && !E->dump_dir;
     return eng_forward_finish_impl(E, M, piped, next, tw0, tw1);
+}
+
+void eng_set_xmask(k31_engine* E, const uint8_t* xmask, int M) {
+    if (!E || !E->h_xmask) return;
+    memset(E->h_xmask, 0, 16);
+    if (xmask && M > 0) {
+        const int n = M < 16 ? M : 16;
+        memcpy(E->h_xmask, xmask, (size_t)n);
+        for (int i = 0; i < n; i++) if (xmask[i]) { E->xmask_armed = 1; break; }
+    } else {
+        E->xmask_armed = 0;
+    }
 }
 
 void eng_set_defer_tier_account(k31_engine* E, int on) {
@@ -6064,6 +6093,10 @@ int eng_forward_mb(k31_engine* E, unsigned mask, const int* T, int dense_lane, c
         E->h_mblk[2 * bk] = E->mb_r0[bk]; E->h_mblk[2 * bk + 1] = E->mb_T[bk];
     }
     *E->h_pos = pos[0]; memcpy(E->h_ids, ids, (size_t)M * 4);
+    if (E->h_xmask) {
+        if (E->xmask_armed) E->xmask_armed = 0;
+        else memset(E->h_xmask, 0, 16);
+    }
     const double tw0 = now_ms();
     E->prof_n = 0;
     E->mb_n = M; E->mb_c = c; E->mb_dense = dense_lane >= 0 && (mask >> dense_lane & 1) ? dense_lane : -1;

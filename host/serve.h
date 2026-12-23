@@ -124,7 +124,7 @@ typedef struct {                 // 120 bytes
     int32_t top_k;               // <= 0: off
     uint64_t seed;
     int32_t n_stop, flags;       // flags bit 0: cold (no prefix reuse); bit 1: the earlier DSpark rule (tests); bit 2: a later part of a
-                                 // reply (queued ahead of the new jobs); bit 3: the job has a grammar;
+                                 // reply (queued ahead of the new jobs); bit 3: the job has a grammar; bit 7: tool-less XTML mask;
                                  // bits 8..31: the preamble's tokens (pool cache, S0)
     int32_t stop_ids[K31_SV_NSTOP];
     int32_t job_id, rsv;         // the front's id of the job (events and cancels carry it); rsv: the bytes
@@ -155,7 +155,8 @@ typedef struct {                 // 32 bytes: what follows a GRAMINFO event
 // Vision (MoonViT + PatchMergerV2 BF16): GEN with flags bit 6 (K31_SV_F_VISION = 64) carries a KVS1 payload in
 // rsv (behind k31_sv_gram when flags bit 3 is also set). ERROR a = 7 refuses a vision job: b = 1 bad size/framing,
 // 2 bad KVS1 header or image spans, 3 vision weights not loaded on this engine.
-#define K31_SV_F_VISION (1 << 6)
+#define K31_SV_F_VISION   (1 << 6)
+#define K31_SV_F_NO_TOOLS (1 << 7)        // tool-less assistant reply: enforce XTML non-empty response and forbid <|open|> tags
 #define K31_VIS_MAGIC   0x3153564bu       // "KVS1"
 #define K31_VIS_BLOB_MAX (192 * 1024 * 1024)
 

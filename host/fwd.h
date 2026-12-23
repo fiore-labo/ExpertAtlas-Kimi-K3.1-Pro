@@ -112,6 +112,8 @@ struct k31_engine {
     unsigned long long *amax_key, *amax_keys;  // greedy head: per-rank keys [M], gathered [W][M]
     int32_t* next_d;                           // [M] greedy next tokens (device)
     int32_t *h_ids, *h_next;                   // pinned host staging (graph-capturable copies)
+    uint8_t *d_xmask, *h_xmask;                // [16] per-row XTML special-token mask codes (device / pinned host)
+    int xmask_armed;                           // 1 when eng_set_xmask staged a mask for the next forward call
     void* ws; size_t ws_bytes;
     // debug dumps (rank 0): env K31_DUMP_DIR + K31_DUMP_LAYERS="0,1,11,92" write the prefix stream [M, H] bf16 after
     // those layers to <dir>/row<dump_row>_L<LL>.bin (the reference's state_after_L<LL> "prefix")
@@ -384,3 +386,4 @@ extern int (*k31_aux_hook_mb)(k31_engine* E, int L, int M);
 // graph-capturable work only (positions from E->d_pos).
 extern int (*k31_aux_hook)(k31_engine* E, int L, int r0, int n, int own);
 void eng_bind_vision(k31_engine* E, const BF16* d_vis_emb, const k31_vis_span* spans, int n_spans);
+void eng_set_xmask(k31_engine* E, const uint8_t* xmask, int M);
