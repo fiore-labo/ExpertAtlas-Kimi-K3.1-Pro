@@ -6,7 +6,7 @@
 1.56 TB，含 27 层 MoonViT 视觉编码器）的软件包。支持使用原样（MXFP4）expert 的 **16 台**配置、使用 4 台 Pendant 的 **12 台**配置、
 不使用 Pendant 的 **8 台（TP8 单体 · Slice-8）**配置，以及仅需 **4 台（TP4 单体 · 100 % VRAM 常驻 `1/2/3/4-bit` + 在线切换
 高精度双遍 `Self-SpecTree` 解码）**配置，并原生内置无 PyTorch 依赖的 C++/CUDA 多模态 **Vision（`MoonViT` BF16）**。在 12 台
-**3/4 bit 混合**（`EXL3-3 + MXFP4 21 %`）下，相对 `8× B300` FP32 教师 logits 的回答 Top-1 一致率达 **`97.54 %`（KLD `0.00712`）**，
+**3/4 bit 混合**（`EXL3-3 + MXFP4 21 %`）下，在外部基准 **方法 A**（[`brandonmusic/Kimi-K3.1-Pro-Teacher-Logits`](https://huggingface.co/datasets/brandonmusic/Kimi-K3.1-Pro-Teacher-Logits) 的 `8× B300` FP32 教师 logits）上回答 Top-1 一致率达 **`97.54 %`（KLD `0.00712`）**，
 Prefill **`约 929 tok/s`**，Decode **`35.1–37.5 tok/s`**（`1.31M` KV）。软件包版本 **R4 · 20261223-e6082a60**。
 
 软件包包含 Fiore-lab 编写的文件（`k31-20261223-e6082a60.files.tar.zst`）：推理引擎、Pendant 守护进程、OpenAI 兼容的 API
@@ -54,7 +54,7 @@ Ubuntu、PyPI）。软件包中也不含权重，权重从 Hugging Face 下载�
 - **原生 C++/CUDA 多模态视觉（`MoonViT` + `PatchMergerV2` BF16，`VISION=auto`）**：
   - 无 PyTorch 依赖的 27 层 `MoonViT`（Blackwell `sm_121a` Tensor Core FlashAttention-2、2D RoPE、双线性 `pos_emb`）+ `PatchMergerV2`（未量化 BF16 原权重 `853.3 MiB`，与 PyTorch 参考基准 `cos_sim 0.9989–0.9994`、预处理 `diff = 0.0` 逐位一致），仅在指定单一节点（`Rank 1`，`+0.94 GB`；**`head`、其余 TP 与 Pendant 额外占用 `0 MB`**，热态约 `33 ms` + RoCE 广播，**纯文本速度零退化 `0.0 %`**）上运行。
   - 支持首次启动自动从 `source/original` 提取并分发 `vision.safetensors`、基于 SHA-256 负数合成 token ID 的 `pool` KV 前缀缓存零改动复用（多轮追问 **`0 ms` 跳过 `MoonViT`** 且同分辨率异图零碰撞）、OpenAI `/v1/chat/completions` `image_url` 多模态接口（多图、透明 RGBA、SSE 流式、可与 `json_schema` 组合）以及面板 `[ CHAT ]` 图片按钮、拖拽、`Ctrl+V` 粘贴与缩略图预览。
-- **公开方法 A（`8× NVIDIA B300` FP32 教师 logits）与吞吐基准套件（`benchmarks/`）**：
+- **公开方法 A（[`brandonmusic/Kimi-K3.1-Pro-Teacher-Logits`](https://huggingface.co/datasets/brandonmusic/Kimi-K3.1-Pro-Teacher-Logits)，`8× NVIDIA B300` FP32 教师 logits）与吞吐基准套件（`benchmarks/`）**：
   - 随附三语基准测试报告（[benchmarks/BENCHMARKS_zh-CN.md](benchmarks/BENCHMARKS_zh-CN.md)、[benchmarks/BENCHMARKS_ja.md](benchmarks/BENCHMARKS_ja.md)、[benchmarks/BENCHMARKS_en.md](benchmarks/BENCHMARKS_en.md)）及全部 11 个领域的原始 JSON 数据。
 
 ### R3（20261213-de1ff60c）要点
@@ -131,7 +131,7 @@ Ubuntu、PyPI）。软件包中也不含权重，权重从 Hugging Face 下载�
 | 方法 A 全部 `512` 个切片 · 与 `E8-1.15bpw` 卡片相同的统计口径（回答 KLD / Top-1，Prefill 路径） | 未测 | **`0.01501` / `96.78 %`** | **`0.03145` / `94.43 %`** | `0.06596` / `91.08 %` |
 | Prefill / Decode 速度（`EXL3 5bit` NE, `SpecTree`） | 约 930+ / 约 27+ tok/s | **`约 929` / `35.1–37.5 tok/s`**（`1.31M` KV） | **`901–934` / `32.3–33.7 tok/s`**（最高 `1.31M` KV） | **`465–568` / `24–61 tok/s`**（单遍）或 **`13.5–17.7 tok/s`**（双遍） |
 
-方法 A 的两行条件不同：上一行是 `11` 个切片的子集、且不含回答消息头的口径；下一行是全部 `512` 个切片、与 `E8-1.15bpw` 卡片（回答 KLD `0.07391` / Top-1 `90.54 %`）相同的口径。与卡片比较时请使用下一行（详见 [benchmarks/BENCHMARKS_zh-CN.md](benchmarks/BENCHMARKS_zh-CN.md) 的 §7）。
+**方法 A** 是针对公开数据集 [`brandonmusic/Kimi-K3.1-Pro-Teacher-Logits`](https://huggingface.co/datasets/brandonmusic/Kimi-K3.1-Pro-Teacher-Logits)（在 `8× NVIDIA B300` 上采集的全 `163,840` 词表 FP32 教师 logits）的外部基准评测。方法 A 的两行条件不同：上一行是 `11` 个切片的子集、且不含回答消息头的口径；下一行是全部 `512` 个切片、与 `E8-1.15bpw` 卡片（回答 KLD `0.07391` / Top-1 `90.54 %`）相同的口径。与卡片比较时请使用下一行（详见 [benchmarks/BENCHMARKS_zh-CN.md](benchmarks/BENCHMARKS_zh-CN.md) 的 §7）。
 
 所有配置均使用同一个镜像：只需在 `[ LAUNCH ]` 中选择所用节点与权重格式，即可在同一集群上面板自由切换。
 non-expert 可以用 BF16（发布时原样）或 EXL3 5bit（decode 约快 20 %，可给 KV 留出更多内存）。

@@ -6,7 +6,7 @@ Kimi K3.1-Pro (Moonshot AI: 92 layers, 896 experts a layer, 1.56 TB as released,
 DGX Spark (GB10, 128 GB of unified memory each): **16 nodes** with the experts as released (MXFP4), **12 nodes** with 4
 Pendants, **8 TP nodes alone (Slice-8)**, or **4 TP nodes alone (`TP4` 100 % VRAM-resident `1/2/3/4-bit` with live
 high-precision `2-Pass Self-SpecTree Decode`)**, with native C++/CUDA multimodal **Vision (`MoonViT` BF16)**. On 12
-nodes, **3/4-bit mixing** (`EXL3-3 + MXFP4 21 %`) reaches **`97.54 %` Assistant Top-1 (`0.00712` KLD vs `8× B300` FP32
+nodes, **3/4-bit mixing** (`EXL3-3 + MXFP4 21 %`) reaches **`97.54 %` Assistant Top-1 (`0.00712` KLD on Method A vs [`brandonmusic/Kimi-K3.1-Pro-Teacher-Logits`](https://huggingface.co/datasets/brandonmusic/Kimi-K3.1-Pro-Teacher-Logits) `8× B300` FP32
 teacher logits)** at **`~929 tok/s` prefill** and **`~35.1–37.5 tok/s` decode** (`1.31M` KV). Package **R4 · 20261223-e6082a60**.
 
 The package holds what Fiore-lab wrote (`k31-20261223-e6082a60.files.tar.zst`): the engine, the Pendant daemon, the
@@ -59,7 +59,7 @@ Before you install, know that:
 - **Native C++/CUDA Multimodal Vision (`MoonViT` + `PatchMergerV2` BF16, `VISION=auto`)**:
   - Zero-PyTorch 27-layer `MoonViT` (Blackwell `sm_121a` Tensor Core FlashAttention-2, 2D RoPE, bilinear `pos_emb`) + `PatchMergerV2` (`853.3 MiB` unquantized BF16, `cos_sim 0.9989–0.9994` to PyTorch reference, bit-exact `0.0` preprocessing diff) executed on a single designated rank (`Rank 1`, `+0.94 GB`; **`+0 MB` on `head`, other TP ranks, and Pendants**; `~33 ms` warm encode + RoCE broadcast; **`0.0 %` text speed impact**).
   - Automatic `vision.safetensors` extraction & distribution at startup from `source/original`, SHA-256 negative synthetic token IDs for zero-change `pool` KV prefix caching (**`0 ms` `MoonViT` skip** on multi-turn follow-ups with zero same-resolution collision), OpenAI `/v1/chat/completions` `image_url` support (single/multi-image, RGBA, SSE streaming, composable with `json_schema`), and panel `[ CHAT ]` image button, drag & drop, `Ctrl+V` paste, and thumbnail preview.
-- **Public Method A (`8× NVIDIA B300` FP32 teacher-logits) & throughput benchmark suite (`benchmarks/`)**:
+- **Public Method A ([`brandonmusic/Kimi-K3.1-Pro-Teacher-Logits`](https://huggingface.co/datasets/brandonmusic/Kimi-K3.1-Pro-Teacher-Logits), `8× NVIDIA B300` FP32 teacher-logits) & throughput benchmark suite (`benchmarks/`)**:
   - Trilingual reports ([benchmarks/BENCHMARKS_en.md](benchmarks/BENCHMARKS_en.md), [benchmarks/BENCHMARKS_ja.md](benchmarks/BENCHMARKS_ja.md), [benchmarks/BENCHMARKS_zh-CN.md](benchmarks/BENCHMARKS_zh-CN.md)) and raw 11-domain JSON results (`163,840`-vocab IEEE-754 `float64` `log_softmax` KLD & Top-1 across `TP8 + Pen4`, `TP8`, `TP4 1/2/3/4-bit` 1-Pass & 2-Pass Decode, `TP4 2/3/4-bit`, and Vision).
 
 ### Highlights from R3 (20261213-de1ff60c)
@@ -156,7 +156,7 @@ Before you install, know that:
 | Method A, all `512` cuts, counted as on the `E8-1.15bpw` card (Assistant KLD / Top-1, prefill path) | not measured | **`0.01501` / `96.78 %`** | **`0.03145` / `94.43 %`** | `0.06596` / `91.08 %` |
 | Prefill / Decode speed (`EXL3 5-bit` NE, `SpecTree`) | ~930+ / ~27+ tok/s | **`~929` / `35.1–37.5 tok/s`** (`1.31M` KV) | **`901–934` / `32.3–33.7 tok/s`** (up to `1.31M` KV) | **`465–568` / `24–61 tok/s`** (1-Pass) or **`13.5–17.7 tok/s`** (2-Pass) |
 
-The two Method A rows use different conditions. The upper row is a subset of `11` cuts, counted without the header tokens of a reply; the lower row is all `512` cuts counted as on the `E8-1.15bpw` card (Assistant KLD `0.07391` / Top-1 `90.54 %`). Use the lower row when comparing with the card (details in §7 of [benchmarks/BENCHMARKS_en.md](benchmarks/BENCHMARKS_en.md)).
+**Method A** is the external evaluation against [`brandonmusic/Kimi-K3.1-Pro-Teacher-Logits`](https://huggingface.co/datasets/brandonmusic/Kimi-K3.1-Pro-Teacher-Logits) (full `163,840`-vocab FP32 teacher logits captured on `8× NVIDIA B300`). The two Method A rows use different conditions. The upper row is a subset of `11` cuts, counted without the header tokens of a reply; the lower row is all `512` cuts counted as on the `E8-1.15bpw` card (Assistant KLD `0.07391` / Top-1 `90.54 %`). Use the lower row when comparing with the card (details in §7 of [benchmarks/BENCHMARKS_en.md](benchmarks/BENCHMARKS_en.md)).
 
 All setups run from the same image: you simply pick the nodes and weight format on `[ LAUNCH ]`, so one fleet can switch
 freely on the panel. The non-experts run in BF16 (as released) or EXL3 5-bit (decode about 20 % faster, more room for KV).
