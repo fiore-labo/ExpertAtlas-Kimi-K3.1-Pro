@@ -54,6 +54,9 @@ Before you install, know that:
 - **`STRUCTURED_AUTO=1` on by default & `Reply` / `finish_reason` hardening (`tools/k31_openai.py`, `tools/k31_launcher.py`, `tools/k31ctl.sh`)**:
   - Requests with `tools` and `tool_choice="auto"` (or omitted) are now constrained by default (`STRUCTURED_AUTO=1`, Row 7) to declared tool names and JSON schemas via `llguidance`.
   - The XTML reply parser now filters undeclared or unnamed tool calls even when grammar constraints are disabled, drops truncated unclosed tool calls when `max_tokens` is reached (`finish_reason: "length"`), and logs explicit diagnostics when malformed XTML tags are dropped or produce empty visible text.
+- **Launcher `LANES` memory accounting & `EXL3 2-bit` vs ARQ `R1`/`R2` compatibility check (`tools/k31_launcher.py`, `host/arq.cpp`, [Issue #2](https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/issues/2))**:
+  - `estimate_memory`, `_tp8_s8_arq_budget`, and `_tp4_s8_plan` now account for per-rank `LANES` memory delta (`-0.55 GB/rank` on TP8 / `-0.85 GB/rank` on TP4 at `LANES=1`, and per-lane state/batched buffer overhead for `LANES > 2`).
+  - Pre-flight `Check`/`Start` and runtime `arq_store_open` verify that the `EXL3 2-bit` base weights match `fiore-lab/Kimi-K3.1-Pro-experts-EXL3-2bit` before combining with `ARQ R1/R2` residuals (directing custom 2-bit sets to pure `exl3-2`, overridable via `K31_ARQ_SKIP_BASE_CHECK=1`).
 
 ### Highlights from R4 (20261222-569d6b93 to 20261223-e6082a60)
 

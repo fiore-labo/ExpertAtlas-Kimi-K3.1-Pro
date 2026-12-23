@@ -7,12 +7,12 @@ DGX Spark (GB10, 128 GB of unified memory each): **16 nodes** with the experts a
 Pendants, **8 TP nodes alone (Slice-8)**, or **4 TP nodes alone (`TP4` 100 % VRAM-resident `1/2/3/4-bit` with live
 high-precision `2-Pass Self-SpecTree Decode`)**, with native C++/CUDA multimodal **Vision (`MoonViT` BF16)**. On 12
 nodes, **3/4-bit mixing** (`EXL3-3 + MXFP4 21 %`) reaches **`97.54 %` Assistant Top-1 (`0.00712` KLD on Method A vs [`brandonmusic/Kimi-K3.1-Pro-Teacher-Logits`](https://huggingface.co/datasets/brandonmusic/Kimi-K3.1-Pro-Teacher-Logits) `8× B300` FP32
-teacher logits)** at **`~929 tok/s` prefill** and **`~35.1–37.5 tok/s` decode** (`1.31M` KV). Package **R4.1 · 20261223-e64a9fdc**.
+teacher logits)** at **`~929 tok/s` prefill** and **`~35.1–37.5 tok/s` decode** (`1.31M` KV). Package **R4.1 · 20261223-faf10d48**.
 
-The package holds what Fiore-lab wrote (`k31-20261223-e64a9fdc.files.tar.zst`): the engine, the Pendant daemon, the
+The package holds what Fiore-lab wrote (`k31-20261223-faf10d48.files.tar.zst`): the engine, the Pendant daemon, the
 OpenAI-compatible API (the front), the panel (Expert Atlas), the launcher, the start script and the weights tool. Its
 only third-party parts are the panel's font and llguidance (MIT, `bin/libllguidance.so`, the grammar engine of the
-structured output, which is on by default; see License). The install assembles the image `k31:20261223-e64a9fdc` on your head
+structured output, which is on by default; see License). The install assembles the image `k31:20261223-faf10d48` on your head
 over the runtime k31-runtime:r4, which it builds there from its publishers' own sources: NVIDIA's CUDA base image and CUDA
 repository, Ubuntu and PyPI. The weights are not in the package either: they come from Hugging Face.
 
@@ -54,6 +54,9 @@ Before you install, know that:
 - **`STRUCTURED_AUTO=1` on by default & `Reply` / `finish_reason` hardening (`tools/k31_openai.py`, `tools/k31_launcher.py`, `tools/k31ctl.sh`)**:
   - Requests with `tools` and `tool_choice="auto"` (or omitted) are now constrained by default (`STRUCTURED_AUTO=1`, Row 7) to declared tool names and JSON schemas via `llguidance`.
   - The XTML reply parser now filters undeclared or unnamed tool calls even when grammar constraints are disabled, drops truncated unclosed tool calls when `max_tokens` is reached (`finish_reason: "length"`), and logs explicit diagnostics when malformed XTML tags are dropped or produce empty visible text.
+- **Launcher `LANES` memory accounting & `EXL3 2-bit` vs ARQ `R1`/`R2` compatibility check (`tools/k31_launcher.py`, `host/arq.cpp`, [Issue #2](https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/issues/2))**:
+  - `estimate_memory`, `_tp8_s8_arq_budget`, and `_tp4_s8_plan` now account for per-rank `LANES` memory delta (`-0.55 GB/rank` on TP8 / `-0.85 GB/rank` on TP4 at `LANES=1`, and per-lane state/batched buffer overhead for `LANES > 2`).
+  - Pre-flight `Check`/`Start` and runtime `arq_store_open` verify that the `EXL3 2-bit` base weights match `fiore-lab/Kimi-K3.1-Pro-experts-EXL3-2bit` before combining with `ARQ R1/R2` residuals (directing custom 2-bit sets to pure `exl3-2`, overridable via `K31_ARQ_SKIP_BASE_CHECK=1`).
 
 ### Highlights from R4 (20261222-569d6b93 to 20261223-e6082a60)
 
@@ -79,7 +82,7 @@ Before you install, know that:
     `EXL3 2-bit + ARQ (Slice-8)`, `non-expert`, `head`, `DSpark`, `SpecTree`, `KV size`, `Concurrent inference`) →
     **3) `Check` / `Start`** flow.
   - The separate manual weight-cutting tab has been removed: place un-sliced base weights under `~/expertatlas/kimi31/source/` on
-    `head` only and press `Start`. Any missing engine container image (`k31:20261223-e64a9fdc`) is pushed automatically, and any
+    `head` only and press `Start`. Any missing engine container image (`k31:20261223-faf10d48`) is pushed automatically, and any
     missing weight slices are cut, verified, and distributed over 200GbE RoCE. Subsequent starts open each node's local
     files read-only with **zero network transfers and zero disk writes** (even if `source/` on `head` is deleted afterwards).
 - **Standalone pre-launch `Check` button (`k31-launch dist-check`)**:
@@ -196,7 +199,7 @@ sustained decode 25–27 tok/s, a step 59.7 ms (1 row) to 121.65 ms (8 rows).
 
 ## Getting started
 
-    v=20261223-e64a9fdc; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
+    v=20261223-faf10d48; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
     mkdir k31-$v && cd k31-$v && curl -fLO $u/SHA256SUMS
     awk '{print $2}' SHA256SUMS | while read -r f; do curl -fLO "$u/$f"; done
     sha256sum -c SHA256SUMS                                    # every file OK

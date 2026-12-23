@@ -824,6 +824,28 @@ int arq_d1_store_open(arq_d1_store* store, const char* dir, int rank, int rc, in
 
     // Native Slice-8 2-bit Direct R2 directory detection (<dir>/s<rank>/r2/L01.s8 or <dir>/r2/L01.s8)
     if (rc == K31_ARQ_RC_TRELLIS_R2) {
+        if (rank == 0 && !(getenv("K31_ARQ_SKIP_BASE_CHECK") && !strcmp(getenv("K31_ARQ_SKIP_BASE_CHECK"), "1"))) {
+            char x2_probe[512];
+            snprintf(x2_probe, sizeof x2_probe, "%s/s0/x2/L01.s8", dir);
+            struct stat xst;
+            if (stat(x2_probe, &xst) == 0 && xst.st_size >= (off_t)sizeof(s8_x3_file_ftr)) {
+                int xfd = open(x2_probe, O_RDONLY | O_CLOEXEC);
+                if (xfd >= 0) {
+                    s8_x3_file_ftr ftr;
+                    int rrc = arq_pread_all(xfd, &ftr, sizeof(ftr), (size_t)xst.st_size - sizeof(s8_x3_file_ftr));
+                    close(xfd);
+                    if (rrc == 0 && memcmp(ftr.magic, "K31S8FT\0", 8) == 0 &&
+                        ftr.xor_crc64 != 0xbb3ba6dfbb3ba6dfULL) {
+                        fprintf(stderr,
+                                "arq: EXL3-2bit base mismatch in %s (xor_crc64=0x%016llx != 0xbb3ba6dfbb3ba6df); "
+                                "ARQ R1/R2 residuals only fit fiore-lab/Kimi-K3.1-Pro-experts-EXL3-2bit. "
+                                "Use pure EXL3 2bit (exl3-2) for custom 2-bit weights.\n",
+                                x2_probe, (unsigned long long)ftr.xor_crc64);
+                        return K31_ARQ_E_HASH;
+                    }
+                }
+            }
+        }
         char r2_probe[512], r2_fmt[512];
         snprintf(r2_probe, sizeof r2_probe, "%s/s%d/r2/L01.s8", dir, rank);
         if (access(r2_probe, R_OK) == 0) {

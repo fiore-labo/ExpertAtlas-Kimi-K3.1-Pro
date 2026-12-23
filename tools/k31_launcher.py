@@ -1885,6 +1885,74 @@ def _active_map_counts(vals, n_pex):
     return tp_c, [pe] * n_pex
 
 
+_X2_L01_S0_XOR_CRC64 = 0xBB3BA6DFBB3BA6DF
+_X2_L01_R0_BYTES = 929495952
+_X2_L01_R0_SHA256 = "576787102faac397dd8733396dea06ade468dd765786b31cdd283e7b859bb28a"
+_X2_SHA_CACHE = {}
+
+
+def _x2_arq_compat_why(vals):
+    """Verify that the EXL3-2bit base weights match fiore-lab's EXL3-2bit set when paired with ARQ R1/R2 residuals."""
+    efmt = _infer_efmt_from_conf(vals)
+    if efmt not in ("exl3-2+arq", "exl3-1+2+arq"):
+        return ""
+    env_s = str((vals or {}).get("EXTRA_ENV") or "")
+    if os.environ.get("K31_ARQ_SKIP_BASE_CHECK") == "1" or "K31_ARQ_SKIP_BASE_CHECK=1" in env_s:
+        return ""
+    x2_s8 = os.path.join(DATA, "s8_cache", "s0", "x2", "L01.s8")
+    if os.path.isfile(x2_s8):
+        try:
+            sz = os.path.getsize(x2_s8)
+            if sz >= 4096:
+                with open(x2_s8, "rb") as f:
+                    f.seek(sz - 4096)
+                    hdr = f.read(40)
+                if len(hdr) == 40:
+                    magic, _, _, _, _, xor_crc, _ = struct.unpack("<8s4I2Q", hdr)
+                    if magic == b"K31S8FT\x00" and xor_crc != _X2_L01_S0_XOR_CRC64:
+                        return ("ARQ 残差（R1/R2）は fiore-lab/Kimi-K3.1-Pro-experts-EXL3-2bit 専用です。"
+                                "s8_cache/s0/x2 の 2bit ベースが一致しないため、独自の 2bit ウェイトを使う場合は形式を「EXL3 2bit」（exl3-2）にしてください")
+        except OSError:
+            pass
+        return ""
+    for sub in ("exl3-2-v3", os.path.join("exl3-2-v3", "experts"), "exl3-2"):
+        p = os.path.join(DATA, "source", sub, "experts-L01.rank0.safetensors")
+        if os.path.isfile(p):
+            try:
+                st = os.stat(p)
+                if st.st_size != _X2_L01_R0_BYTES:
+                    return ("ARQ 残差（R1/R2）は fiore-lab/Kimi-K3.1-Pro-experts-EXL3-2bit 専用です。"
+                            "source/exl3-2-v3 の 2bit ベースが一致しないため、独自の 2bit ウェイトを使う場合は形式を「EXL3 2bit」（exl3-2）にしてください")
+                ck = (p, st.st_mtime_ns, st.st_size)
+                digest = _X2_SHA_CACHE.get(ck)
+                if digest is None:
+                    h = hashlib.sha256()
+                    with open(p, "rb") as f:
+                        for chunk in iter(lambda: f.read(4 << 20), b""):
+                            h.update(chunk)
+                    digest = h.hexdigest()
+                    _X2_SHA_CACHE[ck] = digest
+                if digest != _X2_L01_R0_SHA256:
+                    return ("ARQ 残差（R1/R2）は fiore-lab/Kimi-K3.1-Pro-experts-EXL3-2bit 専用です。"
+                            "source/exl3-2-v3 の 2bit ベースが一致しないため、独自の 2bit ウェイトを使う場合は形式を「EXL3 2bit」（exl3-2）にしてください")
+            except OSError:
+                pass
+            break
+    return ""
+
+
+def _lanes_delta_gb(vals, tp_w):
+    """Per-rank RAM delta (decimal GB) for LANES relative to the LANES=2 hardware calibration baseline.
+    Accounts for per-lane state snapshots (serve.cpp L.sb/L.db) plus lazy batched-decode buffers (fwd.cpp mb_prev + graphs)."""
+    pool_on = bool(int((vals or {}).get("POOL") or 0))
+    lanes = max(1, int((vals or {}).get("LANES") or 2)) if pool_on else 1
+    if lanes == 2:
+        return 0.0
+    if tp_w == 4:
+        return -0.85 if lanes == 1 else (lanes - 2) * 0.49
+    return -0.55 if lanes == 1 else (lanes - 2) * 0.25
+
+
 def _tp8_s8_arq_budget(vals):
     """Hardware-calibrated TP8 standalone (DCP=8, 1 Slice-8/rank) permanent ARQ 3/4-bit slots & budget + Free-KV overlay capacity (GB).
     Calibrated so startup MemAvailable (with all 32 M=1..16 dense+indexer decode CUDA graphs prewarmed) is ~3.05 GiB (~3.1 GB) on Head."""
@@ -1897,7 +1965,8 @@ def _tp8_s8_arq_budget(vals):
     ref_kv_b = _tp4_kv_alloc_bytes(1179648, 8, False, True)
     cur_kv_b = _tp4_kv_alloc_bytes(kv_tok, 8, ml12, pool_on)
     cur_ds_b = (980_000_000 if ds_p12 else 1_100_000_000) if ds_on else 0
-    delta_b = (ref_kv_b - cur_kv_b) + int(round((8 - pool_s) * 122_825_000)) + (980_000_000 - cur_ds_b)
+    lanes_delta_b = int(round(_lanes_delta_gb(vals, 8) * 1e9))
+    delta_b = (ref_kv_b - cur_kv_b) + int(round((8 - pool_s) * 122_825_000)) + (980_000_000 - cur_ds_b) - lanes_delta_b
     SLOT_B = 738_469      # (10/7) * 516,928 B average per active 3/4-bit expert at 60% R2 unit share
     def_slots = max(512, min(48000, 5610 + int(delta_b // SLOT_B)))
     raw_slots = int(vals.get("PROMO_TP8_ARQ") or 0)
@@ -2129,7 +2198,8 @@ def _tp4_s8_plan(vals):
     kv_kb = 0.0247 if ml12 else 0.0308
     dcp_extra_gb = (0.151 * dcp4 + 0.28) if dcp4 > 1 else 0.0
     efmt = _infer_efmt_from_conf(vals)
-    base_gb = 21.0 + ds_gb + vis_gb + kv_tok * (kv_kb / dcp4) / 1000.0 + pool_s * 0.246 + dcp_extra_gb
+    lanes4_gb = _lanes_delta_gb(vals, 4)
+    base_gb = 21.0 + ds_gb + vis_gb + kv_tok * (kv_kb / dcp4) / 1000.0 + pool_s * 0.246 + dcp_extra_gb + lanes4_gb
     rem_gb = 120.8 - base_gb
     n_ring = 24
     mx_n = 0
@@ -2155,7 +2225,7 @@ def _tp4_s8_plan(vals):
         ref_kv_b = _tp4_kv_alloc_bytes(606208, 4, False, True)
         cur_kv_b = _tp4_kv_alloc_bytes(kv_tok, dcp4, ml12, pool_on)
         ref_pool_s = 4
-        delta_b = (ref_kv_b - cur_kv_b) + int(round((ref_pool_s - pool_s) * 245_700_000)) + int(round((1.58 - ds_gb) * 1e9))
+        delta_b = (ref_kv_b - cur_kv_b) + int(round((ref_pool_s - pool_s) * 245_700_000)) + int(round((1.58 - ds_gb) * 1e9)) - int(round(lanes4_gb * 1e9))
         if dcp4 != 4:
             delta_b += int(round(((0.151 * 4 + 0.28) - dcp_extra_gb) * 1e9))
         STATIC_DELTA_B = 1_032_192
@@ -2262,7 +2332,8 @@ def estimate_memory(vals):
     ml12 = _mlat12_on(vals, kv_tok)
     kv_gb = kv_tok * (12.1 if ml12 else 15.0) / 1000000.0
     sys_tp_gb = 8.92 if int(vals.get("REM_P12", 1)) else 9.0
-    base_tp = ne_gb + hd_gb + ds_gb + kv_gb + sys_tp_gb
+    lanes8_gb = _lanes_delta_gb(vals, 8)
+    base_tp = ne_gb + hd_gb + ds_gb + kv_gb + sys_tp_gb + lanes8_gb
     pen_gb = None
     note = ""
     if n_pex == 0:
@@ -2272,7 +2343,7 @@ def estimate_memory(vals):
             dcp_s8 = 8
             pool_s8 = (int(resolved(vals, "POOL_SESSIONS") or 0) if int(vals.get("POOL") or 0) else 0)
             ds_s8 = (0.98 if int(vals.get("DSP_P12", 1)) else 1.1) if int(vals.get("DSPARK") or 0) else 0.0
-            base_tp = 22.45 + ds_s8 + kv_tok * (kv_kb_s8 / dcp_s8) / 1000.0 + pool_s8 * 0.123
+            base_tp = 22.45 + ds_s8 + kv_tok * (kv_kb_s8 / dcp_s8) / 1000.0 + pool_s8 * 0.123 + lanes8_gb
             x2_gb8 = 25.8
             arq_gb8 = round(pr8["tp8_arq"] * 738_469 / 1e9, 2)
             ex_tp = 44.51 + x2_gb8 + arq_gb8
@@ -2281,7 +2352,7 @@ def estimate_memory(vals):
             dcp_s8 = 8
             pool_s8 = (int(resolved(vals, "POOL_SESSIONS") or 0) if int(vals.get("POOL") or 0) else 0)
             ds_s8 = (0.98 if int(vals.get("DSP_P12", 1)) else 1.1) if int(vals.get("DSPARK") or 0) else 0.0
-            non_arq_s8 = 110.0 + ds_s8 + kv_tok * (kv_kb_s8 / dcp_s8) / 1000.0 + pool_s8 * 0.123
+            non_arq_s8 = 110.0 + ds_s8 + kv_tok * (kv_kb_s8 / dcp_s8) / 1000.0 + pool_s8 * 0.123 + lanes8_gb
             _, arq_gb, fkv_gb, _, eff_s8_slots, fkv_slots = _tp8_s8_arq_budget(vals)
             base_tp = non_arq_s8 - 87.05
             ex_tp = 87.05 + arq_gb
@@ -2291,7 +2362,7 @@ def estimate_memory(vals):
             dcp_s8 = 8
             pool_s8 = (int(resolved(vals, "POOL_SESSIONS") or 0) if int(vals.get("POOL") or 0) else 0)
             ds_s8 = (0.98 if int(vals.get("DSP_P12", 1)) else 1.1) if int(vals.get("DSPARK") or 0) else 0.0
-            non_arq_s8 = 110.0 + ds_s8 + kv_tok * (kv_kb_s8 / dcp_s8) / 1000.0 + pool_s8 * 0.123
+            non_arq_s8 = 110.0 + ds_s8 + kv_tok * (kv_kb_s8 / dcp_s8) / 1000.0 + pool_s8 * 0.123 + lanes8_gb
             base_tp = non_arq_s8 - 87.05
             ex_tp = 87.05
             note = "TP8 Slice-8 EXL3 2bit 単体（全 82,432 expert EXL3-2 VRAM 完全常駐 87.1 GB · ARQ なし · DCP8）"
@@ -2367,6 +2438,9 @@ def combo_why(vals):
         mem4 = estimate_memory(vals)
         if not mem4["ok"]:
             return f"メモリ上限（128 GB）を超過する見込みです（{mem4['text']} — KV サイズを下げるか形式を変更してください）"
+        xw4 = _x2_arq_compat_why(vals)
+        if xw4:
+            return xw4
         return ""
     if n_pex == 1:
         return "Pendant 1 台（9 台構成）では残りの expert が TP メモリ（128 GB）に収まりません（4 台 TP4 単体・8 台 TP8 単体、または Pendant 2〜8 台を選んでください）"
@@ -2392,6 +2466,9 @@ def combo_why(vals):
     mem = estimate_memory(vals)
     if not mem["ok"]:
         return f"メモリ上限（128 GB）を超過する見込みです（{mem['text']} — KV サイズを下げるかノード・形式を変更してください）"
+    xw = _x2_arq_compat_why(vals)
+    if xw:
+        return xw
     return ""
 
 

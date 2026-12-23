@@ -52,6 +52,9 @@ Kimi K3.1-Pro を DGX Spark のクラスタで動かせること自体に意味�
 - **`STRUCTURED_AUTO=1` の既定オン化と `Reply` パーサ・`finish_reason` の強化（`tools/k31_openai.py`, `tools/k31_launcher.py`, `tools/k31ctl.sh`）**:
   - `tools` を渡す `tool_choice="auto"`（または省略）の要求でも、既定（`STRUCTURED_AUTO=1`）で宣言済みツール名・JSON スキーマに `llguidance` 文法で拘束します。
   - 文法オフ時でも未宣言・名前なしの `call` を `tool_calls` 化せず、`max_tokens` 上限で途中切断された未クローズの呼び出しは破棄して `finish_reason: "length"` を返すように修正し、不正 XTML 破棄・空応答時の警告ログを追加しました。
+- **ランチャーの `LANES` メモリ見積もり反映と `EXL3 2-bit` vs ARQ `R1`/`R2` 整合性チェック（`tools/k31_launcher.py`, `host/arq.cpp`, [Issue #2](https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/issues/2)）**:
+  - メモリ見積もりと自動昇格枠計算に同時推論数 `LANES` の差分（`LANES=2` 基準：`LANES=1` で TP8 `-0.55 GB/rank`・TP4 `-0.85 GB/rank`、`LANES > 2` でレーンあたりワーク領域を加算）を反映しました。
+  - `exl3-2+arq` / `exl3-1+2+arq` 起動前チェックおよびエンジン起動時に、`EXL3 2-bit` ベースが `fiore-lab/Kimi-K3.1-Pro-experts-EXL3-2bit` と一致するか検証し、異なる 2-bit セットに対しては純粋 `EXL3 2bit`（`exl3-2`）を案内するよう保護しました（`K31_ARQ_SKIP_BASE_CHECK=1` で明示スキップ可）。
 
 ### R4 での主な更新（20261222-569d6b93〜20261223-e6082a60）
 

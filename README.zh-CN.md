@@ -7,12 +7,12 @@
 不使用 Pendant 的 **8 台（TP8 单体 · Slice-8）**配置，以及仅需 **4 台（TP4 单体 · 100 % VRAM 常驻 `1/2/3/4-bit` + 在线切换
 高精度双遍 `Self-SpecTree` 解码）**配置，并原生内置无 PyTorch 依赖的 C++/CUDA 多模态 **Vision（`MoonViT` BF16）**。在 12 台
 **3/4 bit 混合**（`EXL3-3 + MXFP4 21 %`）下，在外部基准 **方法 A**（[`brandonmusic/Kimi-K3.1-Pro-Teacher-Logits`](https://huggingface.co/datasets/brandonmusic/Kimi-K3.1-Pro-Teacher-Logits) 的 `8× B300` FP32 教师 logits）上回答 Top-1 一致率达 **`97.54 %`（KLD `0.00712`）**，
-Prefill **`约 929 tok/s`**，Decode **`35.1–37.5 tok/s`**（`1.31M` KV）。软件包版本 **R4.1 · 20261223-e64a9fdc**。
+Prefill **`约 929 tok/s`**，Decode **`35.1–37.5 tok/s`**（`1.31M` KV）。软件包版本 **R4.1 · 20261223-faf10d48**。
 
-软件包包含 Fiore-lab 编写的文件（`k31-20261223-e64a9fdc.files.tar.zst`）：推理引擎、Pendant 守护进程、OpenAI 兼容的 API
+软件包包含 Fiore-lab 编写的文件（`k31-20261223-faf10d48.files.tar.zst`）：推理引擎、Pendant 守护进程、OpenAI 兼容的 API
 （前端）、面板（Expert Atlas）、启动器（launcher）、启动脚本和权重工具。软件包中的第三方部分只有面板的字体和结构化输出
 （默认开启）的语法引擎 llguidance（MIT，`bin/libllguidance.so`，见“许可”）。安装时在 head 上组装镜像
-`k31:20261223-e64a9fdc`；其下的运行时 k31-runtime:r4 在 head 上直接从各发布方的来源构建（NVIDIA 的 CUDA 基础镜像与 CUDA 软件源、
+`k31:20261223-faf10d48`；其下的运行时 k31-runtime:r4 在 head 上直接从各发布方的来源构建（NVIDIA 的 CUDA 基础镜像与 CUDA 软件源、
 Ubuntu、PyPI）。软件包中也不含权重，权重从 Hugging Face 下载。
 
 ## 适合谁使用
@@ -49,6 +49,9 @@ Ubuntu、PyPI）。软件包中也不含权重，权重从 Hugging Face 下载�
 - **`STRUCTURED_AUTO=1` 默认开启与 `Reply` 解析器 / `finish_reason` 加固（`tools/k31_openai.py`, `tools/k31_launcher.py`, `tools/k31ctl.sh`）**：
   - 传入 `tools` 且 `tool_choice="auto"`（或省略）的请求现默认开启 `llguidance` 语法约束（`STRUCTURED_AUTO=1`），将调用严格限制在已声明的工具名与 JSON Schema 内。
   - 即使关闭语法约束，解析器也会过滤未声明或无名工具调用；因 `max_tokens` 截断的未闭合调用将被丢弃并返回 `finish_reason: "length"`，同时在日志中记录异常 XTML 诊断信息。
+- **启动器 `LANES` 内存估算与 `EXL3 2-bit` vs ARQ `R1`/`R2` 兼容性校验（`tools/k31_launcher.py`, `host/arq.cpp`, [Issue #2](https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/issues/2)）**：
+  - 内存估算与自动提升名额计算现已计入并发路数 `LANES` 的增减（相对 `LANES=2` 基准：`LANES=1` 在 TP8 / TP4 分别释放 `0.55 / 0.85 GB/rank`，`LANES > 2` 按路累加状态与批解码缓冲）。
+  - 在 `Check`/`Start` 启动前检查与引擎加载 `ARQ` 时校验 `EXL3 2-bit` 基础权重是否匹配 `fiore-lab/Kimi-K3.1-Pro-experts-EXL3-2bit`，防止与不兼容的自制 2-bit 权重混用（提示改用纯 `exl3-2`，可通过 `K31_ARQ_SKIP_BASE_CHECK=1` 显式跳过）。
 
 ### R4 要点（20261222-569d6b93 至 20261223-e6082a60）
 
@@ -73,7 +76,7 @@ Ubuntu、PyPI）。软件包中也不含权重，权重从 Hugging Face 下载�
     **② 选择权重格式**（`EXL3 3bit + MXFP4`、`EXL3 3bit`、`MXFP4`、`EXL3 3bit + ARQ`、`EXL3 2bit + ARQ (Slice-8)`、
     `non-expert`、`head`、`DSpark`、`SpecTree`、`KV 大小`、`并发推理数`）→ **③ `Check` / `Start`**。
   - 取消了单独的手动切分标签页：只需在 `head` 的 `~/expertatlas/kimi31/source/` 中放入未切分的基础权重并点击 `Start`，缺少引擎容器镜像
-    （`k31:20261223-e64a9fdc`）的节点会自动接收镜像，未放置的权重切片会自动从 `source/` 切分、校验并通过 200GbE RoCE 分发。第 2 次及之后启动
+    （`k31:20261223-faf10d48`）的节点会自动接收镜像，未放置的权重切片会自动从 `source/` 切分、校验并通过 200GbE RoCE 分发。第 2 次及之后启动
     直接以只读方式打开各节点本地文件，**零网络重传、零磁盘写入**（分发完成后即使删除 `head` 上的 `source/` 也可照常启动）。
 - **单独执行启动前检查的 `Check` 按钮（`k31-launch dist-check`）**：
   - 点击 `Check` 即可在不执行任何传输或启动的情况下，以约 0.2 秒**单独执行与点击 `Start` 时完全相同的启动前检查**——包括配置/端口/KV
@@ -167,7 +170,7 @@ MXFP4 与 EXL3 3bit 而无需暂停推理（也可关闭实时替换，按使用
 
 ## 开始
 
-    v=20261223-e64a9fdc; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
+    v=20261223-faf10d48; u=https://github.com/fiore-labo/ExpertAtlas-Kimi-K3.1-Pro/releases/download/$v
     mkdir k31-$v && cd k31-$v && curl -fLO $u/SHA256SUMS
     awk '{print $2}' SHA256SUMS | while read -r f; do curl -fLO "$u/$f"; done
     sha256sum -c SHA256SUMS                                    # 全部 OK
